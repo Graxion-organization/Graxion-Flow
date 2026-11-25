@@ -2,6 +2,11 @@ const Agent = require('../models/Agent');
 const KeywordTrigger = require('../models/KeywordTrigger');
 const logger = require('../utils/logger');
 const { GoogleGenerativeAI } = require('@google/generative-ai');
+const {
+  DEFAULT_GEMINI_MODEL,
+  DEFAULT_GEMINI_EMBEDDING_MODEL,
+  getGeminiModelCandidates,
+} = require('../utils/aiModels');
 
 const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY || 'MOCK_KEY');
 
@@ -23,7 +28,7 @@ class RoutingEngine {
   static async getEmbedding(text) {
     try {
       if (!process.env.GEMINI_API_KEY) return null;
-      const model = genAI.getGenerativeModel({ model: 'text-embedding-004' });
+      const model = genAI.getGenerativeModel({ model: DEFAULT_GEMINI_EMBEDDING_MODEL });
       const result = await model.embedContent(text);
       return result.embedding.values;
     } catch (err) {
@@ -145,10 +150,7 @@ class RoutingEngine {
     // ==========================================
     logger.info('[RoutingEngine] Ambiguity or multi-intent suspected. Calling LLM Router...');
     try {
-      const model = genAI.getGenerativeModel({
-        model: 'gemini-1.5-flash',
-        generationConfig: { responseMimeType: "application/json" }
-      });
+      const modelCandidates = getGeminiModelCandidates(DEFAULT_GEMINI_MODEL);
 
       const prompt = `You are a high-performance system routing engine. Your task is to evaluate a user message and assign confidence scores (between 0.00 and 1.00) indicating which agent(s) are relevant.
       User Message: "${userMessageText}"
@@ -170,8 +172,26 @@ class RoutingEngine {
         ]
       }`;
 
-      const response = await model.generateContent(prompt);
-      const jsonResponseText = response.response.text().trim();
+      let jsonResponseText = null;
+
+      for (const modelName of modelCandidates) {
+        try {
+          const model = genAI.getGenerativeModel({
+            model: modelName,
+            generationConfig: { responseMimeType: 'application/json' },
+          });
+          const response = await model.generateContent(prompt);
+          jsonResponseText = response.response.text().trim();
+          break;
+        } catch (modelErr) {
+          logger.warn(`[LLM Router] ${modelName} failed: ${modelErr.message}`);
+        }
+      }
+
+      if (!jsonResponseText) {
+        throw new Error('All Gemini models failed for the LLM router');
+      }
+
       const parsed = JSON.parse(jsonResponseText);
 
       const resolvedRoutes = [];

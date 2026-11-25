@@ -216,4 +216,5 @@ class WebhookQueue {
   }
 }
 
-module.exports = new WebhookQueue(2, 30000); // 2 concurrent, 30s timeout
+// 2 concurrent tasks, 90s timeout (AI generation with provider fallbacks can take a while)
+module.exports = new WebhookQueue(2, 90000);

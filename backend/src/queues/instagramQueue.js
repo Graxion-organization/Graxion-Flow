@@ -18,6 +18,16 @@ const instagramWebhookQueue = new Queue(IG_WEBHOOK_QUEUE_NAME, {
   }
 });
 
+// Prevent an unhandled Redis/BullMQ error from crashing the whole server
+instagramWebhookQueue.on('error', (err) => {
+  logger.error(`[BullMQ] Instagram webhook queue connection error: ${err.message}`, {
+    service: 'bullmq',
+    provider: 'redis',
+    queueName: IG_WEBHOOK_QUEUE_NAME,
+    stage: 'queue_connection',
+  });
+});
+
 const enqueueInstagramWebhook = async (webhookEventId, metadata) => {
   try {
     await instagramWebhookQueue.add(

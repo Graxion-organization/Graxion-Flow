@@ -31,7 +31,7 @@ class GeminiImageService {
     const envModel = process.env.GEMINI_IMAGE_MODEL?.trim();
 
     const defaults = [
-      'gemini-2.5-flash',
+      'gemini-2.5-flash-image',
     ];
 
     return envModel

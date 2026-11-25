@@ -11,6 +11,16 @@ const broadcastQueue = new Queue(BROADCAST_QUEUE_NAME, {
   connection: redis,
 });
 
+// Never let an unhandled queue/worker connection error crash the server
+broadcastQueue.on('error', (err) => {
+  logger.error(`[BullMQ] Broadcast queue connection error: ${err.message}`, {
+    service: 'bullmq',
+    provider: 'redis',
+    queueName: BROADCAST_QUEUE_NAME,
+    stage: 'queue_connection',
+  });
+});
+
 const enqueueBroadcast = async (broadcastId, templateId, contactGroupId, whatsappAccountId, delayMs = 0) => {
   await broadcastQueue.add('send-broadcast', {
     broadcastId,
@@ -154,6 +164,15 @@ const broadcastWorker = new Worker(BROADCAST_QUEUE_NAME, async (job) => {
   concurrency: 2, // Max 2 concurrent broadcasts
   stalledInterval: 300000, // Reduced for Upstash limits
   metrics: { maxDataPoints: 0 }
+});
+
+broadcastWorker.on('error', (err) => {
+  logger.error(`[BullMQ] Broadcast worker connection error: ${err.message}`, {
+    service: 'bullmq',
+    provider: 'redis',
+    queueName: BROADCAST_QUEUE_NAME,
+    stage: 'worker_connection',
+  });
 });
 
 module.exports = {

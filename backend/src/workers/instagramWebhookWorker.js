@@ -711,6 +711,15 @@ const instagramWebhookWorker = new Worker(IG_WEBHOOK_QUEUE_NAME, async (job) => 
   concurrency: 10,
 });
 
+instagramWebhookWorker.on('error', (err) => {
+  logger.error(`[InstagramWorker] Worker connection error: ${err.message}`, {
+    service: 'bullmq',
+    provider: 'redis',
+    queueName: IG_WEBHOOK_QUEUE_NAME,
+    stage: 'worker_connection',
+  });
+});
+
 instagramWebhookWorker.on('failed', async (job, err) => {
   logger.error(`[InstagramWorker] Job ${job.id} completely failed after retries: ${err.message}`);
   try {

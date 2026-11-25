@@ -14,6 +14,8 @@ const connectDB = require('./config/database');
 const errorHandler = require('./middleware/errorHandler');
 const logger = require('./utils/logger');
 const AppError = require('./utils/AppError');
+const { DEFAULT_GEMINI_MODEL } = require('./utils/aiModels');
+const { getMetaApiVersion } = require('./utils/metaApi');
 
 // Routes
 const authRoutes = require('./routes/auth');
@@ -330,6 +332,7 @@ require('./queues/webhookQueue');
 const PORT = process.env.PORT || 5000;
 const server = app.listen(PORT, () => {
   logger.info(`Server running in ${process.env.NODE_ENV} mode on port ${PORT}`);
+  logger.info(`[CONFIG] AI default model: ${DEFAULT_GEMINI_MODEL} | Meta Graph API: ${getMetaApiVersion()}`);
 });
 
 // Initialize Socket.io
@@ -363,11 +366,10 @@ startAutoScheduler();
 // require('../workers/zoom-bot/index.js');
 
 process.on('unhandledRejection', (err) => {
-  logger.error('UNHANDLED REJECTION! 💥 Shutting down...', err);
-  // In production, we should exit and let the process manager (PM2/Render) restart it
-  if (process.env.NODE_ENV === 'production') {
-    server.close(() => process.exit(1));
-  }
+  logger.error('UNHANDLED REJECTION! 💥', err);
+  // Do NOT exit the process for a single unhandled promise. A crash here would
+  // drop in-flight webhook jobs (Meta already got a 200) and the message would
+  // never appear in the inbox. Log it loudly and keep serving.
 });
 
 process.on('uncaughtException', (err) => {

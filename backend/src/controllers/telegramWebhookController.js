@@ -116,7 +116,7 @@ exports.processWebhookPayload = async (payload) => {
     });
 
     // Verify Organization is active
-    const org = await Organization.findOne({ _id: tgAccount.organization, isActive: true });
+    const org = await Organization.findOne({ _id: tgAccount.organization, isActive: { $ne: false } });
     if (!org) {
       logger.warn('[ORGANIZATION_INACTIVE] Organization suspended or inactive for TG account', {
         orgId: tgAccount.organization,

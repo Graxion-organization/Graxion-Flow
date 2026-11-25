@@ -31,24 +31,14 @@ class MarketingCopilotService {
 
     // 1. Try Gemini first
     if (ai) {
-      try {
-        logger.info('[MarketingCopilot] Generating text using Gemini-2.5-pro...');
-        const response = await ai.models.generateContent({
-          model: 'gemini-2.5-pro',
-          contents: `${systemPrompt}\n\nUser Input:\n${userPrompt}`,
-          config: {
-            responseMimeType: 'application/json'
-          }
-        });
+      const { DEFAULT_GEMINI_MODEL } = require('../utils/aiModels');
+      const candidates = [DEFAULT_GEMINI_MODEL, 'gemini-3.5-flash-lite', 'gemini-2.5-flash'];
 
-        const text = response.text || response.candidates?.[0]?.content?.parts?.[0]?.text;
-        if (text) return text.trim();
-      } catch (err) {
-        logger.error('[MarketingCopilot] Gemini-2.5-pro error, falling back to gemini-2.5-flash:', err.message);
+      for (const modelName of candidates) {
         try {
-          logger.info('[MarketingCopilot] Generating text using Gemini-2.5-flash...');
+          logger.info(`[MarketingCopilot] Generating text using ${modelName}...`);
           const response = await ai.models.generateContent({
-            model: 'gemini-2.5-flash',
+            model: modelName,
             contents: `${systemPrompt}\n\nUser Input:\n${userPrompt}`,
             config: {
               responseMimeType: 'application/json'
@@ -57,8 +47,8 @@ class MarketingCopilotService {
 
           const text = response.text || response.candidates?.[0]?.content?.parts?.[0]?.text;
           if (text) return text.trim();
-        } catch (flashErr) {
-          logger.error('[MarketingCopilot] Gemini-2.5-flash text generation error:', flashErr.message);
+        } catch (err) {
+          logger.error(`[MarketingCopilot] ${modelName} error:`, err.message);
         }
       }
     }

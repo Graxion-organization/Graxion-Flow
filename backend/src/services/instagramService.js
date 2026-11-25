@@ -1,6 +1,7 @@
 const AppError = require('../utils/AppError');
 const axios = require('axios');
 const logger = require('../utils/logger');
+const { getMetaApiVersion } = require('../utils/metaApi');
 
 class InstagramService {
 
@@ -20,7 +21,7 @@ class InstagramService {
     this.accessToken = pageAccessToken;
     this.pageId = pageId;
     this.igAccountId = igAccountId;
-    this.apiVersion = process.env.META_API_VERSION || 'v19.0';
+    this.apiVersion = getMetaApiVersion();
     this.baseUrl = `https://graph.facebook.com/${this.apiVersion}`;
   }
 

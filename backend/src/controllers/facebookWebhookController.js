@@ -27,86 +27,102 @@ exports.verifyWebhook = (req, res) => {
   res.status(400).send('Bad request');
 };
 
+async function processIncomingPayload(body) {
+  logger.info(`[RENDER_LOG] [FACEBOOK_WEBHOOK] Received payload: ${JSON.stringify(body)}`);
+  logger.info(`[FACEBOOK WEBHOOK RECEIVED]: ${JSON.stringify(body, null, 2)}`);
+
+  if (!body || body.object !== 'page') {
+    logger.info(`[RENDER_LOG] [FACEBOOK_WEBHOOK] Object is not 'page'. Skipping.`);
+    return;
+  }
+
+  for (const entry of body.entry || []) {
+    const pageId = entry.id;
+    const messaging = entry.messaging;
+    const changes = entry.changes; // For comments
+
+    if (!messaging && !changes) continue;
+
+    // 1. Find Facebook account (allow legacy records without isActive/status)
+    let fbAccount = await FacebookAccount.findOne({
+      pageId,
+      status: 'connected',
+      isActive: true,
+    }).select('+pageAccessToken');
+
+    if (!fbAccount) {
+      fbAccount = await FacebookAccount.findOne({ pageId }).select('+pageAccessToken');
+    }
+
+    if (!fbAccount) {
+      logger.info(`[RENDER_LOG] [FACEBOOK_WEBHOOK] Account not found or disconnected for Page ID: ${pageId}. Skipping.`);
+      logger.warn(`Facebook account not found or disconnected for Page ID: ${pageId}`);
+      continue;
+    }
+    logger.info(`[RENDER_LOG] [FACEBOOK_WEBHOOK] Found FB Account: ${fbAccount.pageName || pageId}`);
+
+    // Verify organization is active (leakage prevention)
+    const Organization = require('../models/Organization');
+    const org = await Organization.findOne({ _id: fbAccount.organization, isActive: { $ne: false } });
+    if (!org) {
+      logger.info(`[RENDER_LOG] [FACEBOOK_WEBHOOK] Organization ${fbAccount.organization} is suspended/inactive. Skipping.`);
+      logger.warn(`Organization ${fbAccount.organization} is suspended/inactive. Blocking Facebook automation.`);
+      continue;
+    }
+
+    // 2. Find active agent (optional, falls back to account-level settings)
+    let agent = await Agent.findOne({
+      facebookAccount: fbAccount._id,
+      isActive: true,
+    });
+
+    if (!agent) {
+      agent = await Agent.findOne({ organization: fbAccount.organization, isActive: true });
+    }
+
+    if (!agent) {
+      logger.info(`No active agent found for Facebook Page ID: ${pageId}. Will use account-level bot settings if enabled.`);
+    }
+
+    // 3. Process Messaging Events
+    if (messaging) {
+      for (const event of messaging) {
+        if (event.message && !event.message.is_echo) {
+          await handleFacebookMessage(event, fbAccount, agent);
+        } else {
+          logger.info(`Skipping non-message event: ${JSON.stringify(event)}`);
+        }
+      }
+    }
+
+    // 4. Process Feed/Comment Events (AI Auto-Reply)
+    if (changes) {
+      for (const change of changes) {
+        if (change.field === 'feed' && change.value && change.value.item === 'comment') {
+          logger.info(`Received Facebook comment from ${change.value.from?.name}`);
+          await handleFacebookComment(change.value, fbAccount, agent);
+        }
+      }
+    }
+  }
+}
+
 exports.receiveMessage = async (req, res) => {
   logger.info(`[RENDER_LOG] [FACEBOOK_WEBHOOK] >>> ENDPOINT HIT: ${req.method} ${req.originalUrl}`);
   logger.info(`>>> FACEBOOK WEBHOOK ENDPOINT HIT: ${req.method} ${req.originalUrl}`);
-  
+
   res.status(200).send('EVENT_RECEIVED');
 
   try {
-    const { body } = req;
-    logger.info(`[RENDER_LOG] [FACEBOOK_WEBHOOK] Received payload: ${JSON.stringify(body)}`);
-    logger.info(`[FACEBOOK WEBHOOK RECEIVED]: ${JSON.stringify(body, null, 2)}`);
-
-    if (body.object !== 'page') {
-      logger.info(`[RENDER_LOG] [FACEBOOK_WEBHOOK] Object is not 'page'. Skipping.`);
-      return;
-    }
-
-    for (const entry of body.entry) {
-      const pageId = entry.id;
-      const messaging = entry.messaging;
-      const changes = entry.changes; // For comments
-
-      if (!messaging && !changes) continue;
-
-      // 1. Find Facebook account
-      const fbAccount = await FacebookAccount.findOne({
-        pageId,
-        status: 'connected',
-        isActive: true,
-      }).select('+pageAccessToken');
-
-      if (!fbAccount) {
-        logger.info(`[RENDER_LOG] [FACEBOOK_WEBHOOK] Account not found or disconnected for Page ID: ${pageId}. Skipping.`);
-        logger.warn(`Facebook account not found or disconnected for Page ID: ${pageId}`);
-        continue;
-      }
-      logger.info(`[RENDER_LOG] [FACEBOOK_WEBHOOK] Found FB Account: ${fbAccount.pageName || pageId}`);
-
-      // Verify organization is active (leakage prevention)
-      const Organization = require('../models/Organization');
-      const org = await Organization.findOne({ _id: fbAccount.organization, isActive: true });
-      if (!org) {
-        logger.info(`[RENDER_LOG] [FACEBOOK_WEBHOOK] Organization ${fbAccount.organization} is suspended/inactive. Skipping.`);
-        logger.warn(`Organization ${fbAccount.organization} is suspended/inactive. Blocking Facebook automation.`);
-        continue;
-      }
-
-      // 2. Find active agent (optional, falls back to account-level settings)
-      const agent = await Agent.findOne({
-        facebookAccount: fbAccount._id,
-        isActive: true,
-      });
-
-      if (!agent) {
-        logger.info(`No active agent found for Facebook Page ID: ${pageId}. Will use account-level bot settings if enabled.`);
-      }
-
-      // 3. Process Messaging Events
-      if (messaging) {
-        for (const event of messaging) {
-          if (event.message && !event.message.is_echo) {
-            await handleFacebookMessage(event, fbAccount, agent);
-          } else {
-            logger.info(`Skipping non-message event: ${JSON.stringify(event)}`);
-          }
-        }
-      }
-
-      // 4. Process Feed/Comment Events (AI Auto-Reply)
-      if (changes) {
-        for (const change of changes) {
-          if (change.field === 'feed' && change.value && change.value.item === 'comment') {
-            logger.info(`Received Facebook comment from ${change.value.from?.name}`);
-            await handleFacebookComment(change.value, fbAccount, agent);
-          }
-        }
-      }
-    }
+    await processIncomingPayload(req.body);
   } catch (err) {
     logger.error(`Facebook Webhook processing error: ${err.message || (err.errors ? JSON.stringify(err.errors) : err)}`, { stack: err.stack });
   }
+};
+
+// Used by the shared BullMQ webhook queue / inline fallback
+exports.processWebhookPayload = async (payload) => {
+  await processIncomingPayload(payload);
 };
 
 async function handleFacebookMessage(event, fbAccount, agent) {
@@ -217,6 +233,37 @@ async function handleFacebookMessage(event, fbAccount, agent) {
         return;
       }
 
+      // GUARANTEED MESSAGE PERSISTENCE: save the customer message before any
+      // billing/plan/bot-enabled checks so it always appears in the Inbox.
+      await conversation.addMessage({
+        role: 'user',
+        content: text,
+        waMessageId: messageId,
+        type: 'text',
+        timestamp: new Date(),
+      });
+      conversation.lastMessageAt = new Date();
+      conversation.isRead = false;
+      await conversation.save();
+
+      // IMMEDIATE UI UPDATE: Emit event and notification before AI starts processing
+      emitToUser(fbAccount.user.toString(), 'conversation_updated', {
+        conversationId: conversation._id,
+        messages: await conversation.getRecentMessages(),
+        customerPhone: conversation.customerPhone || senderId,
+        platform: 'facebook',
+        customerName: conversation.customerName,
+        customerFbId: senderId,
+      }, fbAccount.organization?.toString());
+
+      emitNotification(fbAccount.user.toString(), {
+        type: 'new_message',
+        title: '💬 New Facebook Message',
+        message: `${conversation.customerName || senderId}: ${text.slice(0, 60)}${text.length > 60 ? '…' : ''}`,
+        conversationId: conversation._id,
+        platform: 'facebook',
+      }, fbAccount.organization?.toString());
+
       // Detect Bot Loop (Rate Limiter: max 10 messages per minute per conversation)
       try {
         const redis = require('../config/redis').redis;
@@ -247,6 +294,10 @@ async function handleFacebookMessage(event, fbAccount, agent) {
 
       // AI Response Logic & Credit Checks
       const user = await User.findById(fbAccount.user).select('+usage +subscription');
+      if (!user) {
+        logger.warn(`[FACEBOOK_DM] Owner user ${fbAccount.user} not found; message kept in inbox for manual reply`);
+        return;
+      }
       const Plan = require('../models/Plan');
       const userPlan = await Plan.findOne({ code: user.subscription?.plan || 'free' });
       const creditCost = userPlan ? userPlan.agentMsgCreditCost : 1;
@@ -266,33 +317,7 @@ async function handleFacebookMessage(event, fbAccount, agent) {
       }
 
       const limits = await user.getPlanLimits();
-      if (user.usage.messagesThisMonth >= limits.messages) return;
-
-      await conversation.addMessage({
-        role: 'user',
-        content: text,
-        waMessageId: messageId,
-        type: 'text',
-        timestamp: new Date(),
-      });
-      conversation.lastMessageAt = new Date();
-      conversation.isRead = false;
-      await conversation.save();
-
-      // IMMEDIATE UI UPDATE: Emit event and notification before AI starts processing
-      emitToUser(fbAccount.user.toString(), 'conversation_updated', {
-        conversationId: conversation._id,
-        messages: await conversation.getRecentMessages(),
-        customerPhone: conversation.customerPhone || senderId
-      });
-
-      emitNotification(fbAccount.user.toString(), {
-        type: 'new_message',
-        title: '💬 New Facebook Message',
-        message: `${conversation.customerName || senderId}: ${text.slice(0, 60)}${text.length > 60 ? '…' : ''}`,
-        conversationId: conversation._id,
-        platform: 'facebook',
-      });
+      if ((user.usage?.messagesThisMonth || 0) >= limits.messages) return;
 
       const contextWindow = agent ? agent.contextWindow : 10;
       const contextMessages = (await conversation.getRecentMessages(20))
@@ -347,6 +372,8 @@ async function handleFacebookMessage(event, fbAccount, agent) {
       emitToUser(fbAccount.user.toString(), 'ai_typing', { conversationId: conversation._id, isTyping: true });
       
       const tempAgent = agent || {
+          _id: `fb_dm_${fbAccount._id}`,
+          organization: fbAccount.organization,
           systemPrompt: fbAccount.messengerBotPrompt || "You are a helpful assistant. Reply to this Facebook message in a friendly way. Keep it short.",
           temperature: 0.7,
           contextWindow: 10,
@@ -514,6 +541,10 @@ async function handleFacebookComment(commentData, fbAccount, agent) {
 
         // Check credits
         const user = await User.findById(fbAccount.user).select('+usage +subscription');
+        if (!user) {
+          logger.warn(`[FB COMMENT] Owner user ${fbAccount.user} not found; skipping auto-reply`);
+          return;
+        }
         const Plan = require('../models/Plan');
         const userPlan = await Plan.findOne({ code: user.subscription?.plan || 'free' });
         const creditCost = userPlan ? userPlan.agentMsgCreditCost : 1;
@@ -532,7 +563,7 @@ async function handleFacebookComment(commentData, fbAccount, agent) {
         }
 
         const limits = await user.getPlanLimits();
-        if (user.usage.messagesThisMonth >= limits.messages) {
+        if ((user.usage?.messagesThisMonth || 0) >= limits.messages) {
           logger.warn(`User ${user._id} hit message limit for FB comment auto-reply`);
           return;
         }
@@ -558,6 +589,8 @@ async function handleFacebookComment(commentData, fbAccount, agent) {
         // Generate AI response
         const fullPrompt = (systemPrompt || "Reply to this Facebook comment.") + "\n\nRules: Keep it short, friendly, and under 2 sentences. Use emojis if appropriate.";
         const tempAgent = {
+          _id: `fb_comment_${fbAccount._id}`,
+          organization: fbAccount.organization,
           systemPrompt: fullPrompt,
           temperature: 0.7,
           contextWindow: 1

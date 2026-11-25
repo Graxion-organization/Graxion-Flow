@@ -2,11 +2,12 @@ const InstagramAccount = require('../models/InstagramAccount');
 const AppError = require('../utils/AppError');
 const logger = require('../utils/logger');
 const axios = require('axios');
+const { getMetaApiVersion } = require('../utils/metaApi');
 
 exports.connectAccount = async (req, res, next) => {
   try {
     const { igAccountId, pageId, pageAccessToken, igUsername } = req.body;
-    const apiVersion = process.env.META_API_VERSION || 'v19.0';
+    const apiVersion = getMetaApiVersion();
 
     if (!igAccountId || !pageId || !pageAccessToken) {
       return next(new AppError('igAccountId, pageId, and pageAccessToken are required', 400));
@@ -66,7 +67,7 @@ exports.autoConnect = async (req, res, next) => {
     const { accessToken } = req.body;
     if (!accessToken) return next(new AppError('Facebook access token is required', 400));
 
-    const apiVersion = process.env.META_API_VERSION || 'v19.0';
+    const apiVersion = getMetaApiVersion();
     let finalUserToken = accessToken;
 
     // Dedicated Meta App ID and App Secret from environment variables
@@ -249,7 +250,7 @@ exports.updateBotSettings = async (req, res, next) => {
     // Force refresh Meta Webhook subscription to ensure 'comments' field is active
     if (commentBotEnabled) {
       try {
-        const apiVersion = process.env.META_API_VERSION || 'v19.0';
+        const apiVersion = getMetaApiVersion();
         await axios.post(`https://graph.facebook.com/${apiVersion}/${account.pageId}/subscribed_apps`, null, {
           params: {
             subscribed_fields: 'messages,messaging_postbacks,feed',

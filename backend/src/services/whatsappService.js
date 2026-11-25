@@ -3,15 +3,14 @@ const logger = require('../utils/logger');
 const AppError = require('../utils/AppError');
 const fs = require('fs');
 const FormData = require('form-data');
-
-const META_API_BASE = `https://graph.facebook.com/${process.env.META_API_VERSION || 'v21.0'}`;
+const { getMetaApiBase } = require('../utils/metaApi');
 
 class WhatsAppService {
   constructor(accessToken, phoneNumberId) {
     this.accessToken = accessToken;
     this.phoneNumberId = phoneNumberId;
     this.client = axios.create({
-      baseURL: META_API_BASE,
+      baseURL: getMetaApiBase(),
       headers: {
         Authorization: `Bearer ${this.accessToken}`,
         'Content-Type': 'application/json',
@@ -317,7 +316,7 @@ class WhatsAppService {
     try {
       const axios = require('axios');
       // Fetches a generic access token using app secret (often used to manage system users)
-      const response = await axios.get('https://graph.facebook.com/v19.0/oauth/access_token', {
+      const response = await axios.get(`${getMetaApiBase()}/oauth/access_token`, {
         params: {
           client_id: appId,
           client_secret: appSecret,

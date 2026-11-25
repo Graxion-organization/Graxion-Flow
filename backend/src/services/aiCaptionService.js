@@ -1,6 +1,7 @@
 const { GoogleGenAI } = require('@google/genai');
 const SystemSetting = require('../models/SystemSetting');
 const logger = require('../utils/logger');
+const { DEFAULT_GEMINI_MODEL } = require('../utils/aiModels');
 
 const PLATFORM_LIMITS = {
   instagram: 2200,
@@ -93,7 +94,7 @@ Return a JSON object with this exact structure:
     try {
       const ai = await this.getGeminiClient();
       const response = await ai.models.generateContent({
-        model: 'gemini-2.5-flash',
+        model: DEFAULT_GEMINI_MODEL,
         contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
         config: {
           systemInstruction,

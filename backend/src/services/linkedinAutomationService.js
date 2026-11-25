@@ -126,19 +126,20 @@ class LinkedinAutomationService {
         try {
           // Generate AI Reply
           const systemPrompt = agent.systemPrompt || 'You are a helpful AI assistant.';
-          const modelName = agent.model || 'gemini-1.5-flash';
-          
+
           const contextMessages = [
             { role: 'system', content: `${systemPrompt}\n\nYou are replying to a LinkedIn comment. Keep it professional, concise, and engaging.` }
           ];
 
           // Use the aiService standard logic
-          const replyText = await AIService.generate(
+          const aiResult = await AIService.generate(
             agent,
             contextMessages,
             commentText,
             'linkedin'
           );
+
+          const replyText = aiResult?.content;
 
           if (replyText) {
             // Reply to comment

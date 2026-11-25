@@ -6,6 +6,7 @@ const RoutingEngine = require('./routingEngine');
 const AIService = require('./aiService');
 const logger = require('../utils/logger');
 const { GoogleGenerativeAI } = require('@google/generative-ai');
+const { DEFAULT_GEMINI_MODEL, getGeminiModelCandidates } = require('../utils/aiModels');
 
 const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY || 'MOCK_KEY');
 
@@ -78,7 +79,6 @@ class OrchestrationEngine {
   static async synthesizeResponses(userMessageText, agentResponses) {
     logger.info('[OrchestrationEngine] Synthesizing responses from multiple agents...');
     try {
-      const model = genAI.getGenerativeModel({ model: 'gemini-1.5-flash' });
       const prompt = `You are a Senior Response Synthesizer for an AI Multi-Agent Platform.
       The user sent a message that triggered multiple specialized AI agents. Your job is to combine their answers into a single, cohesive, friendly, and non-redundant response for the user.
 
@@ -92,8 +92,21 @@ class OrchestrationEngine {
       2. Avoid duplicate greetings, signature blocks, or repetitive instructions.
       3. Deliver the combined response directly without meta-text (like "Here is the combined response...").`;
 
-      const response = await model.generateContent(prompt);
-      return response.response.text().trim();
+      let lastError = null;
+
+      for (const modelName of getGeminiModelCandidates(DEFAULT_GEMINI_MODEL)) {
+        try {
+          const model = genAI.getGenerativeModel({ model: modelName });
+          const response = await model.generateContent(prompt);
+          const text = response.response.text().trim();
+          if (text) return text;
+        } catch (err) {
+          lastError = err;
+          logger.warn(`[Aggregation Engine] ${modelName} failed: ${err.message}`);
+        }
+      }
+
+      throw lastError || new Error('No Gemini model available for synthesis');
     } catch (err) {
       logger.error(`[Aggregation Engine] Failed to synthesize responses: ${err.message}`);
       // Fallback: Concatenate with newline separator

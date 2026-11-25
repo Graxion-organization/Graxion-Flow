@@ -6,6 +6,9 @@ const logger = require('../utils/logger');
  * Middleware to verify Meta (WhatsApp, Facebook, Instagram) webhook signatures.
  * Tests against META_APP_SECRET, INSTAGRAM_APP_SECRET, and FACEBOOK_APP_SECRET.
  */
+const cleanSecret = (value) =>
+  typeof value === 'string' ? value.trim().replace(/^['"]|['"]$/g, '') : value;
+
 exports.verifyMetaSignature = (req, res, next) => {
   if (process.env.BYPASS_WEBHOOK_SIGNATURE === 'true') {
     logger.info('[Webhook Signature] Bypassing signature verification (BYPASS_WEBHOOK_SIGNATURE=true)');
@@ -15,13 +18,17 @@ exports.verifyMetaSignature = (req, res, next) => {
   const signatureHeader = req.headers['x-hub-signature-256'];
   const isProduction = process.env.NODE_ENV === 'production';
   
-  // Collect all available secrets (Instagram, Meta, Facebook, WhatsApp)
+  // Collect all available secrets (Instagram, Meta, Facebook, WhatsApp).
+  // Secrets are trimmed/cleaned because values pasted with quotes into the
+  // hosting dashboard would otherwise never match Meta's HMAC.
   const appSecrets = [
     process.env.INSTAGRAM_APP_SECRET,
     process.env.META_APP_SECRET,
     process.env.FACEBOOK_APP_SECRET,
     process.env.WHATSAPP_APP_SECRET
-  ].filter(Boolean);
+  ]
+    .map(cleanSecret)
+    .filter(Boolean);
 
   const hasAppSecret = appSecrets.length > 0;
 

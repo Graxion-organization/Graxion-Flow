@@ -40,6 +40,27 @@ const isVoiceRequest = (message) => {
   return keywords.some((kw) => lowerMsg.includes(kw));
 };
 
+/**
+ * Decrypt a stored Meta access token, tolerating legacy plaintext values.
+ * Accounts connected before token encryption was enforced used to make every
+ * inbound webhook throw here, so the message was never persisted and the AI
+ * never replied. A plaintext bearer token is safe to use as-is.
+ */
+function decryptTokenSafely(value, context = 'token') {
+  if (!value) return value;
+  try {
+    return decrypt(value);
+  } catch (err) {
+    const looksEncrypted = typeof value === 'string' && value.split(':').length === 3;
+    if (!looksEncrypted) {
+      logger.warn(`[TOKEN_DECRYPT_FALLBACK] Stored ${context} is not encrypted; using it as plaintext.`);
+      return value;
+    }
+    logger.error(`[TOKEN_DECRYPT_FAILED] Could not decrypt stored ${context}: ${err.message}. Check ENCRYPTION_KEY.`);
+    throw err;
+  }
+}
+
 // GET - Webhook verification from Meta
 exports.verifyWebhook = async (req, res) => {
   try {
@@ -328,13 +349,41 @@ async function processSingleWebhookEvent(parsed, options = {}) {
       return;
     }
 
+    // Legacy accounts created before multi-tenancy may be missing `organization`.
+    // Without it the Conversation validation fails, so resolve it from the owner
+    // instead of dropping the message silently.
+    if (!waAccount.organization && waAccount.user) {
+      const owner = await User.findById(waAccount.user).select('organization');
+      if (owner?.organization) {
+        waAccount.organization = owner.organization;
+        await WhatsappAccount.updateOne(
+          { _id: waAccount._id },
+          { $set: { organization: owner.organization } }
+        ).catch(() => {});
+        logger.info('[ACCOUNT_ORG_BACKFILLED] Backfilled WhatsApp account organization from owner', {
+          accountId: waAccount._id,
+          organizationId: owner.organization
+        });
+      }
+    }
+
+    if (!waAccount.organization) {
+      logger.error('[ACCOUNT_MISSING_ORGANIZATION] WhatsApp account has no organization; cannot persist conversation', {
+        accountId: waAccount._id,
+        userId: waAccount.user,
+        phoneNumberId,
+        reason: 'ACCOUNT_MISSING_ORGANIZATION'
+      });
+      return;
+    }
+
     logger.info('[ACCOUNT_MATCHED] WhatsApp account matched successfully', {
       accountId: waAccount._id,
       phoneNumberId: waAccount.phoneNumberId,
       organizationId: waAccount.organization
     });
 
-    const waService = new WhatsAppService(decrypt(waAccount.accessToken), phoneNumberId);
+    const waService = new WhatsAppService(decryptTokenSafely(waAccount.accessToken, 'WhatsApp access token'), phoneNumberId);
 
     // 7. Parse Media & Content
     let mediaData = null;
@@ -407,9 +456,12 @@ async function processSingleWebhookEvent(parsed, options = {}) {
     if (!userMessageText) userMessageText = `[${type} received]`;
 
     // 8. Find Active Agent for this Account / Organization
-    let agent = await Agent.findOne({ organization: waAccount.organization, isActive: true }) ||
-                await Agent.findOne({ whatsappAccounts: waAccount._id, isActive: true }) ||
+    // Prefer agents explicitly bound to this WhatsApp account / platform so an
+    // Instagram-only agent never answers WhatsApp messages.
+    let agent = await Agent.findOne({ whatsappAccounts: waAccount._id, isActive: true }) ||
                 await Agent.findOne({ whatsappAccount: waAccount._id, isActive: true }) ||
+                await Agent.findOne({ organization: waAccount.organization, platform: { $in: ['whatsapp', 'both', 'all'] }, isActive: true }) ||
+                await Agent.findOne({ organization: waAccount.organization, isActive: true }) ||
                 await Agent.findOne({ user: waAccount.user, isActive: true }) ||
                 await Agent.findOne({ isActive: true });
 

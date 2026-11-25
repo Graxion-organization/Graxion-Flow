@@ -14,8 +14,11 @@ const checkMaintenance = async (req, res, next) => {
     const isAuthRoute = req.originalUrl.includes('/auth');
     const isHealthRoute = req.originalUrl.endsWith('/health');
     const isAdminUser = req.user && req.user.role === 'admin';
+    // Vendor webhooks must always be accepted & persisted. Blocking them during
+    // maintenance makes Meta/Telegram retry and silently loses customer messages.
+    const isWebhookRoute = req.originalUrl.includes('/webhook') || req.originalUrl.includes('/data-deletion');
 
-    if (isAdminRoute || isAuthRoute || isHealthRoute || isAdminUser || mongoose.connection.readyState !== 1) {
+    if (isAdminRoute || isAuthRoute || isHealthRoute || isWebhookRoute || isAdminUser || mongoose.connection.readyState !== 1) {
       return next();
     }
 

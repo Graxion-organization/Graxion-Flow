@@ -4,6 +4,7 @@ const YoutubeAccount = require('../models/YoutubeAccount');
 const YoutubeProvider = require('./youtubeProvider');
 const AIService = require('./aiService');
 const logger = require('../utils/logger');
+const { DEFAULT_GEMINI_MODEL } = require('../utils/aiModels');
 
 class YoutubeAutomationService {
   /**
@@ -48,7 +49,7 @@ class YoutubeAutomationService {
   static async processUserAutomation(automation) {
     // Verify organization is active (leakage prevention)
     const Organization = require('../models/Organization');
-    const org = await Organization.findOne({ _id: automation.organization, isActive: true });
+    const org = await Organization.findOne({ _id: automation.organization, isActive: { $ne: false } });
     if (!org) {
       logger.warn(`[YouTube Automation] Skipping automation for organization ${automation.organization} because it is suspended.`);
       return;
@@ -129,7 +130,7 @@ class YoutubeAutomationService {
 
       // Generate AI Reply
       const aiResponse = await AIService.generate(
-        { _id: 'youtube_auto', systemPrompt: automation.aiPrompt, model: 'gemini-1.5-flash', temperature: 0.7 },
+        { _id: `youtube_auto_${automation.organization}`, systemPrompt: automation.aiPrompt, model: DEFAULT_GEMINI_MODEL, temperature: 0.7 },
         [], // no context messages
         `Comment from ${authorName}: ${commentText}`,
         'youtube'

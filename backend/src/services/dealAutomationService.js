@@ -3,6 +3,7 @@ const Deal = require('../models/Deal');
 const Contact = require('../models/Contact');
 const logger = require('../utils/logger');
 const { emitToUser } = require('../utils/socket');
+const { DEFAULT_GEMINI_MODEL } = require('../utils/aiModels');
 
 const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
 
@@ -52,7 +53,7 @@ Respond ONLY with a valid JSON object in this format (no markdown tags):
 }`;
 
       const response = await ai.models.generateContent({
-        model: 'gemini-1.5-flash',
+        model: DEFAULT_GEMINI_MODEL,
         contents: prompt,
         config: {
           responseMimeType: "application/json",

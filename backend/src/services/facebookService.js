@@ -1,11 +1,12 @@
 const axios = require('axios');
 const logger = require('../utils/logger');
+const { getMetaApiVersion } = require('../utils/metaApi');
 
 class FacebookService {
   constructor(pageAccessToken, pageId) {
     this.accessToken = pageAccessToken;
     this.pageId = pageId;
-    this.apiVersion = process.env.META_API_VERSION || 'v19.0';
+    this.apiVersion = getMetaApiVersion();
     this.baseUrl = `https://graph.facebook.com/${this.apiVersion}`;
   }
 

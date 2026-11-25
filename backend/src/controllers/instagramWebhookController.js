@@ -181,7 +181,7 @@ exports.processWebhookPayload = async (body) => {
       organizationId: igAccount.organization,
     });
 
-    const org = await Organization.findOne({ _id: igAccount.organization, isActive: true });
+    const org = await Organization.findOne({ _id: igAccount.organization, isActive: { $ne: false } });
     if (!org) {
       logger.warn(`[ORGANIZATION_INACTIVE] Organization ${igAccount.organization} inactive. Skipping.`);
       continue;

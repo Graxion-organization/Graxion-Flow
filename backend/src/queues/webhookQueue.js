@@ -18,6 +18,19 @@ const webhookQueue = new Queue(WEBHOOK_QUEUE_NAME, {
   }
 });
 
+// BullMQ clients are EventEmitters: an unhandled 'error' event (flaky Redis,
+// Upstash limits, DNS blip, ...) crashes the whole Node process. Without these
+// handlers a single Redis error killed the server while the webhook had already
+// been acknowledged to Meta, so the message was never processed.
+webhookQueue.on('error', (err) => {
+  logger.error(`[BullMQ] Webhook queue connection error: ${err.message}`, {
+    service: 'bullmq',
+    provider: 'redis',
+    queueName: WEBHOOK_QUEUE_NAME,
+    stage: 'queue_connection',
+  });
+});
+
 const { isRedisReady } = require('../config/redis');
 
 /**
@@ -219,6 +232,15 @@ webhookWorker.on('failed', (job, err) => {
     jobId: job?.id ? String(job.id) : undefined,
     retryAttempt: job?.attemptsMade || 1,
     stage: 'job_failed_event'
+  });
+});
+
+webhookWorker.on('error', (err) => {
+  logger.error(`[BullMQ] Webhook worker error: ${err.message}`, {
+    service: 'bullmq',
+    provider: 'redis',
+    queueName: WEBHOOK_QUEUE_NAME,
+    stage: 'worker_connection',
   });
 });
 

@@ -77,6 +77,10 @@ if (useRedis) {
   pdfWorker.on('failed', (job, err) => {
     logger.info(`Job ${job.id} has failed with ${err.message}`);
   });
+
+  pdfWorker.on('error', (err) => {
+    logger.error(`[BullMQ] PDF worker connection error: ${err.message}`);
+  });
 } else {
   logger.info('⚠️  Redis is disabled. Set USE_REDIS=true in .env to enable background PDF workers.');
 }

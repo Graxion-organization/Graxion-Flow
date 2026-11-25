@@ -3,8 +3,9 @@ const WhatsappAccount = require('../models/WhatsappAccount');
 const AppError = require('../utils/AppError');
 const { encrypt } = require('../utils/encryption');
 const logger = require('../utils/logger');
+const { getMetaApiBase } = require('../utils/metaApi');
 
-const META_API_BASE = `https://graph.facebook.com/${process.env.META_API_VERSION || 'v21.0'}`;
+const META_API_BASE = getMetaApiBase();
 
 // Step 1: Exchange short-lived code for long-lived System User token & auto-connect WABAs / phone numbers
 exports.embeddedSignupCallback = async (req, res, next) => {

@@ -1,6 +1,7 @@
 const { GoogleGenAI } = require('@google/genai');
 const axios = require('axios');
 const logger = require('../utils/logger');
+const { DEFAULT_GEMINI_MODEL, getGeminiModelCandidates } = require('../utils/aiModels');
 
 
 // Initialize Gemini
@@ -10,21 +11,31 @@ const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
 const OPENROUTER_API_KEY = process.env.OPENROUTER_API_KEY;
 
 /**
- * Calls Gemini 2.5 Flash. Falls back to Gemini 2.5 Pro, then OpenRouter (DeepSeek) if it fails.
+ * Calls the current Gemini Flash model. Falls back to other supported Gemini
+ * models, then OpenRouter (DeepSeek) if it fails.
  */
 const generateResponse = async (prompt, contextData) => {
   const fullPrompt = `Context:\n${JSON.stringify(contextData)}\n\nQuestion:\n${prompt}`;
 
   try {
-    // 1. Try Gemini 2.5 Flash
-    logger.info('Attempting Gemini 2.5 Flash...');
-    const response = await ai.models.generateContent({
-      model: 'gemini-2.5-flash',
-      contents: fullPrompt,
-    });
-    return response.text;
+    // 1. Try the supported Gemini Flash models
+    let lastGeminiError = null;
+    for (const modelName of getGeminiModelCandidates(DEFAULT_GEMINI_MODEL)) {
+      try {
+        logger.info(`Attempting ${modelName}...`);
+        const response = await ai.models.generateContent({
+          model: modelName,
+          contents: fullPrompt,
+        });
+        if (response.text) return response.text;
+      } catch (modelErr) {
+        lastGeminiError = modelErr;
+        logger.warn(`${modelName} failed: ${modelErr.message}`);
+      }
+    }
+    throw lastGeminiError || new Error('All Gemini models failed');
   } catch (error) {
-    logger.warn('Gemini 2.5 Flash failed, attempting fallback to OpenRouter (DeepSeek)...', error.message);
+    logger.warn('Gemini generation failed, attempting fallback to OpenRouter (DeepSeek)...', error.message);
     
     // 2. Fallback to OpenRouter (DeepSeek)
     try {

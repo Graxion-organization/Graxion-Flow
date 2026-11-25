@@ -276,8 +276,9 @@ exports.streamAgentTest = catchAsync(async (req, res, next) => {
 
   try {
     const { GoogleGenerativeAI } = require('@google/generative-ai');
+    const { DEFAULT_GEMINI_MODEL } = require('../utils/aiModels');
     const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY || 'MOCK');
-    const model = genAI.getGenerativeModel({ model: 'gemini-1.5-flash', systemInstruction: agent.systemPrompt });
+    const model = genAI.getGenerativeModel({ model: DEFAULT_GEMINI_MODEL, systemInstruction: agent.systemPrompt });
     
     const result = await model.generateContentStream(message);
     

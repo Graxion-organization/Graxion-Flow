@@ -3,6 +3,7 @@ const User = require('../models/User');
 const YoutubeAccount = require('../models/YoutubeAccount');
 const AppError = require('../utils/AppError');
 const logger = require('../utils/logger');
+const { DEFAULT_GEMINI_MODEL } = require('../utils/aiModels');
 
 exports.getAuthUrl = (req, res) => {
   const clientId = process.env.GOOGLE_CLIENT_ID;
@@ -248,7 +249,7 @@ exports.autoReplyPost = async (req, res, next) => {
 
          try {
            const aiResponse = await AIService.generate(
-             { _id: 'youtube_auto', systemPrompt: automation.aiPrompt, model: 'gemini-1.5-flash', temperature: 0.7 },
+             { _id: `youtube_auto_${req.organization._id}`, systemPrompt: automation.aiPrompt, model: DEFAULT_GEMINI_MODEL, temperature: 0.7 },
              [],
              `Comment from ${authorName}: ${commentText}`,
              'youtube'

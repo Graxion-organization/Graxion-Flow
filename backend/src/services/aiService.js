@@ -3,6 +3,11 @@ const Agent = require('../models/Agent');
 const logger = require('../utils/logger');
 const { redis, isRedisReady } = require('../config/redis');
 const ApiRequestLog = require('../models/ApiRequestLog');
+const {
+  DEFAULT_GEMINI_MODEL,
+  normalizeGeminiModel,
+  getGeminiModelCandidates,
+} = require('../utils/aiModels');
 
 const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY || 'MOCK_KEY');
 
@@ -49,20 +54,56 @@ class AIService {
   static isWithinBusinessHours(businessHours) {
     if (!businessHours || !businessHours.enabled) return true;
 
-    const now = new Date();
-    // Use India timezone for logic
-    const timeString = now.toLocaleTimeString('en-US', { timeZone: 'Asia/Kolkata', hour12: false });
-    const currentHourMinute = timeString.substring(0, 5);
+    const timezone = businessHours.timezone || 'Asia/Kolkata';
     const dayNames = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
-    const currentDay = dayNames[now.getDay()];
 
-    const todayHours = businessHours[currentDay];
-    if (!todayHours || !todayHours.isOpen) return false;
-
-    if (currentHourMinute >= todayHours.start && currentHourMinute <= todayHours.end) {
-      return true;
+    let currentDay;
+    let currentHourMinute;
+    try {
+      const weekday = new Date().toLocaleDateString('en-US', { timeZone: timezone, weekday: 'long' });
+      currentDay = weekday.toLowerCase();
+      const timeString = new Date().toLocaleTimeString('en-US', {
+        timeZone: timezone,
+        hour12: false,
+        hour: '2-digit',
+        minute: '2-digit',
+      });
+      currentHourMinute = timeString.substring(0, 5);
+    } catch (err) {
+      currentDay = dayNames[new Date().getDay()];
+      currentHourMinute = new Date().toISOString().substring(11, 16);
     }
-    return false;
+
+    // Support both the schema shape (businessHours.schedule.monday = { active, open, close })
+    // and legacy/flat shapes (businessHours.monday = { isOpen, start, end }).
+    const schedule = businessHours.schedule || businessHours;
+    const todayHours = schedule[currentDay] || schedule[currentDay?.toUpperCase?.()];
+
+    // No configuration for the day means "open" instead of silently blocking replies.
+    if (!todayHours) return true;
+
+    const isOpen =
+      todayHours.isOpen !== undefined
+        ? todayHours.isOpen
+        : todayHours.active !== undefined
+          ? todayHours.active
+          : todayHours.open !== undefined && todayHours.close !== undefined
+            ? true
+            : false;
+
+    if (!isOpen) return false;
+
+    const start = todayHours.start || todayHours.open;
+    const end = todayHours.end || todayHours.close;
+
+    if (!start || !end) return true;
+
+    // Overnight windows such as 22:00 -> 02:00
+    if (end < start) {
+      return currentHourMinute >= start || currentHourMinute <= end;
+    }
+
+    return currentHourMinute >= start && currentHourMinute <= end;
   }
 
   static shouldHandoffToHuman(userMessageText, handoffKeywords) {
@@ -149,6 +190,38 @@ class AIService {
       await AIService.logApiRequest('gemini', modelName, { systemPrompt, history, userMessageText }, null, 'FAILED', error, startTime);
       throw error;
     }
+  }
+
+  /**
+   * Try the preferred Gemini model first, then fall back through the supported
+   * model list. Guards against retired models, missing model access on the API
+   * key and temporary model outages.
+   */
+  static async callGeminiWithFallback(preferredModel, systemPrompt, effectiveContext, userMessageText, temperature) {
+    const candidates = getGeminiModelCandidates(preferredModel);
+    let lastError = null;
+
+    for (const candidate of candidates) {
+      try {
+        if (candidate !== candidates[0]) {
+          logger.warn(`[AI_SERVICE] Retrying with fallback Gemini model: ${candidate}`);
+        }
+        return await AIService.callGemini(
+          candidate,
+          systemPrompt,
+          effectiveContext,
+          userMessageText,
+          temperature
+        );
+      } catch (error) {
+        lastError = error;
+        logger.warn(
+          `[AI_SERVICE] Gemini model ${candidate} failed: ${error.message || error}. Trying next fallback...`
+        );
+      }
+    }
+
+    throw lastError || new Error('All configured Gemini models failed.');
   }
 
   static async callOpenAI(modelName, systemPrompt, effectiveContext, userMessageText, temperature) {
@@ -280,11 +353,19 @@ class AIService {
       // 2. Safe Redis cache check (v4 prefix immediately bypasses any stale/poisoned keys in Redis)
       const contextString = JSON.stringify(cleanContext.slice(-4));
       const cacheHash = Buffer.from((userMessageText + contextString).toLowerCase().trim()).toString('base64').substring(0, 64);
-      const cacheKey = `ai_cache_v4:${agent._id}:${cacheHash}`;
-      
+      // Scope the cache per agent/organization. Temp agents used to share the
+      // same id (or have no id at all), which could serve one tenant's cached
+      // reply to another tenant. Skip caching entirely when there is no scope.
+      const cacheScope = agent._id
+        ? String(agent._id)
+        : agent.organization
+          ? String(agent.organization)
+          : null;
+      const cacheKey = cacheScope ? `ai_cache_v4:${cacheScope}:${cacheHash}` : null;
+
       let cached = null;
       try {
-        if (isRedisReady() && typeof redis.get === 'function') {
+        if (cacheKey && isRedisReady() && typeof redis.get === 'function') {
           const getPromise = redis.get(cacheKey);
           const timeoutPromise = new Promise((_, reject) => setTimeout(() => reject(new Error('Cache timeout')), 500));
           cached = await Promise.race([getPromise, timeoutPromise]);
@@ -326,10 +407,10 @@ class AIService {
         systemPrompt += `\n\n[Context Memory/Learned Profile]:\n${memoryContext}`;
       }
  
-      let modelName = agent.model || 'gemini-1.5-flash';
-      if (modelName === 'gemini-2.5-flash') {
-        modelName = 'gemini-1.5-flash';
-      }
+      let modelName = agent.model || DEFAULT_GEMINI_MODEL;
+      // Retired models (gemini-1.5-*, gemini-2.0-*, deprecated 2.5) are mapped
+      // to a currently supported model so stored agent configs keep working.
+      modelName = normalizeGeminiModel(modelName);
       let responseText = '';
 
       try {
@@ -344,22 +425,22 @@ class AIService {
           responseText = await this.callOpenRouter(modelName, systemPrompt, effectiveContext, userMessageText, agent.temperature);
         } else {
           logger.info(`[RENDER_LOG] [AI_SERVICE] Calling Gemini model: ${modelName}`);
-          responseText = await this.callGemini(modelName, systemPrompt, effectiveContext, userMessageText, agent.temperature);
+          responseText = await this.callGeminiWithFallback(modelName, systemPrompt, effectiveContext, userMessageText, agent.temperature);
         }
       } catch (providerError) {
         logger.error(`[RENDER_LOG] [AI_SERVICE] Primary AI Provider Error (${modelName}): ${providerError.message}`);
-        logger.info(`[RENDER_LOG] [AI_SERVICE] Falling back to default Gemini model (gemini-1.5-flash)...`);
-        
+        logger.info(`[RENDER_LOG] [AI_SERVICE] Falling back to default Gemini model (${DEFAULT_GEMINI_MODEL})...`);
+
         try {
-          // Fallback to default Gemini if primary fails
-          responseText = await this.callGemini('gemini-1.5-flash', systemPrompt, effectiveContext, userMessageText, agent.temperature);
+          // Fallback to the current default Gemini model if the primary fails
+          responseText = await this.callGeminiWithFallback(DEFAULT_GEMINI_MODEL, systemPrompt, effectiveContext, userMessageText, agent.temperature);
         } catch (geminiError) {
           logger.error(`[RENDER_LOG] [AI_SERVICE] Fallback Gemini Error: ${geminiError.message}`);
-          
+
           // OpenRouter Ultimate Fallbacks (ordered by speed and reliability)
           const openRouterFallbacks = [
+            'google/gemini-2.5-flash',
             'meta-llama/llama-3.3-70b-instruct',
-            'google/gemini-flash-1.5',
             'qwen/qwen-2.5-72b-instruct',
             'meta-llama/llama-3.1-8b-instruct',
             'mistralai/mistral-small-24b-instruct-2501'
@@ -401,7 +482,7 @@ class AIService {
 
       // Cache valid non-error answer for 24 hours (non-blocking fire-and-forget)
       try {
-        if (isRedisReady() && typeof redis.setex === 'function') {
+        if (cacheKey && isRedisReady() && typeof redis.setex === 'function') {
           redis.setex(cacheKey, 86400, responseText).catch(() => {});
         }
       } catch (redisWriteErr) {
@@ -460,7 +541,7 @@ class AIService {
 
   static async summarizeContext(messages) {
     try {
-      const model = genAI.getGenerativeModel({ model: 'gemini-1.5-flash' });
+      const model = genAI.getGenerativeModel({ model: DEFAULT_GEMINI_MODEL });
       const prompt =
         'Summarize the following chat history into a dense paragraph retaining all important facts and user intents: \n' +
         JSON.stringify(messages);

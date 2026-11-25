@@ -1,6 +1,7 @@
 const TelegramAccount = require('../models/TelegramAccount');
 const AppError = require('../utils/AppError');
 const TelegramService = require('../services/telegramService');
+const logger = require('../utils/logger');
 
 exports.connectAccount = async (req, res, next) => {
   try {
