@@ -45,6 +45,12 @@ router.post(['/webhook', '/'], (req, res, next) => {
 // Protected routes
 router.use(protect);
 router.use(injectOrganization);
+
+// Diagnostics must work even when the user has no workspace yet (the very
+// situation that blocks the rest of the inbox), so mount it before the
+// requireOrganization gate.
+router.get('/diagnostics', waController.getDiagnostics);
+
 router.use(requireOrganization);
 
 // Embedded Signup routes
@@ -57,7 +63,6 @@ router.get('/accounts/:id/quality-rating', waController.getQualityRating);
 
 router.post('/connect', validate(schemas.connectWhatsapp), waController.connectAccount);
 router.get('/accounts', waController.getAccounts);
-router.get('/diagnostics', waController.getDiagnostics);
 router.get('/', waController.getAccounts);
 router.get('/:id', waController.getAccount);
 router.post('/:id/verify', waController.verifyConnection);
