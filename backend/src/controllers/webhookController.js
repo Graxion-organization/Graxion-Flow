@@ -6,7 +6,8 @@ const Conversation = require('../models/Conversation');
 const Message = require('../models/Message');
 const Contact = require('../models/Contact');
 const User = require('../models/User');
-const { decrypt } = require('../utils/encryption');
+const { safeDecrypt } = require('../utils/encryption');
+const { ensureAccountOrganization } = require('../utils/organizationResolver');
 const logger = require('../utils/logger');
 const { emitToUser, emitNotification } = require('../utils/socket');
 const creditHelper = require('../utils/creditHelper');
@@ -49,14 +50,13 @@ const isVoiceRequest = (message) => {
 function decryptTokenSafely(value, context = 'token') {
   if (!value) return value;
   try {
-    return decrypt(value);
+    return safeDecrypt(value);
   } catch (err) {
-    const looksEncrypted = typeof value === 'string' && value.split(':').length === 3;
-    if (!looksEncrypted) {
-      logger.warn(`[TOKEN_DECRYPT_FALLBACK] Stored ${context} is not encrypted; using it as plaintext.`);
-      return value;
-    }
-    logger.error(`[TOKEN_DECRYPT_FAILED] Could not decrypt stored ${context}: ${err.message}. Check ENCRYPTION_KEY.`);
+    logger.error(`[TOKEN_DECRYPT_FAILED] Could not decrypt stored ${context}: ${err.message}. Check ENCRYPTION_KEY and reconnect the account.`, {
+      service: 'webhookController',
+      provider: 'whatsapp',
+      stage: 'token_decrypt',
+    });
     throw err;
   }
 }
@@ -350,19 +350,15 @@ async function processSingleWebhookEvent(parsed, options = {}) {
     }
 
     // Legacy accounts created before multi-tenancy may be missing `organization`.
-    // Without it the Conversation validation fails, so resolve it from the owner
-    // instead of dropping the message silently.
-    if (!waAccount.organization && waAccount.user) {
-      const owner = await User.findById(waAccount.user).select('organization');
-      if (owner?.organization) {
-        waAccount.organization = owner.organization;
-        await WhatsappAccount.updateOne(
-          { _id: waAccount._id },
-          { $set: { organization: owner.organization } }
-        ).catch(() => {});
-        logger.info('[ACCOUNT_ORG_BACKFILLED] Backfilled WhatsApp account organization from owner', {
+    // Multi-tenancy now stores membership on Organization.members (+
+    // User.currentOrganization), so the old `User.organization` lookup always
+    // returned undefined and every message from those accounts was dropped.
+    if (!waAccount.organization) {
+      const resolvedOrg = await ensureAccountOrganization(waAccount);
+      if (resolvedOrg) {
+        logger.info('[ACCOUNT_ORG_BACKFILLED] Backfilled WhatsApp account organization', {
           accountId: waAccount._id,
-          organizationId: owner.organization
+          organizationId: resolvedOrg
         });
       }
     }
@@ -383,7 +379,33 @@ async function processSingleWebhookEvent(parsed, options = {}) {
       organizationId: waAccount.organization
     });
 
-    const waService = new WhatsAppService(decryptTokenSafely(waAccount.accessToken, 'WhatsApp access token'), phoneNumberId);
+    // Never let a broken/rotated token stop the customer message from reaching
+    // the inbox. We create the Meta client only if the token can be used; the
+    // message is still persisted below so a human can reply after reconnecting.
+    let waService = null;
+    let tokenError = null;
+    try {
+      const accessToken = decryptTokenSafely(waAccount.accessToken, 'WhatsApp access token');
+      if (accessToken) {
+        waService = new WhatsAppService(accessToken, phoneNumberId);
+      } else {
+        tokenError = new Error('WhatsApp access token is missing on the account');
+      }
+    } catch (err) {
+      tokenError = err;
+    }
+
+    if (!waService) {
+      logger.error('[TOKEN_UNAVAILABLE] WhatsApp token unusable; customer message will still be saved to the inbox', {
+        service: 'webhookController',
+        provider: 'whatsapp',
+        accountId: waAccount._id,
+        phoneNumberId,
+        messageId,
+        reason: tokenError?.code || 'TOKEN_UNAVAILABLE',
+        errorMessage: tokenError?.message
+      });
+    }
 
     // 7. Parse Media & Content
     let mediaData = null;
@@ -406,6 +428,7 @@ async function processSingleWebhookEvent(parsed, options = {}) {
     if (type === 'audio' && audioId) {
       logger.info(`[MEDIA_AUDIO_INCOMING] Audio message from ${from}. Downloading and transcribing...`);
       try {
+        if (!waService) throw new Error('WhatsApp token unavailable for media download');
         const mediaUrl = await waService.getMediaUrl(audioId);
         const tempAudioPath = path.join(os.tmpdir(), `incoming_${audioId}.ogg`);
         await waService.downloadMedia(mediaUrl, tempAudioPath);
@@ -427,17 +450,21 @@ async function processSingleWebhookEvent(parsed, options = {}) {
     } else if (type === 'image' && imageId) {
       userMessageText = text || '[Image received]';
       try {
+        if (!waService) throw new Error('WhatsApp token unavailable for media download');
         const mediaUrl = await waService.getMediaUrl(imageId);
         mediaData = { type: 'image', url: mediaUrl, id: imageId };
       } catch (err) {
+        mediaData = mediaData || { type: 'image', id: imageId };
         logger.error('Failed to process image:', err.message);
       }
     } else if (type === 'document' && documentId) {
       userMessageText = text || '[Document received]';
       try {
+        if (!waService) throw new Error('WhatsApp token unavailable for media download');
         const mediaUrl = await waService.getMediaUrl(documentId);
         mediaData = { type: 'document', url: mediaUrl, id: documentId };
       } catch (err) {
+        mediaData = mediaData || { type: 'document', id: documentId };
         logger.error('Failed to process document:', err.message);
       }
     } else if (type === 'location' && location) {
@@ -471,6 +498,27 @@ async function processSingleWebhookEvent(parsed, options = {}) {
       platform: 'whatsapp',
       customerPhone: from,
     }).sort({ createdAt: -1 });
+
+    // Heal conversations created before multi-tenancy (no organization) so the
+    // existing thread reappears in the inbox instead of a duplicate being made.
+    if (!conversation && waAccount.user) {
+      conversation = await Conversation.findOne({
+        user: waAccount.user,
+        platform: 'whatsapp',
+        customerPhone: from,
+        organization: null,
+      }).sort({ createdAt: -1 });
+
+      if (conversation) {
+        conversation.organization = waAccount.organization;
+        if (!conversation.whatsappAccount) conversation.whatsappAccount = waAccount._id;
+        await conversation.save().catch(() => {});
+        logger.info('[CONVERSATION_ORG_BACKFILLED] Re-scoped legacy conversation to organization', {
+          conversationId: conversation._id,
+          organizationId: waAccount.organization
+        });
+      }
+    }
 
     const isNewConversation = !conversation;
     if (!conversation) {
@@ -542,6 +590,17 @@ async function processSingleWebhookEvent(parsed, options = {}) {
         conversationId: conversation._id,
         platform: 'whatsapp',
       }, waAccount.organization?.toString());
+    }
+
+    // If the token cannot be decrypted/used, the customer message is already
+    // safely in the inbox. Stop here so a human can reply after reconnecting
+    // the number, and leave the row retryable for a later Meta redelivery.
+    if (!waService) {
+      await updateMessageProcessingState(persistedCustomerMessage, {
+        processingStatus: 'failed',
+        processingError: tokenError?.message || 'TOKEN_UNAVAILABLE',
+      });
+      return;
     }
 
     // 12. TRAI DND Opt-Out Check

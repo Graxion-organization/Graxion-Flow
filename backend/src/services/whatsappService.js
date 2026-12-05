@@ -228,6 +228,96 @@ class WhatsAppService {
     }
   }
 
+  // --- Inbound media helpers ---
+
+  /**
+   * Resolve a Meta media ID to a temporary download URL.
+   * WhatsApp Cloud API requires the app access token to fetch this URL.
+   */
+  async getMediaUrl(mediaId) {
+    try {
+      const response = await this.client.get(`/${mediaId}`);
+      return response.data?.url || null;
+    } catch (err) {
+      logger.error('WhatsApp getMediaUrl error:', err.response?.data || err.message);
+      throw new AppError('Failed to resolve WhatsApp media URL.', 502);
+    }
+  }
+
+  /**
+   * Download a media URL to a local file. Meta requires the Authorization
+   * header for media URLs, which this.client already carries.
+   */
+  async downloadMedia(mediaUrl, filePath) {
+    try {
+      const { pipeline } = require('stream/promises');
+      const response = await this.client.get(mediaUrl, { responseType: 'stream' });
+      await pipeline(response.data, fs.createWriteStream(filePath));
+      return filePath;
+    } catch (err) {
+      logger.error('WhatsApp downloadMedia error:', err.response?.data || err.message);
+      throw new AppError('Failed to download WhatsApp media.', 502);
+    }
+  }
+
+  /**
+   * Fetch the phone number's profile/quality information.
+   * Used by connect/verify/diagnostics so we can prove the token really works.
+   */
+  async getPhoneNumberInfo() {
+    try {
+      const response = await this.client.get(`/${this.phoneNumberId}`, {
+        params: {
+          fields: [
+            'verified_name',
+            'display_phone_number',
+            'quality_rating',
+            'code_verification_status',
+            'platform_type',
+            'status',
+            'name_status',
+          ].join(','),
+        },
+      });
+      return response.data;
+    } catch (err) {
+      logger.error('WhatsApp getPhoneNumberInfo error:', err.response?.data || err.message);
+      const appErr = new AppError('Failed to fetch WhatsApp phone number info.', 502);
+      appErr.statusCode = err.response?.status || 502;
+      appErr.errorCode = err.response?.data?.error?.code || err.code;
+      appErr.response = err.response;
+      throw appErr;
+    }
+  }
+
+  /**
+   * Check whether the app is subscribed to this WABA. If it is not, Meta will
+   * never deliver inbound messages to our webhook.
+   */
+  async getSubscribedApps(wabaId) {
+    try {
+      const response = await this.client.get(`/${wabaId}/subscribed_apps`);
+      return response.data;
+    } catch (err) {
+      logger.error('WhatsApp getSubscribedApps error:', err.response?.data || err.message);
+      throw new AppError('Failed to fetch WABA webhook subscription.', 502);
+    }
+  }
+
+  /**
+   * Subscribe the app to a WABA so inbound messages reach the webhook.
+   * Safe to call repeatedly (Meta treats it as idempotent).
+   */
+  async subscribeApp(wabaId) {
+    try {
+      const response = await this.client.post(`/${wabaId}/subscribed_apps`);
+      return response.data;
+    } catch (err) {
+      logger.error('WhatsApp subscribeApp error:', err.response?.data || err.message);
+      throw new AppError('Failed to subscribe WABA to the webhook.', 502);
+    }
+  }
+
   // --- Meta API Advanced Management ---
 
   async registerPhoneNumber(pin) {
@@ -332,7 +422,14 @@ class WhatsAppService {
 
   // --- Static Verifier & Parser ---
   static async verifyWebhook(mode, token, challenge) {
-    const validVerifyToken = process.env.META_WEBHOOK_VERIFY_TOKEN || process.env.WHATSAPP_VERIFY_TOKEN;
+    // Support all historical names. Some deployments (and render.yaml) only
+    // set META_VERIFY_TOKEN, which used to make Meta's GET verification fail
+    // with 403 so the callback was never registered and inbound messages
+    // never arrived.
+    const validVerifyToken =
+      process.env.META_WEBHOOK_VERIFY_TOKEN ||
+      process.env.WHATSAPP_VERIFY_TOKEN ||
+      process.env.META_VERIFY_TOKEN;
     if (mode === 'subscribe' && validVerifyToken && token === validVerifyToken) {
       return challenge;
     }

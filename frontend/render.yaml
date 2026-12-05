@@ -17,10 +17,20 @@ services:
         sync: false
       - key: JWT_REFRESH_SECRET
         sync: false
+      - key: META_APP_ID
+        sync: false
+      - key: META_APP_SECRET
+        sync: false
       - key: META_VERIFY_TOKEN
         sync: false
+      - key: META_WEBHOOK_VERIFY_TOKEN
+        sync: false
+      - key: WHATSAPP_VERIFY_TOKEN
+        sync: false
+      - key: REDIS_URL
+        sync: false
       - key: META_API_VERSION
-        value: v18.0
+        value: v23.0
       - key: OPENAI_API_KEY
         sync: false
       - key: ANTHROPIC_API_KEY

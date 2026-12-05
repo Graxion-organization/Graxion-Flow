@@ -31,4 +31,29 @@ const decrypt = (encryptedText) => {
   return decrypted;
 };
 
-module.exports = { encrypt, decrypt };
+/**
+ * Decrypt a stored secret while tolerating legacy plaintext values.
+ *
+ * Accounts connected before token encryption was enforced used to store the
+ * raw bearer token. Calling decrypt() on those values throws and, in the
+ * WhatsApp pipeline, meant the customer message was never persisted and the
+ * reply could never be sent. A value that does not look like our
+ * `iv:authTag:ciphertext` format is treated as plaintext.
+ */
+const safeDecrypt = (value) => {
+  if (!value || typeof value !== 'string') return value;
+  // Our encrypted format is exactly three colon-separated hex parts.
+  const parts = value.split(':');
+  const looksEncrypted = parts.length === 3 && parts.every((p) => /^[0-9a-f]+$/i.test(p));
+  if (!looksEncrypted) return value;
+  try {
+    return decrypt(value);
+  } catch (err) {
+    // Token exists in encrypted form but the key does not match (rotated key).
+    // Re-throw so callers can surface an actionable "reconnect your account".
+    err.code = 'TOKEN_DECRYPT_FAILED';
+    throw err;
+  }
+};
+
+module.exports = { encrypt, decrypt, safeDecrypt };

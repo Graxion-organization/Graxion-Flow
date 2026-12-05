@@ -569,7 +569,7 @@ export default function ConversationsPage() {
       setReplyingToMessage(null);
       // Optimistic update is not strictly needed because the socket will instantly give us the conversation_updated event.
     } catch (err) {
-      toast.error('Failed to send reply');
+      toast.error(err.response?.data?.message || err.message || 'Failed to send reply');
     } finally {
       setSendingReply(false);
     }

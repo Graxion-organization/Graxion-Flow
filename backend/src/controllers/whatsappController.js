@@ -1,7 +1,7 @@
 const WhatsappAccount = require('../models/WhatsappAccount');
 const WhatsAppService = require('../services/whatsappService');
 const AppError = require('../utils/AppError');
-const { encrypt, decrypt } = require('../utils/encryption');
+const { encrypt, safeDecrypt } = require('../utils/encryption');
 const logger = require('../utils/logger');
 
 // Connect a WhatsApp Business account
@@ -36,7 +36,16 @@ exports.connectAccount = async (req, res, next) => {
       webhookVerified = true;
       logger.info(`Meta API verified phone: ${phoneNumberId}`);
     } catch (metaErr) {
-      logger.warn(`Meta API verification skipped for ${phoneNumberId}: ${metaErr.message}`);
+      const metaStatus = metaErr.response?.status || metaErr.statusCode;
+      const metaCode = metaErr.response?.data?.error?.code || metaErr.errorCode;
+      const metaMessage = metaErr.response?.data?.error?.message || metaErr.message;
+      const isAuthError = metaCode === 190 || [401, 403].includes(metaStatus);
+      logger.warn(`Meta API verification failed for ${phoneNumberId}: ${metaMessage}`);
+      // Do not save a connection that Meta already rejected: otherwise the UI
+      // says "Connected" while every send/receive keeps failing silently.
+      if (isAuthError) {
+        return next(new AppError(`Meta rejected the WhatsApp access token: ${metaMessage}. Please reconnect the number with a valid token.`, 400));
+      }
     }
 
     const account = await WhatsappAccount.findOneAndUpdate(
@@ -58,10 +67,29 @@ exports.connectAccount = async (req, res, next) => {
       { upsert: true, new: true, setDefaultsOnInsert: true }
     );
 
+    // Make sure Meta delivers inbound messages for this WABA. A missing
+    // subscription is the most common reason an inbox silently receives
+    // nothing even though sending still works.
+    let webhookSubscribed = false;
+    try {
+      const waService = new WhatsAppService(accessToken, phoneNumberId);
+      if (wabaId) {
+        const subResult = await waService.subscribeApp(wabaId);
+        webhookSubscribed = Boolean(subResult?.success ?? true);
+        logger.info(`[WA_SUBSCRIBED] WABA ${wabaId} subscribed to app for inbound webhooks`);
+      }
+    } catch (subErr) {
+      logger.warn(`[WA_SUBSCRIBE_FAILED] Could not subscribe WABA ${wabaId}: ${subErr.message}`);
+    }
+
     const accountObj = account.toObject();
     delete accountObj.accessToken;
 
-    res.status(201).json({ status: 'success', message: 'WhatsApp account connected and verified!', data: { account: accountObj } });
+    res.status(201).json({
+      status: 'success',
+      message: 'WhatsApp account connected and verified!',
+      data: { account: accountObj, webhookSubscribed },
+    });
   } catch (err) {
     logger.error('Connect WA account error:', err);
     next(err);
@@ -131,8 +159,31 @@ exports.verifyConnection = async (req, res, next) => {
 
     if (!account) return next(new AppError('Account not found.', 404));
 
-    const waService = new WhatsAppService(decrypt(account.accessToken), account.phoneNumberId);
+    let waToken;
+    try {
+      waToken = safeDecrypt(account.accessToken);
+    } catch (_) {
+      await WhatsappAccount.findByIdAndUpdate(req.params.id, {
+        status: 'error',
+        errorMessage: 'Stored access token could not be decrypted. Reconnect the account.',
+      });
+      return next(new AppError('Stored WhatsApp access token could not be decrypted. Please reconnect the account.', 400));
+    }
+    if (!waToken) return next(new AppError('WhatsApp access token is missing. Please reconnect the account.', 400));
+
+    const waService = new WhatsAppService(waToken, account.phoneNumberId);
     const info = await waService.getPhoneNumberInfo();
+
+    // Repair the webhook subscription while we're here.
+    let webhookSubscribed = false;
+    try {
+      if (account.wabaId) {
+        await waService.subscribeApp(account.wabaId);
+        webhookSubscribed = true;
+      }
+    } catch (subErr) {
+      logger.warn(`[WA_SUBSCRIBE_FAILED] Verify could not subscribe WABA ${account.wabaId}: ${subErr.message}`);
+    }
 
     account.status = 'connected';
     account.isActive = true;
@@ -143,12 +194,15 @@ exports.verifyConnection = async (req, res, next) => {
 
     const accountObj = account.toObject();
     delete accountObj.accessToken;
-    res.status(200).json({ status: 'success', data: { account: accountObj } });
+    res.status(200).json({ status: 'success', data: { account: accountObj, webhookSubscribed } });
   } catch (err) {
-    await WhatsappAccount.findByIdAndUpdate(req.params.id, {
-      status: 'error',
-      errorMessage: err.message,
-    });
+    const isAuthError = err.errorCode === 190 || [401, 403].includes(err.statusCode) || [401, 403].includes(err.response?.status);
+    if (isAuthError) {
+      await WhatsappAccount.findByIdAndUpdate(req.params.id, {
+        status: 'error',
+        errorMessage: err.message,
+      });
+    }
     next(err);
   }
 };
@@ -193,7 +247,7 @@ exports.updateBusinessProfile = async (req, res, next) => {
 
     if (!account) return next(new AppError('Account not found', 404));
 
-    const waService = new WhatsAppService(decrypt(account.accessToken), account.phoneNumberId);
+    const waService = new WhatsAppService(safeDecrypt(account.accessToken), account.phoneNumberId);
     
     const payload = {
       messaging_product: 'whatsapp',
@@ -224,7 +278,7 @@ exports.getQualityRating = async (req, res, next) => {
 
     if (!account) return next(new AppError('Account not found', 404));
 
-    const waService = new WhatsAppService(decrypt(account.accessToken), account.phoneNumberId);
+    const waService = new WhatsAppService(safeDecrypt(account.accessToken), account.phoneNumberId);
     const info = await waService.getPhoneNumberInfo();
 
     account.qualityRating = info.quality_rating || 'UNKNOWN';
@@ -241,5 +295,123 @@ exports.getQualityRating = async (req, res, next) => {
   } catch (err) {
     logger.error('Get Quality Rating error:', err.response?.data || err.message);
     next(new AppError('Failed to fetch quality rating from Meta', 500));
+  }
+};
+
+/**
+ * GET /api/whatsapp/diagnostics
+ *
+ * One-shot health check for the WhatsApp pipeline. Tells you exactly where the
+ * failure is: token missing/undecryptable, Meta rejecting the token, WABA not
+ * subscribed (no inbound webhooks), or account not scoped to the organization
+ * (nothing visible in the inbox).
+ */
+exports.getDiagnostics = async (req, res, next) => {
+  try {
+    const orgId = req.organization?._id || req.user?.currentOrganization || req.user?.organization || null;
+    const userId = req.user?._id;
+
+    const accounts = await WhatsappAccount.find({
+      ...(orgId ? { organization: orgId } : { user: userId }),
+    })
+      .select('+accessToken')
+      .lean();
+
+    const verifyTokenConfigured = Boolean(
+      process.env.META_WEBHOOK_VERIFY_TOKEN ||
+      process.env.WHATSAPP_VERIFY_TOKEN ||
+      process.env.META_VERIFY_TOKEN
+    );
+
+    const diagnostics = [];
+
+    for (const account of accounts) {
+      let tokenStatus = account.accessToken ? 'present' : 'missing';
+      let tokenError = null;
+      let metaPhone = null;
+      let subscription = null;
+
+      let token = null;
+      if (account.accessToken) {
+        try {
+          token = safeDecrypt(account.accessToken);
+          tokenStatus = 'decrypted';
+        } catch (err) {
+          tokenStatus = 'decrypt_failed';
+          tokenError = 'ENCRYPTION_KEY does not match the key used to store this token. Reconnect the account.';
+        }
+      }
+
+      if (token) {
+        const waService = new WhatsAppService(token, account.phoneNumberId);
+        try {
+          const info = await waService.getPhoneNumberInfo();
+          metaPhone = {
+            verifiedName: info.verified_name,
+            displayPhoneNumber: info.display_phone_number,
+            qualityRating: info.quality_rating,
+            codeVerificationStatus: info.code_verification_status,
+            platformType: info.platform_type,
+          };
+          tokenStatus = 'meta_ok';
+        } catch (err) {
+          tokenStatus = 'meta_rejected';
+          tokenError = err.response?.data?.error?.message || err.message;
+        }
+
+        if (account.wabaId) {
+          try {
+            const sub = await waService.getSubscribedApps(account.wabaId);
+            const apps = sub?.data || [];
+            subscription = {
+              subscribed: apps.length > 0,
+              apps: apps.map((a) => ({ whatsapp_business_api_data: a.whatsapp_business_api_data })),
+            };
+          } catch (err) {
+            subscription = {
+              subscribed: false,
+              error: err.response?.data?.error?.message || err.message,
+            };
+          }
+        }
+      }
+
+      diagnostics.push({
+        accountId: account._id,
+        phoneNumberId: account.phoneNumberId,
+        wabaId: account.wabaId,
+        displayPhoneNumber: account.displayPhoneNumber,
+        accountStatus: account.status,
+        isActive: account.isActive,
+        organization: account.organization || null,
+        orgMatchesCurrentWorkspace: orgId ? String(account.organization) === String(orgId) : null,
+        tokenStatus,
+        tokenError,
+        metaPhone,
+        wabaSubscription: subscription,
+        verdict:
+          tokenStatus === 'meta_ok' && subscription?.subscribed
+            ? 'HEALTHY'
+            : tokenStatus !== 'meta_ok'
+            ? 'TOKEN_PROBLEM'
+            : 'WEBHOOK_NOT_SUBSCRIBED',
+      });
+    }
+
+    res.status(200).json({
+      status: 'success',
+      data: {
+        organizationId: orgId,
+        webhookVerifyTokenConfigured: verifyTokenConfigured,
+        webhookCallbackUrls: [
+          '/api/whatsapp/webhook',
+          '/api/webhook',
+          '/api/webhooks/whatsapp',
+        ],
+        accounts: diagnostics,
+      },
+    });
+  } catch (err) {
+    next(err);
   }
 };

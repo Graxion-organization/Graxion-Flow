@@ -4,7 +4,7 @@ const WhatsAppService = require('../services/whatsappService');
 const systemTemplates = require('../utils/systemTemplates');
 const catchAsync = require('../utils/catchAsync');
 const AppError = require('../utils/AppError');
-const { decrypt } = require('../utils/encryption');
+const { safeDecrypt } = require('../utils/encryption');
 
 // Helper to get connected WhatsApp account with decrypted token
 const getConnectedWAAccount = async (req) => {
@@ -109,7 +109,7 @@ exports.getAllTemplates = catchAsync(async (req, res, next) => {
 // POST /api/templates/sync - Sync latest status & templates from Meta Graph API
 exports.syncTemplatesFromMeta = catchAsync(async (req, res, next) => {
   const waAccount = await getConnectedWAAccount(req);
-  const waService = new WhatsAppService(decrypt(waAccount.accessToken), waAccount.phoneNumberId);
+  const waService = new WhatsAppService(safeDecrypt(waAccount.accessToken), waAccount.phoneNumberId);
   
   const metaResponse = await waService.getMessageTemplates(waAccount.wabaId);
   const metaTemplates = metaResponse.data || [];
@@ -163,7 +163,7 @@ exports.createTemplate = catchAsync(async (req, res, next) => {
   const cleanedComponents = sanitizeMetaComponents(components);
 
   const waAccount = await getConnectedWAAccount(req);
-  const waService = new WhatsAppService(decrypt(waAccount.accessToken), waAccount.phoneNumberId);
+  const waService = new WhatsAppService(safeDecrypt(waAccount.accessToken), waAccount.phoneNumberId);
 
   const metaPayload = {
     name: sanitizedName,
@@ -216,7 +216,7 @@ exports.cloneSystemTemplate = catchAsync(async (req, res, next) => {
   const cleanedComponents = sanitizeMetaComponents(sysTpl.components);
 
   const waAccount = await getConnectedWAAccount(req);
-  const waService = new WhatsAppService(decrypt(waAccount.accessToken), waAccount.phoneNumberId);
+  const waService = new WhatsAppService(safeDecrypt(waAccount.accessToken), waAccount.phoneNumberId);
 
   const metaPayload = {
     name: sanitizedName,
@@ -261,7 +261,7 @@ exports.deleteTemplate = catchAsync(async (req, res, next) => {
   try {
     // Get connected account
     const waAccount = await getConnectedWAAccount(req);
-    const waService = new WhatsAppService(decrypt(waAccount.accessToken), waAccount.phoneNumberId);
+    const waService = new WhatsAppService(safeDecrypt(waAccount.accessToken), waAccount.phoneNumberId);
     await waService.deleteMessageTemplate(waAccount.wabaId, template.name);
   } catch (err) {
     // If Meta delete fails (e.g. account disconnected or already deleted on Meta), proceed with local DB cleanup

@@ -2,7 +2,7 @@ const Flow = require('../models/Flow');
 const Contact = require('../models/Contact');
 const WhatsAppService = require('./whatsappService');
 const logger = require('../utils/logger');
-const { decrypt } = require('../utils/encryption');
+const { safeDecrypt } = require('../utils/encryption');
 const redisClient = require('../config/redisClient');
 
 class FlowEngine {
@@ -67,7 +67,7 @@ class FlowEngine {
     const { flow, currentNodeId } = activeState;
     const orgId = waAccount.organization.toString();
     const stateKey = `flow_state:${orgId}_${contactPhone}`;
-    const waService = new WhatsAppService(decrypt(waAccount.accessToken), waAccount.phoneNumberId);
+    const waService = new WhatsAppService(safeDecrypt(waAccount.accessToken), waAccount.phoneNumberId);
 
     // Find the current node
     const currentNode = flow.nodes.find(n => n.id === currentNodeId);

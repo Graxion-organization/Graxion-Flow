@@ -57,6 +57,7 @@ router.get('/accounts/:id/quality-rating', waController.getQualityRating);
 
 router.post('/connect', validate(schemas.connectWhatsapp), waController.connectAccount);
 router.get('/accounts', waController.getAccounts);
+router.get('/diagnostics', waController.getDiagnostics);
 router.get('/', waController.getAccounts);
 router.get('/:id', waController.getAccount);
 router.post('/:id/verify', waController.verifyConnection);

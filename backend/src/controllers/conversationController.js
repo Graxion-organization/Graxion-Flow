@@ -9,18 +9,30 @@ const TelegramService = require('../services/telegramService');
 const InstagramService = require('../services/instagramService');
 const FacebookService = require('../services/facebookService');
 const { emitToUser } = require('../utils/socket');
-const { decrypt } = require('../utils/encryption');
+const { safeDecrypt } = require('../utils/encryption');
 const logger = require('../utils/logger');
 
-// Helper to get consistent base filter for multi-tenancy
+const tokenDecryptError = () =>
+  new AppError('WhatsApp access token could not be decrypted. Please reconnect your WhatsApp account in Integrations.', 400);
+
+// Helper to get consistent base filter for multi-tenancy.
+// Legacy conversations created before multi-tenancy have no `organization`;
+// they are still included for the owning user so old threads stay visible.
 const getBaseFilter = async (req) => {
   if (req.query?.global === 'true' && req.user) {
     const orgs = await Organization.find({ 'members.user': req.user._id, isActive: true }).select('_id');
     const orgIds = orgs.map(org => org._id);
     return { organization: { $in: orgIds } };
   }
-  return req.organization 
-    ? { organization: req.organization._id }
+  return req.organization
+    ? {
+        $and: [{
+          $or: [
+            { organization: req.organization._id },
+            { organization: null, user: req.user._id },
+          ],
+        }],
+      }
     : { user: req.user._id };
 };
 
@@ -33,9 +45,15 @@ exports.getConversations = async (req, res, next) => {
     if (platform) filter.platform = platform;
     if (agentId) filter.agent = agentId;
     if (search) {
-      filter.$or = [
-        { customerPhone: { $regex: search, $options: 'i' } },
-        { customerName: { $regex: search, $options: 'i' } },
+      // Use $and so this does not overwrite the tenancy $and/$or filter.
+      filter.$and = [
+        ...(filter.$and || []),
+        {
+          $or: [
+            { customerPhone: { $regex: search, $options: 'i' } },
+            { customerName: { $regex: search, $options: 'i' } },
+          ],
+        },
       ];
     }
 
@@ -96,11 +114,32 @@ exports.replyToConversation = async (req, res, next) => {
     const { message, replyToMessageId } = req.body;
     if (!message) return next(new AppError('Message is required.', 400));
 
-    const conversation = await Conversation.findOne({ _id: id, ...(await getBaseFilter(req)) })
-      .populate({ path: 'whatsappAccount', select: '+accessToken phoneNumberId' })
-      .populate({ path: 'telegramAccount', select: '+botToken' })
-      .populate({ path: 'instagramAccount', select: '+pageAccessToken pageId igAccountId' })
-      .populate({ path: 'facebookAccount', select: '+pageAccessToken pageId' });
+    const populateAccounts = (query) =>
+      query
+        .populate({ path: 'whatsappAccount', select: '+accessToken phoneNumberId' })
+        .populate({ path: 'telegramAccount', select: '+botToken' })
+        .populate({ path: 'instagramAccount', select: '+pageAccessToken pageId igAccountId' })
+        .populate({ path: 'facebookAccount', select: '+pageAccessToken pageId' });
+
+    let conversation = await populateAccounts(
+      Conversation.findOne({ _id: id, ...(await getBaseFilter(req)) })
+    );
+
+    // Legacy conversations created before multi-tenancy have no organization
+    // and would otherwise 404 even though they are visible in the inbox.
+    if (!conversation) {
+      conversation = await populateAccounts(
+        Conversation.findOne({ _id: id, user: req.user._id, organization: null })
+      );
+      if (conversation && req.organization?._id) {
+        conversation.organization = req.organization._id;
+        await conversation.save().catch(() => {});
+        logger.info('[CONVERSATION_ORG_BACKFILLED] Re-scoped legacy conversation on reply', {
+          conversationId: conversation._id,
+          organizationId: req.organization._id,
+        });
+      }
+    }
 
     if (!conversation) return next(new AppError('Conversation not found.', 404));
 
@@ -120,7 +159,14 @@ exports.replyToConversation = async (req, res, next) => {
         }).select('+accessToken phoneNumberId');
       }
       if (!waAccount) return next(new AppError('WhatsApp account not connected.', 400));
-      const waService = new WhatsAppService(decrypt(waAccount.accessToken), waAccount.phoneNumberId);
+      let waToken;
+      try {
+        waToken = safeDecrypt(waAccount.accessToken);
+      } catch (_) {
+        return next(tokenDecryptError());
+      }
+      if (!waToken) return next(new AppError('WhatsApp access token is missing. Please reconnect the account.', 400));
+      const waService = new WhatsAppService(waToken, waAccount.phoneNumberId);
       sentMsg = await waService.sendTextMessage(conversation.customerPhone, message, replyToMessageId);
     } else if (conversation.platform === 'telegram') {
       const tgAccount = conversation.telegramAccount;
@@ -375,7 +421,14 @@ exports.getConversationTemplates = async (req, res, next) => {
     const waAccount = conversation.whatsappAccount;
     if (!waAccount) return next(new AppError('WhatsApp account not connected.', 400));
 
-    const waService = new WhatsAppService(decrypt(waAccount.accessToken), waAccount.phoneNumberId);
+    let waToken;
+    try {
+      waToken = safeDecrypt(waAccount.accessToken);
+    } catch (_) {
+      return next(tokenDecryptError());
+    }
+    if (!waToken) return next(new AppError('WhatsApp access token is missing. Please reconnect the account.', 400));
+    const waService = new WhatsAppService(waToken, waAccount.phoneNumberId);
     
     let templates = [];
     try {
@@ -429,7 +482,14 @@ exports.sendTemplateReply = async (req, res, next) => {
     const waAccount = conversation.whatsappAccount;
     if (!waAccount) return next(new AppError('WhatsApp account not connected.', 400));
 
-    const waService = new WhatsAppService(decrypt(waAccount.accessToken), waAccount.phoneNumberId);
+    let waToken;
+    try {
+      waToken = safeDecrypt(waAccount.accessToken);
+    } catch (_) {
+      return next(tokenDecryptError());
+    }
+    if (!waToken) return next(new AppError('WhatsApp access token is missing. Please reconnect the account.', 400));
+    const waService = new WhatsAppService(waToken, waAccount.phoneNumberId);
     
     const lang = languageCode || 'en_US';
     const comp = components || [];
@@ -500,7 +560,14 @@ exports.createConversationTemplate = async (req, res, next) => {
     if (!waAccount) return next(new AppError('WhatsApp account not connected.', 400));
     if (!waAccount.wabaId) return next(new AppError('WhatsApp Business Account ID (WABA ID) is missing.', 400));
 
-    const waService = new WhatsAppService(decrypt(waAccount.accessToken), waAccount.phoneNumberId);
+    let waToken;
+    try {
+      waToken = safeDecrypt(waAccount.accessToken);
+    } catch (_) {
+      return next(tokenDecryptError());
+    }
+    if (!waToken) return next(new AppError('WhatsApp access token is missing. Please reconnect the account.', 400));
+    const waService = new WhatsAppService(waToken, waAccount.phoneNumberId);
 
     const templateData = {
       name,

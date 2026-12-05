@@ -13,11 +13,12 @@ exports.embeddedSignupCallback = async (req, res, next) => {
         const { code, redirectUri, appId: frontendAppId } = req.body;
         if (!code) return next(new AppError('Authorization code is required.', 400));
 
-        const appId = (process.env.META_APP_ID || '').trim().replace(/^["']|["']$/g, '');
-        const appSecret = (process.env.META_APP_SECRET || '').trim().replace(/^["']|["']$/g, '');
+        // Accept both naming conventions used across deployments/docs.
+        const appId = (process.env.META_APP_ID || process.env.WHATSAPP_APP_ID || '').trim().replace(/^["']|["']$/g, '');
+        const appSecret = (process.env.META_APP_SECRET || process.env.WHATSAPP_APP_SECRET || '').trim().replace(/^["']|["']$/g, '');
 
         if (!appId || !appSecret) {
-          return next(new AppError('META_APP_ID or META_APP_SECRET is missing in backend environment variables on Render.', 500));
+          return next(new AppError('Meta App ID/Secret missing. Set META_APP_ID + META_APP_SECRET (or WHATSAPP_APP_ID + WHATSAPP_APP_SECRET) on the backend.', 500));
         }
 
         // Diagnostic Check: Verify Frontend App ID matches Backend App ID

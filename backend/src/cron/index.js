@@ -2,6 +2,7 @@ require('./usageReset');
 require('./subscriptionExpiry');
 require('./conversationCloser');
 require('./tokenRefresh');
+require('./whatsappWebhookKeepAlive');
 require('./analyticsAggregator');
 require('./trialExpiry');
 require('./subscriptionWarning');
