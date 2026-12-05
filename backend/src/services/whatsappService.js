@@ -46,10 +46,39 @@ class WhatsAppService {
       endpoint: `/${this.phoneNumberId}/messages`,
       responseBody: err.response?.data || err.message,
     });
-    const appErr = new AppError(defaultMessage, statusCodeOverride);
+    // Include Meta's human-readable reason so the inbox shows something
+    // actionable instead of a generic "failed to send".
+    const metaMessage =
+      metaErr.message ||
+      metaErr.error_user_msg ||
+      metaErr.error_data?.details ||
+      null;
+    const code = metaErr.code || err.code;
+    const hints = {
+      190: 'Access token is invalid or expired. Reconnect the WhatsApp number.',
+      131047: 'The 24-hour customer service window has closed. Send an approved template or wait for the customer to message first.',
+      131026: 'Message could not be delivered. The customer may not have an active WhatsApp account or has blocked the business.',
+      131030: 'This recipient is not allowed for the current test number. Verify the number in Meta Business settings.',
+      132000: 'Template parameter count does not match the approved template.',
+      100: 'Meta rejected a parameter. Check the recipient phone number/country code and message content.',
+      10: 'Permission denied. Verify the WhatsApp Business permissions and that the app is subscribed to the WABA.',
+      200: 'Permission denied. Reconnect the WhatsApp account in Integrations.',
+    };
+    const hint = hints[code];
+    const friendly = [defaultMessage, metaMessage && `Meta: ${metaMessage}`, hint]
+      .filter(Boolean)
+      .join(' ');
+
+    const appErr = new AppError(friendly, statusCodeOverride);
     appErr.statusCode = statusCode;
     appErr.errorCode = metaErr.code || err.code;
-    appErr.response = err.response;
+    // Do NOT attach the raw Axios response: it holds ClientRequest /
+    // IncomingMessage references and makes Express's JSON serialization fail.
+    appErr.response = {
+      status: statusCode,
+      statusText: err.response?.statusText,
+      data: err.response?.data,
+    };
     throw appErr;
   }
 
@@ -282,10 +311,14 @@ class WhatsAppService {
       return response.data;
     } catch (err) {
       logger.error('WhatsApp getPhoneNumberInfo error:', err.response?.data || err.message);
-      const appErr = new AppError('Failed to fetch WhatsApp phone number info.', 502);
+      const metaMessage = err.response?.data?.error?.message || err.message;
+      const appErr = new AppError(`Failed to fetch WhatsApp phone number info${metaMessage ? ` (${metaMessage})` : ''}.`, 502);
       appErr.statusCode = err.response?.status || 502;
       appErr.errorCode = err.response?.data?.error?.code || err.code;
-      appErr.response = err.response;
+      appErr.response = {
+        status: err.response?.status,
+        data: err.response?.data,
+      };
       throw appErr;
     }
   }

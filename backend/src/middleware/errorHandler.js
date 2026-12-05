@@ -12,10 +12,21 @@ const handleValidationErrorDB = (err) => {
 };
 
 const sendErrorDev = (err, res) => {
+  // Never serialize the raw Error object: Axios errors carry ClientRequest /
+  // IncomingMessage references and JSON.stringify throws "Converting circular
+  // structure to JSON", replacing a useful 400 with an HTML crash page.
+  const responseData =
+    err.response && typeof err.response.data === 'object'
+      ? err.response.data
+      : typeof err.response?.data === 'string'
+        ? err.response.data
+        : undefined;
+
   res.status(err.statusCode).json({
     status: err.status,
-    error: err,
     message: err.message,
+    errorCode: err.errorCode || err.code,
+    details: responseData,
     stack: err.stack,
   });
 };
