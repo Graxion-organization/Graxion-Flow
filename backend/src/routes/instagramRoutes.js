@@ -12,6 +12,7 @@ router.use(requireOrganization);
 router.post('/connect', instagramController.connectAccount);
 router.post('/auto-connect', instagramController.autoConnect);
 router.get('/', instagramController.getAllAccounts);
+router.get('/diagnostics', instagramController.getDiagnostics);
 router.delete('/:id', instagramController.disconnectAccount);
 router.patch('/:id/bot', instagramController.updateBotSettings);
 

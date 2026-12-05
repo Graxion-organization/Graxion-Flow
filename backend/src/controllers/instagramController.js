@@ -216,6 +216,97 @@ exports.getAllAccounts = async (req, res, next) => {
   }
 };
 
+/**
+ * GET /api/instagram/diagnostics
+ * Shows account token validity, workspace ownership, and recent DM event
+ * processing states so a stuck/late Instagram reply can be pinpointed.
+ */
+exports.getDiagnostics = async (req, res, next) => {
+  try {
+    const orgId = req.organization?._id || req.user?.currentOrganization || null;
+    const userId = req.user?._id;
+    const apiVersion = getMetaApiVersion();
+
+    const accountMap = new Map();
+    if (userId) {
+      const owned = await InstagramAccount.find({ user: userId }).select('+pageAccessToken').lean();
+      for (const acc of owned) accountMap.set(String(acc._id), acc);
+    }
+    if (orgId) {
+      const scoped = await InstagramAccount.find({ organization: orgId }).select('+pageAccessToken').lean();
+      for (const acc of scoped) accountMap.set(String(acc._id), acc);
+    }
+    const accounts = Array.from(accountMap.values());
+
+    const diagnostics = [];
+    for (const account of accounts) {
+      let tokenStatus = account.pageAccessToken ? 'present' : 'missing';
+      let tokenError = null;
+      let profile = null;
+
+      if (account.pageAccessToken) {
+        try {
+          const r = await axios.get(`https://graph.facebook.com/${apiVersion}/${account.igAccountId}`, {
+            params: { fields: 'username,name', access_token: account.pageAccessToken },
+            timeout: 15000,
+          });
+          profile = r.data;
+          tokenStatus = 'meta_ok';
+        } catch (err) {
+          tokenStatus = 'meta_rejected';
+          tokenError = err.response?.data?.error?.message || err.message;
+        }
+      }
+
+      diagnostics.push({
+        accountId: account._id,
+        igAccountId: account.igAccountId,
+        igUsername: account.igUsername,
+        pageId: account.pageId,
+        status: account.status,
+        isActive: account.isActive,
+        messengerBotEnabled: account.messengerBotEnabled,
+        commentBotEnabled: account.commentBotEnabled,
+        organization: account.organization || null,
+        orgMatchesCurrentWorkspace: orgId ? String(account.organization) === String(orgId) : null,
+        tokenStatus,
+        tokenError,
+        metaProfile: profile,
+      });
+    }
+
+    const accountIds = accounts.map((a) => a._id);
+    let events = [];
+    let statusCounts = {};
+    if (accountIds.length > 0) {
+      const InstagramWebhookEvent = require('../models/InstagramWebhookEvent');
+      events = await InstagramWebhookEvent.find({ instagramAccountId: { $in: accountIds } })
+        .sort({ receivedAt: -1 })
+        .limit(20)
+        .select('eventType status attempts lastError providerTimestamp receivedAt processingStartedAt processedAt')
+        .lean();
+
+      statusCounts = events.reduce((acc, e) => {
+        acc[e.status] = (acc[e.status] || 0) + 1;
+        return acc;
+      }, {});
+    }
+
+    res.status(200).json({
+      status: 'success',
+      data: {
+        organizationId: orgId,
+        webhookCallbackUrl: '/api/instagram/webhook',
+        accounts: diagnostics,
+        recentEvents: events,
+        eventStatusCounts: statusCounts,
+      },
+    });
+  } catch (err) {
+    next(err);
+  }
+};
+
 exports.disconnectAccount = async (req, res, next) => {
   try {
     const account = await InstagramAccount.findOneAndDelete({

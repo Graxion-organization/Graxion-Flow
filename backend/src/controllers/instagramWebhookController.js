@@ -4,6 +4,7 @@ const InstagramWebhookEvent = require('../models/InstagramWebhookEvent');
 const { enqueueInstagramWebhook } = require('../queues/instagramQueue');
 const logger = require('../utils/logger');
 const { redis } = require('../config/redis');
+const { resolveUserOrganization } = require('../utils/organizationResolver');
 
 // GET - Meta Webhook Verification
 exports.verifyWebhook = (req, res) => {
@@ -180,6 +181,43 @@ exports.processWebhookPayload = async (body) => {
       pageId: igAccount.pageId,
       organizationId: igAccount.organization,
     });
+
+    // Legacy/multi-tenancy repair: an account without owner/organization used to
+    // be skipped here, so its DMs never reached the inbox.
+    if (!igAccount.user) {
+      try {
+        const currentOrg = igAccount.organization
+          ? await Organization.findById(igAccount.organization).select('owner').lean()
+          : null;
+        const ownerId = currentOrg?.owner || (await resolveUserOrganization(igAccount.user));
+        if (ownerId) {
+          igAccount.user = ownerId;
+          await InstagramAccount.updateOne({ _id: igAccount._id }, { $set: { user: ownerId, organization: igAccount.organization || undefined } });
+          logger.info('[INSTAGRAM_ACCOUNT_OWNER_BACKFILLED] Backfilled missing account owner', {
+            accountId: igAccount._id,
+            userId: ownerId,
+          });
+        }
+      } catch (ownerErr) {
+        logger.warn(`[INSTAGRAM_ACCOUNT_OWNER_BACKFILL_FAILED] ${ownerErr.message}`);
+      }
+    }
+
+    if (!igAccount.organization && igAccount.user) {
+      const resolvedOrg = await resolveUserOrganization(igAccount.user);
+      if (resolvedOrg) {
+        igAccount.organization = resolvedOrg;
+        await InstagramAccount.updateOne({ _id: igAccount._id }, { $set: { organization: resolvedOrg } });
+      }
+    }
+
+    if (!igAccount.user || !igAccount.organization) {
+      logger.error('[INSTAGRAM_ACCOUNT_MISSING_SCOPE] Instagram account has no user/organization; cannot persist conversation', {
+        accountId: igAccount._id,
+        igAccountId: igAccount.igAccountId,
+      });
+      continue;
+    }
 
     const org = await Organization.findOne({ _id: igAccount.organization, isActive: { $ne: false } });
     if (!org) {

@@ -137,10 +137,14 @@ class AIService {
     const startTime = Date.now();
     let history = [];
     try {
-      const model = genAI.getGenerativeModel({
-        model: modelName,
-        systemInstruction: systemPrompt,
-      });
+      const model = genAI.getGenerativeModel(
+        {
+          model: modelName,
+          systemInstruction: systemPrompt,
+        },
+        // Never let a slow/hung provider block a customer reply for minutes.
+        { timeout: 20000 }
+      );
 
       history = effectiveContext.map((msg) => ({
         role: msg.role === 'assistant' ? 'model' : 'user',
@@ -229,7 +233,11 @@ class AIService {
     let messages = [];
     try {
       const { OpenAI } = require('openai');
-      const openai = new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
+      const openai = new OpenAI({
+        apiKey: process.env.OPENAI_API_KEY,
+        timeout: 20000,
+        maxRetries: 1,
+      });
       
       messages = [{ role: 'system', content: systemPrompt }];
       effectiveContext.forEach(msg => {
@@ -261,7 +269,11 @@ class AIService {
     let messages = [];
     try {
       const Anthropic = require('@anthropic-ai/sdk');
-      const anthropic = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY });
+      const anthropic = new Anthropic({
+        apiKey: process.env.ANTHROPIC_API_KEY,
+        timeout: 20000,
+        maxRetries: 1,
+      });
       
       effectiveContext.forEach(msg => {
         messages.push({ role: msg.role === 'assistant' ? 'assistant' : 'user', content: msg.content });
@@ -303,6 +315,8 @@ class AIService {
       const openai = new OpenAI({
         baseURL: "https://openrouter.ai/api/v1",
         apiKey: apiKey,
+        timeout: 20000,
+        maxRetries: 1,
         defaultHeaders: {
           "HTTP-Referer": process.env.FRONTEND_URL || "http://localhost:3000",
           "X-Title": "WhatsApp SaaS",

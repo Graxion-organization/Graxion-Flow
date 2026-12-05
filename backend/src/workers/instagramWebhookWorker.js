@@ -83,10 +83,11 @@ async function executeActionIdempotent(actionId, webhookEventId, igAccountId, ac
         return existingAction.response;
       }
       if (existingAction.status === 'pending') {
-         // If it's been pending for more than 5 minutes, assume a crash occurred and retry
+         // If it's been pending for more than a minute, assume a crash occurred
+         // and retry. A 5-minute threshold made replies feel "very late".
          const ageMs = Date.now() - new Date(existingAction.createdAt).getTime();
-         if (ageMs > 5 * 60 * 1000) {
-            logger.warn(`[Idempotency] Action ${actionId} was stuck pending for >5m. Overwriting and retrying to prevent permanent stall.`);
+         if (ageMs > 60 * 1000) {
+            logger.warn(`[Idempotency] Action ${actionId} was stuck pending for >1m. Overwriting and retrying to prevent permanent stall.`);
          } else {
             throw new Error(`Action ${actionId} is already pending. Will retry later.`);
          }
@@ -161,9 +162,16 @@ async function handleInstagramDM(event, igAccount, agent) {
   const igService = new InstagramService(igAccount.pageAccessToken, igAccount.pageId);
 
   if (!conversation) {
-    const profile = await igService.getCustomerProfile(senderId);
-    const customerName = profile?.name || profile?.username || '';
-    
+    // Profile lookup is best-effort. A Meta/profile failure must not prevent
+    // the customer message from being persisted and answered.
+    let profile = null;
+    try {
+      profile = await igService.getCustomerProfile(senderId);
+    } catch (profileErr) {
+      logger.warn(`[InstagramWorker] Could not fetch profile for ${senderId}: ${profileErr.message}`);
+    }
+    const customerName = profile?.name || profile?.username || senderId;
+
     conversation = await Conversation.create({
       user: igAccount.user,
       organization: igAccount.organization,
@@ -399,9 +407,11 @@ async function handleInstagramDM(event, igAccount, agent) {
       timestamp: new Date()
     });
 
-    conversation.totalMessages += 2;
+    conversation.totalMessages = (conversation.totalMessages || 0) + 2;
     conversation.lastMessageAt = new Date();
-    await conversation.save();
+    await conversation.save().catch((saveErr) => {
+      logger.warn(`[InstagramWorker] Could not persist keyword reply counters: ${saveErr.message}`);
+    });
     
     await executeActionIdempotent(`ig_action_typingoff_${event._id}`, event._id, igAccount._id, 'typing_off', senderId, {},
       () => igService.sendAction(igAccount.igAccountId, senderId, 'typing_off')
@@ -475,10 +485,12 @@ async function handleInstagramDM(event, igAccount, agent) {
     timestamp: new Date()
   });
 
-  conversation.totalMessages += 2;
-  conversation.totalTokensUsed += aiResult.tokensUsed;
+  conversation.totalMessages = (conversation.totalMessages || 0) + 2;
+  conversation.totalTokensUsed = (conversation.totalTokensUsed || 0) + (aiResult.tokensUsed || 0);
   conversation.lastMessageAt = new Date();
-  await conversation.save();
+  await conversation.save().catch((saveErr) => {
+    logger.warn(`[InstagramWorker] Could not persist reply counters: ${saveErr.message}`);
+  });
 
   const updatedMessages = await conversation.getRecentMessages();
   emitToUser(igAccount.user.toString(), 'conversation_updated', {
@@ -723,45 +735,86 @@ instagramWebhookWorker.on('error', (err) => {
 instagramWebhookWorker.on('failed', async (job, err) => {
   logger.error(`[InstagramWorker] Job ${job.id} completely failed after retries: ${err.message}`);
   try {
-     const { webhookEventId } = job.data;
-     await InstagramWebhookEvent.findByIdAndUpdate(webhookEventId, {
+    const { webhookEventId } = job.data;
+    const trigger = await InstagramWebhookEvent.findById(webhookEventId);
+    if (!trigger) return;
+
+    // Do not mark only the trigger event. Other events for the same sender are
+    // left in 'processing'/'retrying' and used to get stranded forever.
+    const related = await InstagramWebhookEvent.find({
+      instagramAccountId: trigger.instagramAccountId,
+      senderId: trigger.senderId,
+      status: { $in: ['queued', 'processing', 'retrying'] },
+    }).limit(50);
+
+    for (const event of related) {
+      if ((event.attempts || 0) >= 10) {
+        event.status = 'failed';
+        event.failedAt = new Date();
+        event.lastError = err.message;
+      } else {
+        event.status = 'queued';
+        event.lastError = err.message;
+      }
+      await event.save();
+    }
+
+    if (related.length === 0) {
+      await InstagramWebhookEvent.findByIdAndUpdate(trigger._id, {
         status: 'failed',
         failedAt: new Date(),
-        lastError: err.message
-     });
+        lastError: err.message,
+      });
+    }
   } catch (dbErr) {
-     logger.error(`[InstagramWorker] Failed to update event status to failed: ${dbErr.message}`);
+    logger.error(`[InstagramWorker] Failed to update event status to failed: ${dbErr.message}`);
   }
 });
 
-// P0 Fix: Sweeper Cron to rescue stalled events that failed to enqueue or got stuck in processing
-setInterval(async () => {
+/**
+ * Sweeper: rescue events that were never enqueued, got stuck in processing, or
+ * exhausted BullMQ retries. Runs every 2 minutes so a failed batch delays a
+ * reply by minutes rather than never.
+ */
+async function sweepStalledInstagramEvents() {
   try {
-    const tenMinutesAgo = new Date(Date.now() - 10 * 60 * 1000);
-    
-    // Find events stuck in queued (failed to hit BullMQ) or processing (worker crashed)
+    const twoMinutesAgo = new Date(Date.now() - 2 * 60 * 1000);
+
     const stalledEvents = await InstagramWebhookEvent.find({
-      status: { $in: ['queued', 'processing'] },
+      status: { $in: ['queued', 'processing', 'retrying'] },
       $or: [
-        { processingStartedAt: { $lte: tenMinutesAgo } },
-        { receivedAt: { $lte: tenMinutesAgo }, processingStartedAt: null }
-      ]
+        { processingStartedAt: { $lte: twoMinutesAgo } },
+        { receivedAt: { $lte: twoMinutesAgo }, processingStartedAt: null },
+      ],
     }).limit(50);
-    
+
     for (const event of stalledEvents) {
-      logger.warn(`[InstagramWorker] Sweeping stalled event ${event._id}. Enqueuing to BullMQ.`);
+      if ((event.attempts || 0) >= 10) {
+        event.status = 'failed';
+        event.failedAt = new Date();
+        await event.save();
+        logger.error(`[InstagramWorker] Event ${event._id} failed permanently after ${event.attempts} attempts`);
+        continue;
+      }
+
+      logger.warn(`[InstagramWorker] Sweeping stalled event ${event._id} (status=${event.status}, attempts=${event.attempts || 0}). Re-enqueuing.`);
+      event.status = 'retrying';
+      await event.save();
+
       await enqueueInstagramWebhook(event._id, {
         organizationId: event.organizationId,
         instagramAccountId: event.instagramAccountId,
       });
-      // Just mark it retrying so sweeper doesn't pick it up again immediately
-      event.status = 'retrying';
-      await event.save();
     }
   } catch (err) {
     logger.error(`[InstagramWorker] Sweeper cron failed: ${err.message}`);
   }
-}, 5 * 60 * 1000);
+}
+
+setInterval(sweepStalledInstagramEvents, 2 * 60 * 1000);
+// Run once shortly after boot so a restart immediately rescues stuck events.
+const instagramSweepStartupTimer = setTimeout(sweepStalledInstagramEvents, 30000);
+if (typeof instagramSweepStartupTimer.unref === 'function') instagramSweepStartupTimer.unref();
 
 module.exports = {
   instagramWebhookWorker,

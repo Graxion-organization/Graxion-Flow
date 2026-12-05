@@ -296,6 +296,7 @@ class InstagramService {
         },
         {
           params: { access_token: this.accessToken },
+          timeout: 15000,
         }
       );
     } catch (error) {
@@ -331,6 +332,7 @@ class InstagramService {
             payload,
             {
               params: { access_token: this.accessToken },
+              timeout: 15000,
             }
           );
         } catch (innerError) {
@@ -342,6 +344,7 @@ class InstagramService {
               payload,
               {
                 params: { access_token: this.accessToken },
+                timeout: 15000,
               }
             );
           } else {
@@ -468,6 +471,7 @@ class InstagramService {
         method: 'GET',
         url: mediaUrl,
         responseType: 'stream',
+        timeout: 20000,
       });
 
       return new Promise((resolve, reject) => {
@@ -615,6 +619,7 @@ class InstagramService {
             fields: 'name,username,profile_pic',
             access_token: this.accessToken,
           },
+          timeout: 15000,
         }
       );
       return response.data;
