@@ -88,10 +88,38 @@ conversationSchema.index({ lastMessageAt: -1 });
 // Methods for Message handling
 conversationSchema.methods.addMessage = async function(data) {
   const Message = require('./Message');
+  const logger = require('../utils/logger');
+
+  // Persist the message first: it must never be lost because conversation
+  // counters/validation failed.
   const msg = await Message.create({ conversationId: this._id, ...data });
-  this.messageCount += 1;
-  this.lastMessageAt = msg.timestamp || new Date();
-  await this.save();
+
+  const messageTimestamp = msg.timestamp || new Date();
+  // Legacy conversations created before messageCount existed have it as
+  // undefined; `undefined += 1` used to become NaN and made save() throw a
+  // CastError, silently breaking the inbox pipeline.
+  const currentCount = Number(this.messageCount);
+  this.messageCount = (Number.isFinite(currentCount) ? currentCount : 0) + 1;
+  this.lastMessageAt = messageTimestamp;
+
+  try {
+    await this.save();
+  } catch (saveErr) {
+    logger.warn(`[CONVERSATION_SAVE_FAILED] Message ${msg._id} saved but conversation ${this._id} counters could not be updated: ${saveErr.message}`);
+    // Best-effort counter update without full-document validation.
+    try {
+      await this.constructor.updateOne(
+        { _id: this._id },
+        {
+          $inc: { messageCount: 1 },
+          $set: { lastMessageAt: messageTimestamp, isRead: false },
+        }
+      );
+    } catch (counterErr) {
+      logger.warn(`[CONVERSATION_COUNTER_FAILED] ${counterErr.message}`);
+    }
+  }
+
   return msg;
 };
 

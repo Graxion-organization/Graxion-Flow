@@ -349,6 +349,38 @@ async function processSingleWebhookEvent(parsed, options = {}) {
       return;
     }
 
+    // Legacy accounts may also be missing `user`, which is required by the
+    // Conversation model. Resolve the workspace owner instead of dropping the
+    // message.
+    if (!waAccount.user && waAccount.organization) {
+      try {
+        const Organization = require('../models/Organization');
+        const org = await Organization.findById(waAccount.organization).select('owner').lean();
+        if (org?.owner) {
+          waAccount.user = org.owner;
+          await WhatsappAccount.updateOne(
+            { _id: waAccount._id },
+            { $set: { user: org.owner } }
+          );
+          logger.info('[ACCOUNT_OWNER_BACKFILLED] Backfilled WhatsApp account owner from workspace', {
+            accountId: waAccount._id,
+            userId: org.owner,
+          });
+        }
+      } catch (ownerErr) {
+        logger.warn(`[ACCOUNT_OWNER_BACKFILL_FAILED] ${ownerErr.message}`);
+      }
+    }
+
+    if (!waAccount.user) {
+      logger.error('[ACCOUNT_MISSING_OWNER] WhatsApp account has no user/owner; cannot persist conversation', {
+        accountId: waAccount._id,
+        phoneNumberId,
+        reason: 'ACCOUNT_MISSING_OWNER',
+      });
+      return;
+    }
+
     // Legacy accounts created before multi-tenancy may be missing `organization`.
     // Multi-tenancy now stores membership on Organization.members (+
     // User.currentOrganization), so the old `User.organization` lookup always

@@ -424,6 +424,27 @@ exports.getDiagnostics = async (req, res, next) => {
       });
     }
 
+    // Recent inbound webhook processing logs for this user's numbers. This
+    // separates "Meta never called us" from "we received it but processing
+    // failed" without exposing full payloads.
+    let recentWebhookLogs = [];
+    try {
+      const phoneIds = accounts.map((acc) => acc.phoneNumberId).filter(Boolean);
+      if (phoneIds.length > 0) {
+        const WebhookLog = require('../models/WebhookLog');
+        recentWebhookLogs = await WebhookLog.find({
+          platform: 'whatsapp',
+          'payload.entry.changes.value.metadata.phone_number_id': { $in: phoneIds },
+        })
+          .sort({ createdAt: -1 })
+          .limit(10)
+          .select('eventType status error createdAt processedAt')
+          .lean();
+      }
+    } catch (logErr) {
+      recentWebhookLogs = [{ error: `Could not read webhook logs: ${logErr.message}` }];
+    }
+
     res.status(200).json({
       status: 'success',
       data: {
@@ -435,6 +456,7 @@ exports.getDiagnostics = async (req, res, next) => {
           '/api/webhooks/whatsapp',
         ],
         accounts: diagnostics,
+        recentWebhookLogs,
       },
     });
   } catch (err) {
