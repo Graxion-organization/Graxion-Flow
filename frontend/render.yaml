@@ -53,8 +53,12 @@ services:
         sync: false
       - key: SMTP_PASS
         sync: false
-      - key: EMAIL_FROM
+      - key: RESEND_API_KEY
         sync: false
+      - key: EMAIL_FROM
+        value: Graxion Flow <support@graxion.in>
+      - key: EMAIL_REPLY_TO
+        value: support@graxion.in
       - key: ENCRYPTION_KEY
         sync: false
       - key: FRONTEND_URL

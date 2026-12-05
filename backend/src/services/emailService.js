@@ -5,6 +5,31 @@ const SystemSetting = require('../models/SystemSetting');
 // Initialize Resend with API Key
 const resend = process.env.RESEND_API_KEY ? new Resend(process.env.RESEND_API_KEY) : null;
 
+const DEFAULT_EMAIL_FROM = 'Graxion Flow <support@graxion.in>';
+const GRAXION_SENDER_DOMAIN = 'graxion.in';
+
+/**
+ * Emails must be sent from the Graxion domain. A stale EMAIL_FROM value (for
+ * example an old brand domain) is replaced so the sender never shows another
+ * company's domain. `graxion.in` must be verified in Resend for delivery.
+ */
+const getEmailFrom = () => {
+  const configured = (process.env.EMAIL_FROM || '').trim();
+  if (!configured) return DEFAULT_EMAIL_FROM;
+
+  const emailMatch = configured.match(/<?([^<>\s]+@[^<>\s]+)>?/);
+  const domain = (emailMatch?.[1] || '').split('@')[1]?.toLowerCase();
+  const isGraxion = domain === GRAXION_SENDER_DOMAIN || domain?.endsWith(`.${GRAXION_SENDER_DOMAIN}`);
+
+  if (isGraxion) return configured;
+
+  logger.warn(
+    `[EMAIL] EMAIL_FROM is using a non-Graxion domain (${domain || configured}). ` +
+    `Sending as ${DEFAULT_EMAIL_FROM} instead. Verify ${GRAXION_SENDER_DOMAIN} in Resend.`
+  );
+  return DEFAULT_EMAIL_FROM;
+};
+
 // Helper to compile a dynamic template with database overrides
 const compileDynamicTemplate = async (templateKey, placeholders, fallbackSubject, fallbackHtml) => {
   try {
@@ -156,7 +181,8 @@ const sendEmail = async ({ to, subject, html }) => {
     }
 
     const { data, error } = await resend.emails.send({
-      from: process.env.EMAIL_FROM || 'Graxion Flow <support@graxion.in>',
+      from: getEmailFrom(),
+      replyTo: process.env.EMAIL_REPLY_TO || 'support@graxion.in',
       to: [to],
       subject: finalSubject,
       html: finalHtml,
@@ -253,7 +279,7 @@ const emailTemplates = {
       </div>
       <p style="color:#71717a;font-size:14px;">This code will expire in 10 minutes. If you did not initiate this request, please ignore this email.</p>
       <hr style="border:0;border-top:1px solid #e4e4e7;margin:24px 0;"/>
-      <p style="font-size:12px;color:#a1a1aa;text-align:center;">Secure Admin Action • WhatsAgent Platform</p>
+      <p style="font-size:12px;color:#a1a1aa;text-align:center;">Secure Admin Action • Graxion Flow</p>
     </div>`,
   }),
 
@@ -268,7 +294,7 @@ const emailTemplates = {
       </div>
       <p style="color:#71717a;font-size:14px;">This security code will expire in 5 minutes. If you did not initiate this request, please contact system security immediately.</p>
       <hr style="border:0;border-top:1px solid #e4e4e7;margin:24px 0;"/>
-      <p style="font-size:12px;color:#a1a1aa;text-align:center;">Secure Admin Action • WhatsAgent Platform</p>
+      <p style="font-size:12px;color:#a1a1aa;text-align:center;">Secure Admin Action • Graxion Flow</p>
     </div>`,
   }),
 
@@ -284,7 +310,7 @@ const emailTemplates = {
       </div>
       <p>You can now log in at the admin portal using your registered email and password.</p>
       <hr style="border:0;border-top:1px solid #e4e4e7;margin:24px 0;"/>
-      <p style="font-size:12px;color:#a1a1aa;text-align:center;">WhatsAgent Platform Security Team</p>
+      <p style="font-size:12px;color:#a1a1aa;text-align:center;">Graxion Flow Security Team</p>
     </div>`,
   }),
 

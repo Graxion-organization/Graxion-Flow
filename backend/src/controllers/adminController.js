@@ -1238,7 +1238,7 @@ exports.approveSignupRequest = async (req, res, next) => {
               Access Key: ${newAdmin.adminAccessKey}
             </div>
             <p>You can now log in at the admin portal using your registered email and password.</p>
-            <p style="color: #71717a; font-size: 13px; margin-top: 24px;">WhatsAgent Platform Security Team</p>
+            <p style="color: #71717a; font-size: 13px; margin-top: 24px;">Graxion Flow Security Team</p>
           </div>
         `
       });
@@ -1289,7 +1289,7 @@ exports.rejectSignupRequest = async (req, res, next) => {
             <p>Hi ${signupRequest.name},</p>
             <p>Your request to enroll as a System Administrator has been reviewed and declined by existing administrators.</p>
             <p>If you believe this is in error, please contact your systems management team.</p>
-            <p style="color: #71717a; font-size: 13px; margin-top: 24px;">WhatsAgent Platform Security Team</p>
+            <p style="color: #71717a; font-size: 13px; margin-top: 24px;">Graxion Flow Security Team</p>
           </div>
         `
       });

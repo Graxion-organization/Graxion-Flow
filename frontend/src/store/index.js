@@ -245,7 +245,7 @@ export const useBrandingStore = create((set, get) => ({
   branding: {
     branding_site_name: 'Graxion',
     branding_logo_url: '',
-    branding_contact_email: 'Yogeshkaushik138@gmail.com',
+    branding_contact_email: 'support@graxion.in',
     branding_contact_phone: '+918685041359',
     branding_favicon_url: '',
     branding_address: 'VPO Roopgarh JInd Haryana India',
