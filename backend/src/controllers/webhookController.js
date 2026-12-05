@@ -649,6 +649,18 @@ async function processSingleWebhookEvent(parsed, options = {}) {
       return;
     }
 
+    // Recovery/replay mode: restore the customer message to the inbox without
+    // generating (or sending) a late AI reply.
+    if (options.skipAI) {
+      logger.info('[WEBHOOK_REPLAY_PERSIST_ONLY] Customer message restored to inbox without AI reply', {
+        conversationId: conversation._id,
+        messageId,
+      });
+      await updateMessageProcessingState(persistedCustomerMessage, { processingStatus: 'skipped' });
+      markMessageCompleted(messageId);
+      return;
+    }
+
     // 12. TRAI DND Opt-Out Check
     const optOutKeywords = ['stop', 'cancel', 'unsubscribe', 'dnd'];
     if (optOutKeywords.includes(userMessageText.trim().toLowerCase())) {

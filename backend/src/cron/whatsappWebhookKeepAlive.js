@@ -2,6 +2,7 @@ const cron = require('node-cron');
 const WhatsappAccount = require('../models/WhatsappAccount');
 const WhatsAppService = require('../services/whatsappService');
 const { safeDecrypt } = require('../utils/encryption');
+const { recoverMissingMessages } = require('../services/whatsappWebhookRecovery');
 const logger = require('../utils/logger');
 
 /**
@@ -64,9 +65,21 @@ cron.schedule('30 2 * * *', () => {
   keepAlive().catch((err) => logger.error(`[WA_KEEPALIVE] Cron failed: ${err.message}`));
 });
 
+// Recover webhooks that were acknowledged but never reached the inbox (early
+// account/org returns, legacy conversation failures, etc.). Runs every 10
+// minutes and once after boot. Idempotent: existing messages are skipped.
+cron.schedule('*/10 * * * *', () => {
+  recoverMissingMessages().catch((err) => logger.error(`[WA_WEBHOOK_RECOVERY] Cron failed: ${err.message}`));
+});
+
 const startupTimer = setTimeout(() => {
   keepAlive().catch((err) => logger.error(`[WA_KEEPALIVE] Startup repair failed: ${err.message}`));
 }, 45000);
 if (typeof startupTimer.unref === 'function') startupTimer.unref();
 
-module.exports = { keepAlive };
+const recoveryStartupTimer = setTimeout(() => {
+  recoverMissingMessages().catch((err) => logger.error(`[WA_WEBHOOK_RECOVERY] Startup recovery failed: ${err.message}`));
+}, 60000);
+if (typeof recoveryStartupTimer.unref === 'function') recoveryStartupTimer.unref();
+
+module.exports = { keepAlive, recoverMissingMessages };
