@@ -15,6 +15,12 @@
 const SAFE_DEFAULT_GEMINI_MODEL = 'gemini-3.8-flash';
 const SAFE_DEFAULT_EMBEDDING_MODEL = 'gemini-embedding-001';
 
+// DeepSeek is the primary chat provider. `deepseek-flash` is the preferred
+// model; `deepseek-chat` is the stable API fallback if the flash alias is not
+// available on the account/region.
+const DEEPSEEK_MODEL = (process.env.DEEPSEEK_MODEL || 'deepseek-flash').trim();
+const DEEPSEEK_FALLBACK_MODELS = ['deepseek-chat', 'deepseek-reasoner'];
+
 // Model families that Google has already shut down / is shutting down. Keeping
 // the list explicit is safer than guessing on prefixes alone.
 const RETIRED_GEMINI_MODEL_PATTERNS = [
@@ -116,12 +122,36 @@ const getGeminiModelCandidates = (preferred) => {
   });
 };
 
+const isDeepSeekModel = (model) =>
+  typeof model === 'string' && /^deepseek/i.test(cleanModelName(model));
+
+/**
+ * Ordered, de-duplicated DeepSeek model candidates.
+ */
+const getDeepSeekModelCandidates = (preferred) => {
+  const primary = preferred && isDeepSeekModel(preferred)
+    ? cleanModelName(preferred)
+    : DEEPSEEK_MODEL;
+
+  const list = [primary, ...DEEPSEEK_FALLBACK_MODELS];
+  const seen = new Set();
+  return list.filter((name) => {
+    if (!name || seen.has(name)) return false;
+    seen.add(name);
+    return true;
+  });
+};
+
 module.exports = {
   DEFAULT_GEMINI_MODEL,
   DEFAULT_GEMINI_EMBEDDING_MODEL,
   GEMINI_FALLBACK_MODELS,
+  DEEPSEEK_MODEL,
+  DEEPSEEK_FALLBACK_MODELS,
   normalizeGeminiModel,
   getGeminiModelCandidates,
+  getDeepSeekModelCandidates,
   isRetiredGeminiModel,
   isRetiredEmbeddingModel,
+  isDeepSeekModel,
 };

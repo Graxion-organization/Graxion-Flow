@@ -335,7 +335,11 @@ require('./queues/webhookQueue');
 const PORT = process.env.PORT || 5000;
 const server = app.listen(PORT, () => {
   logger.info(`Server running in ${process.env.NODE_ENV} mode on port ${PORT}`);
-  logger.info(`[CONFIG] AI default model: ${DEFAULT_GEMINI_MODEL} | Meta Graph API: ${getMetaApiVersion()}`);
+  logger.info(
+    `[CONFIG] AI primary: DeepSeek (${process.env.DEEPSEEK_MODEL || 'deepseek-flash'}) ` +
+    `${process.env.DEEPSEEK_API_KEY ? 'configured' : 'MISSING DEEPSEEK_API_KEY'} | ` +
+    `Gemini fallback: ${DEFAULT_GEMINI_MODEL} | Meta Graph API: ${getMetaApiVersion()}`
+  );
 });
 
 // Initialize Socket.io

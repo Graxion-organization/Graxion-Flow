@@ -5,11 +5,18 @@ const { redis, isRedisReady } = require('../config/redis');
 const ApiRequestLog = require('../models/ApiRequestLog');
 const {
   DEFAULT_GEMINI_MODEL,
+  DEEPSEEK_MODEL,
   normalizeGeminiModel,
   getGeminiModelCandidates,
+  getDeepSeekModelCandidates,
+  isDeepSeekModel,
 } = require('../utils/aiModels');
 
 const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY || 'MOCK_KEY');
+
+// Remember which DeepSeek model actually worked so a non-existent alias (for
+// example a custom "flash" name) is not retried on every single message.
+let workingDeepSeekModel = null;
 
 class AIService {
   static async logApiRequest(provider, modelName, requestPayload, responsePayload, status, error, startTime) {
@@ -228,6 +235,53 @@ class AIService {
     throw lastError || new Error('All configured Gemini models failed.');
   }
 
+  /**
+   * Primary message provider: DeepSeek (OpenAI-compatible API).
+   * Configure with DEEPSEEK_API_KEY + DEEPSEEK_MODEL. All other providers stay
+   * as fallbacks in generate().
+   */
+  static async callDeepSeek(modelName, systemPrompt, effectiveContext, userMessageText, temperature) {
+    const startTime = Date.now();
+    let messages = [];
+    try {
+      if (!process.env.DEEPSEEK_API_KEY) {
+        throw new Error('DEEPSEEK_API_KEY is not configured on server.');
+      }
+
+      const { OpenAI } = require('openai');
+      const baseURL = (process.env.DEEPSEEK_BASE_URL || 'https://api.deepseek.com').replace(/\/+$/, '');
+      const client = new OpenAI({
+        apiKey: process.env.DEEPSEEK_API_KEY,
+        baseURL,
+        timeout: 20000,
+        maxRetries: 1,
+      });
+
+      messages = [{ role: 'system', content: systemPrompt }];
+      effectiveContext.forEach((msg) => {
+        messages.push({ role: msg.role === 'assistant' ? 'assistant' : 'user', content: msg.content });
+      });
+      messages.push({ role: 'user', content: userMessageText });
+
+      const completion = await client.chat.completions.create({
+        model: modelName,
+        messages,
+        temperature: temperature || 0.7,
+      });
+      const responseText = completion?.choices?.[0]?.message?.content;
+
+      if (!responseText || AIService.isCannedError(responseText)) {
+        throw new Error(`DeepSeek (${modelName}) returned empty or canned error response.`);
+      }
+
+      await AIService.logApiRequest('deepseek', modelName, messages, completion, 'SUCCESS', null, startTime);
+      return responseText;
+    } catch (error) {
+      await AIService.logApiRequest('deepseek', modelName, messages, null, 'FAILED', error, startTime);
+      throw error;
+    }
+  }
+
   static async callOpenAI(modelName, systemPrompt, effectiveContext, userMessageText, temperature) {
     const startTime = Date.now();
     let messages = [];
@@ -375,7 +429,8 @@ class AIService {
         : agent.organization
           ? String(agent.organization)
           : null;
-      const cacheKey = cacheScope ? `ai_cache_v4:${cacheScope}:${cacheHash}` : null;
+      // v5 invalidates replies cached before DeepSeek became the primary model.
+      const cacheKey = cacheScope ? `ai_cache_v5_deepseek:${cacheScope}:${cacheHash}` : null;
 
       let cached = null;
       try {
@@ -427,61 +482,96 @@ class AIService {
       modelName = normalizeGeminiModel(modelName);
       let responseText = '';
 
-      try {
-        if (modelName.startsWith('gpt')) {
-          logger.info(`[RENDER_LOG] [AI_SERVICE] Calling OpenAI model: ${modelName}`);
-          responseText = await this.callOpenAI(modelName, systemPrompt, effectiveContext, userMessageText, agent.temperature);
-        } else if (modelName.startsWith('claude')) {
-          logger.info(`[RENDER_LOG] [AI_SERVICE] Calling Anthropic model: ${modelName}`);
-          responseText = await this.callAnthropic(modelName, systemPrompt, effectiveContext, userMessageText, agent.temperature);
-        } else if (modelName.includes('/')) {
-          logger.info(`[RENDER_LOG] [AI_SERVICE] Calling OpenRouter model: ${modelName}`);
-          responseText = await this.callOpenRouter(modelName, systemPrompt, effectiveContext, userMessageText, agent.temperature);
-        } else {
-          logger.info(`[RENDER_LOG] [AI_SERVICE] Calling Gemini model: ${modelName}`);
-          responseText = await this.callGeminiWithFallback(modelName, systemPrompt, effectiveContext, userMessageText, agent.temperature);
+      // 1. PRIMARY: DeepSeek for all message replies.
+      let deepseekDone = false;
+      if (process.env.DEEPSEEK_API_KEY && process.env.DISABLE_DEEPSEEK !== 'true') {
+        const preferred = isDeepSeekModel(agent.model)
+          ? agent.model
+          : workingDeepSeekModel || DEEPSEEK_MODEL;
+
+        for (const candidate of getDeepSeekModelCandidates(preferred)) {
+          try {
+            logger.info(`[RENDER_LOG] [AI_SERVICE] Calling DeepSeek model: ${candidate}`);
+            responseText = await this.callDeepSeek(
+              candidate,
+              systemPrompt,
+              effectiveContext,
+              userMessageText,
+              agent.temperature
+            );
+            workingDeepSeekModel = candidate;
+            deepseekDone = true;
+            logger.info(`[RENDER_LOG] [AI_SERVICE] DeepSeek primary succeeded with ${candidate}`);
+            break;
+          } catch (deepseekErr) {
+            logger.warn(`[AI_SERVICE] DeepSeek model ${candidate} failed: ${deepseekErr.message}. Trying next fallback...`);
+          }
         }
-      } catch (providerError) {
-        logger.error(`[RENDER_LOG] [AI_SERVICE] Primary AI Provider Error (${modelName}): ${providerError.message}`);
-        logger.info(`[RENDER_LOG] [AI_SERVICE] Falling back to default Gemini model (${DEFAULT_GEMINI_MODEL})...`);
+      } else {
+        logger.warn('[AI_SERVICE] DEEPSEEK_API_KEY is not configured; using the existing provider fallbacks.');
+      }
+
+      // 2. FALLBACK: existing provider chain (Gemini / OpenAI / Anthropic / OpenRouter).
+      if (!deepseekDone) {
+        // A DeepSeek model name cannot be sent to Gemini; route it to the safe default.
+        if (isDeepSeekModel(modelName)) modelName = DEFAULT_GEMINI_MODEL;
 
         try {
-          // Fallback to the current default Gemini model if the primary fails
-          responseText = await this.callGeminiWithFallback(DEFAULT_GEMINI_MODEL, systemPrompt, effectiveContext, userMessageText, agent.temperature);
-        } catch (geminiError) {
-          logger.error(`[RENDER_LOG] [AI_SERVICE] Fallback Gemini Error: ${geminiError.message}`);
-
-          // OpenRouter Ultimate Fallbacks (ordered by speed and reliability)
-          const openRouterFallbacks = [
-            'google/gemini-2.5-flash',
-            'meta-llama/llama-3.3-70b-instruct',
-            'qwen/qwen-2.5-72b-instruct',
-            'meta-llama/llama-3.1-8b-instruct',
-            'mistralai/mistral-small-24b-instruct-2501'
-          ];
-          
-          let success = false;
-          let lastErr = null;
-          
-          for (const fallbackModel of openRouterFallbacks) {
-            try {
-              logger.info(`[RENDER_LOG] [AI_SERVICE] Attempting Ultimate Fallback to OpenRouter (${fallbackModel})...`);
-              const candidate = await this.callOpenRouter(fallbackModel, systemPrompt, effectiveContext, userMessageText, agent.temperature);
-              if (candidate && !AIService.isCannedError(candidate)) {
-                responseText = candidate;
-                logger.info(`[RENDER_LOG] [AI_SERVICE] Ultimate Fallback Success with ${fallbackModel}`);
-                success = true;
-                break;
-              }
-            } catch (openRouterErr) {
-              logger.warn(`OpenRouter fallback ${fallbackModel} failed: ${openRouterErr.message}`);
-              lastErr = openRouterErr;
-            }
+          if (modelName.startsWith('gpt')) {
+            logger.info(`[RENDER_LOG] [AI_SERVICE] Calling OpenAI model: ${modelName}`);
+            responseText = await this.callOpenAI(modelName, systemPrompt, effectiveContext, userMessageText, agent.temperature);
+          } else if (modelName.startsWith('claude')) {
+            logger.info(`[RENDER_LOG] [AI_SERVICE] Calling Anthropic model: ${modelName}`);
+            responseText = await this.callAnthropic(modelName, systemPrompt, effectiveContext, userMessageText, agent.temperature);
+          } else if (modelName.includes('/')) {
+            logger.info(`[RENDER_LOG] [AI_SERVICE] Calling OpenRouter model: ${modelName}`);
+            responseText = await this.callOpenRouter(modelName, systemPrompt, effectiveContext, userMessageText, agent.temperature);
+          } else {
+            logger.info(`[RENDER_LOG] [AI_SERVICE] Calling Gemini model: ${modelName}`);
+            responseText = await this.callGeminiWithFallback(modelName, systemPrompt, effectiveContext, userMessageText, agent.temperature);
           }
-          
-          if (!success && lastErr) {
-            logger.error(`[RENDER_LOG] [AI_SERVICE] ALL FALLBACKS EXHAUSTED! Final error: ${lastErr.message}`);
-            throw lastErr;
+        } catch (providerError) {
+          logger.error(`[RENDER_LOG] [AI_SERVICE] Primary AI Provider Error (${modelName}): ${providerError.message}`);
+          logger.info(`[RENDER_LOG] [AI_SERVICE] Falling back to default Gemini model (${DEFAULT_GEMINI_MODEL})...`);
+
+          try {
+            // Fallback to the current default Gemini model if the primary fails
+            responseText = await this.callGeminiWithFallback(DEFAULT_GEMINI_MODEL, systemPrompt, effectiveContext, userMessageText, agent.temperature);
+          } catch (geminiError) {
+            logger.error(`[RENDER_LOG] [AI_SERVICE] Fallback Gemini Error: ${geminiError.message}`);
+
+            // OpenRouter Ultimate Fallbacks (ordered by speed and reliability)
+            const openRouterFallbacks = [
+              'google/gemini-2.5-flash',
+              'meta-llama/llama-3.3-70b-instruct',
+              'qwen/qwen-2.5-72b-instruct',
+              'meta-llama/llama-3.1-8b-instruct',
+              'mistralai/mistral-small-24b-instruct-2501'
+            ];
+
+            let success = false;
+            let lastErr = null;
+
+            for (const fallbackModel of openRouterFallbacks) {
+              try {
+                logger.info(`[RENDER_LOG] [AI_SERVICE] Attempting Ultimate Fallback to OpenRouter (${fallbackModel})...`);
+                const candidate = await this.callOpenRouter(fallbackModel, systemPrompt, effectiveContext, userMessageText, agent.temperature);
+                if (candidate && !AIService.isCannedError(candidate)) {
+                  responseText = candidate;
+                  logger.info(`[RENDER_LOG] [AI_SERVICE] Ultimate Fallback Success with ${fallbackModel}`);
+                  success = true;
+                  break;
+                }
+              } catch (openRouterErr) {
+                logger.warn(`OpenRouter fallback ${fallbackModel} failed: ${openRouterErr.message}`);
+                lastErr = openRouterErr;
+              }
+            }
+
+            if (!success && lastErr) {
+              logger.error(`[RENDER_LOG] [AI_SERVICE] ALL FALLBACKS EXHAUSTED! Final error: ${lastErr.message}`);
+              throw lastErr;
+            }
           }
         }
       }

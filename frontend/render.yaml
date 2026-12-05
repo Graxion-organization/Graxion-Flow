@@ -31,6 +31,14 @@ services:
         sync: false
       - key: META_API_VERSION
         value: v23.0
+      - key: DEEPSEEK_API_KEY
+        sync: false
+      - key: DEEPSEEK_MODEL
+        value: deepseek-flash
+      - key: DEEPSEEK_BASE_URL
+        value: https://api.deepseek.com
+      - key: DISABLE_DEEPSEEK
+        value: "false"
       - key: OPENAI_API_KEY
         sync: false
       - key: ANTHROPIC_API_KEY
