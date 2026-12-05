@@ -42,6 +42,8 @@ const whatsappAccountSchema = new mongoose.Schema({
   errorMessage: String,
 
   // Webhook
+  lastWebhookAt: Date, // last time Meta delivered an inbound event for this number
+  lastWebhookMessageId: String,
   messagingLimit: { type: String, default: '1000' }, // 1K, 10K, 100K, UNLIMITED
   qualityRating: { type: String, enum: ['GREEN', 'YELLOW', 'RED', 'UNKNOWN'], default: 'UNKNOWN' },
   accountStatus: { type: String, default: 'CONNECTED' },

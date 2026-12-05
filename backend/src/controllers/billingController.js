@@ -179,7 +179,11 @@ exports.createSubscription = async (req, res, next) => {
           amount: amountInPaisa,
           paymentGateway: 'cashfree',
           status: 'created',
-          taxDetails: taxInfo
+          taxDetails: taxInfo,
+          // Must be persisted or verifyPayment can never raise orgLimit for
+          // Cashfree purchases (it defaults to 1).
+          numberOfOrgs: numberOfOrgs,
+          notes: `Bought ${numberOfOrgs} organizations`
         });
 
         return res.status(201).json({
@@ -338,18 +342,16 @@ exports.verifyPayment = async (req, res, next) => {
       let numberOfOrgs = 1;
       const paymentQuery = gateway === 'cashfree' ? { cashfreeOrderId } : { razorpayOrderId };
       const paymentRecord = await Payment.findOne(paymentQuery);
-      if (paymentRecord && paymentRecord.numberOfOrgs) {
-        numberOfOrgs = paymentRecord.numberOfOrgs;
-      } else if (paymentRecord && paymentRecord.notes) {
-        const match = paymentRecord.notes.match(/Bought (\d+) organizations/);
-        if (match && match[1]) {
-          numberOfOrgs = parseInt(match[1]);
-        }
+      if (paymentRecord) {
+        // Handles legacy Cashfree records that did not persist numberOfOrgs.
+        const { inferPurchasedOrgs } = require('../utils/orgLimit');
+        numberOfOrgs = await inferPurchasedOrgs(paymentRecord);
       }
 
       user.subscription.messageLimit = planInfo.messageLimit || 1000;
       user.subscription.agentLimit = planInfo.agentLimit || 3;
-      user.subscription.orgLimit = numberOfOrgs;
+      // Never lower an already-purchased org allowance on renewal.
+      user.subscription.orgLimit = Math.max(user.subscription.orgLimit || 1, numberOfOrgs);
       user.subscription.credits = (user.subscription.credits || 0) + (planInfo.credits || 500);
       user.subscription.totalCredits = (user.subscription.totalCredits || 0) + (planInfo.credits || 500);
       await user.save();
@@ -484,6 +486,11 @@ exports.razorpayWebhook = async (req, res, next) => {
         user.subscription.currentPeriodEnd = periodEnd;
         user.subscription.messageLimit = planInfo?.messageLimit || 0;
         user.subscription.agentLimit = planInfo?.agentLimit || 0;
+        // The webhook can be the only activation path (user closed the tab
+        // after paying), so orgLimit must be raised here too.
+        const { inferPurchasedOrgs } = require('../utils/orgLimit');
+        const numberOfOrgs = await inferPurchasedOrgs(payment);
+        user.subscription.orgLimit = Math.max(user.subscription.orgLimit || 1, numberOfOrgs);
         user.subscription.credits = planInfo?.credits || 0;
         await user.save();
 

@@ -379,6 +379,20 @@ async function processSingleWebhookEvent(parsed, options = {}) {
       organizationId: waAccount.organization
     });
 
+    // Proof that Meta is actually reaching this webhook. Surfaced in
+    // /api/whatsapp/diagnostics to distinguish "no webhook" from "webhook
+    // arrives but processing fails".
+    try {
+      waAccount.lastWebhookAt = new Date();
+      waAccount.lastWebhookMessageId = messageId;
+      await WhatsappAccount.updateOne(
+        { _id: waAccount._id },
+        { $set: { lastWebhookAt: waAccount.lastWebhookAt, lastWebhookMessageId: messageId } }
+      );
+    } catch (touchErr) {
+      logger.warn(`[WEBHOOK_TOUCH_FAILED] Could not record lastWebhookAt: ${touchErr.message}`);
+    }
+
     // Never let a broken/rotated token stop the customer message from reaching
     // the inbox. We create the Meta client only if the token can be used; the
     // message is still persisted below so a human can reply after reconnecting.

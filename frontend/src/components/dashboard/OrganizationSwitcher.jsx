@@ -115,8 +115,8 @@ export default function OrganizationSwitcher({ isDark = true, primaryColor = "#F
       setOpen(false);
       toast.success("Organization created!");
       navigate("/app/dashboard");
-    } catch {
-      toast.error("Failed to create organization");
+    } catch (err) {
+      toast.error(err.response?.data?.message || err.message || "Failed to create organization");
     } finally {
       setLoading(false);
     }

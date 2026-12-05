@@ -47,6 +47,7 @@ const paymentSchema = new mongoose.Schema({
   invoiceUrl: String,
   notes: String,
   numberOfOrgs: { type: Number, default: 1 },
+  taxDetails: mongoose.Schema.Types.Mixed,
   metadata: mongoose.Schema.Types.Mixed,
 }, {
   timestamps: true,

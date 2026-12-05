@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Check, Zap, Crown, Building2, Loader2, CreditCard, AlertCircle, Send, Lock, ShieldCheck, Smartphone, Landmark, Wallet, CheckCircle } from 'lucide-react';
 import api, { billingAPI } from '../services/api';
-import { useAuthStore, useBrandingStore } from '../store';
+import { useAuthStore, useBrandingStore, useOrganizationStore } from '../store';
 import toast from 'react-hot-toast';
 import CustomQuoteModal from '../components/dashboard/CustomQuoteModal';
 
@@ -29,6 +29,8 @@ export default function BillingPage() {
   const [isDark, setIsDark] = useState((localStorage.getItem('app-theme') || 'dark') === 'dark');
   const { user, fetchUser } = useAuthStore();
   const { branding } = useBrandingStore();
+  const { organizations } = useOrganizationStore();
+  const currentOrgCount = organizations?.length || 0;
   const isRazorpayEnabled = branding?.razorpay_enabled !== false;
   const isCashfreeEnabled = branding?.cashfree_enabled !== false;
 
@@ -294,6 +296,14 @@ export default function BillingPage() {
           <span>2-4 Orgs: 15% Off</span>
           <span>5+ Orgs: 30% Off</span>
         </div>
+        <p className="mt-3 text-xs text-slate-500 dark:text-slate-400">
+          You currently have <span className="font-semibold">{currentOrgCount}</span> workspace(s).
+          This purchase sets your total workspace limit to{' '}
+          <span className="font-semibold">{numberOfOrgs === 21 ? '20+' : numberOfOrgs}</span>
+          {numberOfOrgs !== 21 && currentOrgCount > 0 && (
+            <> — you can create <span className="font-semibold">{Math.max(0, numberOfOrgs - currentOrgCount)}</span> more.</>
+          )}
+        </p>
       </div>
 
       {numberOfOrgs === 21 ? (

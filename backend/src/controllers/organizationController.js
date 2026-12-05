@@ -8,17 +8,43 @@ const { sendEmail, emailTemplates } = require('../services/emailService');
 exports.createOrganization = async (req, res, next) => {
   try {
     const { name } = req.body;
-    
+    if (!name || !String(name).trim()) {
+      return next(new AppError('Organization name is required.', 400));
+    }
+
     // Check organization limit
     const orgCount = await Organization.countDocuments({ owner: req.user._id });
-    const orgLimit = req.user.subscription?.orgLimit || 1;
-    
+    let orgLimit = req.user.subscription?.orgLimit || 1;
+
+    // Self-heal users who paid before orgLimit was persisted (older Cashfree
+    // payments and Razorpay webhook-only activations). Without this they see
+    // "limit reached" even though their payment was captured.
+    if (orgCount >= orgLimit) {
+      try {
+        const { resolveMaxPurchasedOrgs } = require('../utils/orgLimit');
+        const purchasedOrgs = await resolveMaxPurchasedOrgs(req.user._id);
+
+        if (purchasedOrgs > orgLimit) {
+          orgLimit = purchasedOrgs;
+          await User.findByIdAndUpdate(req.user._id, {
+            $set: { 'subscription.orgLimit': purchasedOrgs },
+          });
+          logger.info('[ORG_LIMIT_HEALED] Raised organization limit from captured payments', {
+            userId: req.user._id,
+            orgLimit: purchasedOrgs,
+          });
+        }
+      } catch (healErr) {
+        logger.warn(`[ORG_LIMIT_HEAL_FAILED] ${healErr.message}`);
+      }
+    }
+
     if (orgCount >= orgLimit) {
       return next(new AppError(`You have reached your limit of ${orgLimit} organization(s). Please upgrade your plan to create more.`, 403));
     }
     
     const organization = await Organization.create({
-      name,
+      name: String(name).trim(),
       owner: req.user._id,
       members: [{ user: req.user._id, role: 'admin' }]
     });

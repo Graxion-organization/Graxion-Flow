@@ -311,11 +311,19 @@ exports.getDiagnostics = async (req, res, next) => {
     const orgId = req.organization?._id || req.user?.currentOrganization || req.user?.organization || null;
     const userId = req.user?._id;
 
-    const accounts = await WhatsappAccount.find({
-      ...(orgId ? { organization: orgId } : { user: userId }),
-    })
-      .select('+accessToken')
-      .lean();
+    // Include accounts owned by the user even when they belong to another
+    // workspace; otherwise "no WhatsApp account" looks like a webhook bug when
+    // the real problem is being in the wrong workspace.
+    const accountMap = new Map();
+    if (userId) {
+      const owned = await WhatsappAccount.find({ user: userId }).select('+accessToken').lean();
+      for (const acc of owned) accountMap.set(String(acc._id), acc);
+    }
+    if (orgId) {
+      const scoped = await WhatsappAccount.find({ organization: orgId }).select('+accessToken').lean();
+      for (const acc of scoped) accountMap.set(String(acc._id), acc);
+    }
+    const accounts = Array.from(accountMap.values());
 
     const verifyTokenConfigured = Boolean(
       process.env.META_WEBHOOK_VERIFY_TOKEN ||
@@ -376,6 +384,26 @@ exports.getDiagnostics = async (req, res, next) => {
         }
       }
 
+      const orgMatches = orgId ? String(account.organization) === String(orgId) : null;
+      const warnings = [];
+      if (orgMatches === false) {
+        warnings.push('This WhatsApp number belongs to a different workspace. Switch to that workspace to see its inbox.');
+      }
+      if (!account.lastWebhookAt) {
+        warnings.push('No inbound webhook has ever been received for this number. Check the Meta callback URL + WABA subscription.');
+      }
+      if (tokenStatus !== 'meta_ok') {
+        warnings.push('Meta token is not usable. Reconnect the WhatsApp number.');
+      }
+      if (subscription && subscription.subscribed === false) {
+        warnings.push('The app is not subscribed to this WABA, so Meta will not deliver inbound messages.');
+      }
+
+      let verdict = 'HEALTHY';
+      if (tokenStatus !== 'meta_ok') verdict = 'TOKEN_PROBLEM';
+      else if (subscription && subscription.subscribed === false) verdict = 'WEBHOOK_NOT_SUBSCRIBED';
+      else if (orgMatches === false) verdict = 'OTHER_WORKSPACE';
+
       diagnostics.push({
         accountId: account._id,
         phoneNumberId: account.phoneNumberId,
@@ -384,17 +412,15 @@ exports.getDiagnostics = async (req, res, next) => {
         accountStatus: account.status,
         isActive: account.isActive,
         organization: account.organization || null,
-        orgMatchesCurrentWorkspace: orgId ? String(account.organization) === String(orgId) : null,
+        orgMatchesCurrentWorkspace: orgMatches,
+        lastWebhookAt: account.lastWebhookAt || null,
+        lastWebhookMessageId: account.lastWebhookMessageId || null,
         tokenStatus,
         tokenError,
         metaPhone,
         wabaSubscription: subscription,
-        verdict:
-          tokenStatus === 'meta_ok' && subscription?.subscribed
-            ? 'HEALTHY'
-            : tokenStatus !== 'meta_ok'
-            ? 'TOKEN_PROBLEM'
-            : 'WEBHOOK_NOT_SUBSCRIBED',
+        warnings,
+        verdict,
       });
     }
 
