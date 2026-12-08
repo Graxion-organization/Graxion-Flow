@@ -11,6 +11,7 @@ const {
   getDeepSeekModelCandidates,
   isDeepSeekModel,
 } = require('../utils/aiModels');
+const AIUsageGuard = require('./aiUsageGuard');
 
 const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY || 'MOCK_KEY');
 
@@ -140,7 +141,7 @@ class AIService {
     );
   }
 
-  static async callGemini(modelName, systemPrompt, effectiveContext, userMessageText, temperature) {
+  static async callGemini(modelName, systemPrompt, effectiveContext, userMessageText, temperature, maxTokens) {
     const startTime = Date.now();
     let history = [];
     try {
@@ -185,6 +186,7 @@ class AIService {
         history,
         generationConfig: {
           temperature: temperature || 0.7,
+          ...(maxTokens ? { maxOutputTokens: maxTokens } : {}),
         },
       });
 
@@ -208,7 +210,7 @@ class AIService {
    * model list. Guards against retired models, missing model access on the API
    * key and temporary model outages.
    */
-  static async callGeminiWithFallback(preferredModel, systemPrompt, effectiveContext, userMessageText, temperature) {
+  static async callGeminiWithFallback(preferredModel, systemPrompt, effectiveContext, userMessageText, temperature, maxTokens) {
     const candidates = getGeminiModelCandidates(preferredModel);
     let lastError = null;
 
@@ -222,7 +224,8 @@ class AIService {
           systemPrompt,
           effectiveContext,
           userMessageText,
-          temperature
+          temperature,
+          maxTokens
         );
       } catch (error) {
         lastError = error;
@@ -240,7 +243,7 @@ class AIService {
    * Configure with DEEPSEEK_API_KEY + DEEPSEEK_MODEL. All other providers stay
    * as fallbacks in generate().
    */
-  static async callDeepSeek(modelName, systemPrompt, effectiveContext, userMessageText, temperature) {
+  static async callDeepSeek(modelName, systemPrompt, effectiveContext, userMessageText, temperature, maxTokens) {
     const startTime = Date.now();
     let messages = [];
     try {
@@ -267,6 +270,7 @@ class AIService {
         model: modelName,
         messages,
         temperature: temperature || 0.7,
+        ...(maxTokens ? { max_tokens: maxTokens } : {}),
       });
       const responseText = completion?.choices?.[0]?.message?.content;
 
@@ -282,7 +286,7 @@ class AIService {
     }
   }
 
-  static async callOpenAI(modelName, systemPrompt, effectiveContext, userMessageText, temperature) {
+  static async callOpenAI(modelName, systemPrompt, effectiveContext, userMessageText, temperature, maxTokens) {
     const startTime = Date.now();
     let messages = [];
     try {
@@ -303,6 +307,7 @@ class AIService {
         model: modelName,
         messages: messages,
         temperature: temperature || 0.7,
+        ...(maxTokens ? { max_tokens: maxTokens } : {}),
       });
       const responseText = completion?.choices?.[0]?.message?.content;
 
@@ -318,7 +323,7 @@ class AIService {
     }
   }
 
-  static async callAnthropic(modelName, systemPrompt, effectiveContext, userMessageText, temperature) {
+  static async callAnthropic(modelName, systemPrompt, effectiveContext, userMessageText, temperature, maxTokens) {
     const startTime = Date.now();
     let messages = [];
     try {
@@ -337,7 +342,7 @@ class AIService {
       const msg = await anthropic.messages.create({
         model: modelName,
         system: systemPrompt,
-        max_tokens: 1024,
+        max_tokens: maxTokens || 1024,
         temperature: temperature || 0.7,
         messages: messages,
       });
@@ -355,7 +360,7 @@ class AIService {
     }
   }
 
-  static async callOpenRouter(modelName, systemPrompt, effectiveContext, userMessageText, temperature, useBackupKey = false) {
+  static async callOpenRouter(modelName, systemPrompt, effectiveContext, userMessageText, temperature, maxTokens, useBackupKey = false) {
     const startTime = Date.now();
     let messages = [];
     try {
@@ -387,6 +392,7 @@ class AIService {
         model: modelName,
         messages: messages,
         temperature: temperature || 0.7,
+        ...(maxTokens ? { max_tokens: maxTokens } : {}),
       });
       const responseText = completion?.choices?.[0]?.message?.content;
 
@@ -399,7 +405,7 @@ class AIService {
     } catch (error) {
       if (!useBackupKey && process.env.OPENROUTER_API_KEY_2) {
         logger.warn(`[AI_SERVICE] OpenRouter failed (${error.message || error.status}). Retrying with OPENROUTER_API_KEY_2...`);
-        return await this.callOpenRouter(modelName, systemPrompt, effectiveContext, userMessageText, temperature, true);
+        return await this.callOpenRouter(modelName, systemPrompt, effectiveContext, userMessageText, temperature, maxTokens, true);
       }
       await AIService.logApiRequest('openrouter', modelName, messages, null, 'FAILED', error, startTime);
       throw error;
@@ -407,7 +413,7 @@ class AIService {
   }
 
   // WA-011: Redis Caching & WA-009: Memory Summarization
-  static async generate(agent, contextMessages, userMessageText, platform, wantsVoice = false, ragContext = '', memoryContext = '') {
+  static async generate(agent, contextMessages, userMessageText, platform, wantsVoice = false, ragContext = '', memoryContext = '', guardScopeKey = '') {
     try {
       // 1. Sanitize contextMessages: strip out any past canned error messages so the LLM doesn't hallucinate or repeat them
       const cleanContext = (contextMessages || []).filter(msg => {
@@ -417,6 +423,35 @@ class AIService {
         }
         return true;
       });
+
+      // 1b. Usage guard: Graxion ka AI sirf business ke liye hai. Off-topic,
+      // abusive, jailbreak aur spam messages LLM tak pahunchne se pehle hi
+      // politely refuse kar do — isse token burn bilkul nahi hota.
+      // Spam counters sirf tab jab caller ne conversation/user scope diya ho,
+      // warna ek busy agent ke customers ek dusre ko block kar denge.
+      const guardScope = guardScopeKey
+        ? String(guardScopeKey)
+        : agent._id
+          ? `agent:${String(agent._id)}`
+          : agent.organization
+            ? `org:${String(agent.organization)}`
+            : `anon:${String(agent.name || 'agent').toLowerCase()}`;
+      const guardResult = await AIUsageGuard.inspect({
+        text: userMessageText,
+        agent,
+        platform,
+        scopeKey: guardScope,
+        enableSpamCheck: Boolean(guardScopeKey),
+      });
+      if (guardResult.blocked) {
+        return {
+          content: guardResult.reply,
+          isVoiceResponse: false,
+          tokensUsed: 0,
+          blocked: true,
+          guardCategory: guardResult.category,
+        };
+      }
 
       // 2. Safe Redis cache check (v4 prefix immediately bypasses any stale/poisoned keys in Redis)
       const contextString = JSON.stringify(cleanContext.slice(-4));
@@ -469,6 +504,11 @@ class AIService {
 2. DO NOT output large blocks of text or bulleted lists of services unless the user explicitly asks for them. 
 3. If the user says a casual greeting (e.g. "Kaise ho aap", "Hi"), respond naturally with a short greeting (e.g. "Main theek hoon, aap bataiye?"). DO NOT introduce yourself or list your services on a casual greeting.
 4. Save tokens by getting straight to the point in as few words as possible. Act like a human friend, not a corporate brochure.`;
+
+      // Lock the agent to the business scope even if the user prompt tries to
+      // turn it into a general-purpose chatbot.
+      systemPrompt += AIUsageGuard.buildScopeLock(agent);
+
       if (ragContext) {
         systemPrompt += `\n\n[Relevant Knowledge Base Context]:\n${ragContext}`;
       }
@@ -477,6 +517,8 @@ class AIService {
       }
  
       let modelName = agent.model || DEFAULT_GEMINI_MODEL;
+      // Hard cap per reply so a single message cannot burn a huge prompt budget.
+      const maxTokens = Math.max(50, Math.min(Number(agent.maxTokens) || 500, 1000));
       // Retired models (gemini-1.5-*, gemini-2.0-*, deprecated 2.5) are mapped
       // to a currently supported model so stored agent configs keep working.
       modelName = normalizeGeminiModel(modelName);
@@ -497,7 +539,8 @@ class AIService {
               systemPrompt,
               effectiveContext,
               userMessageText,
-              agent.temperature
+              agent.temperature,
+              maxTokens
             );
             workingDeepSeekModel = candidate;
             deepseekDone = true;
@@ -519,16 +562,16 @@ class AIService {
         try {
           if (modelName.startsWith('gpt')) {
             logger.info(`[RENDER_LOG] [AI_SERVICE] Calling OpenAI model: ${modelName}`);
-            responseText = await this.callOpenAI(modelName, systemPrompt, effectiveContext, userMessageText, agent.temperature);
+            responseText = await this.callOpenAI(modelName, systemPrompt, effectiveContext, userMessageText, agent.temperature, maxTokens);
           } else if (modelName.startsWith('claude')) {
             logger.info(`[RENDER_LOG] [AI_SERVICE] Calling Anthropic model: ${modelName}`);
-            responseText = await this.callAnthropic(modelName, systemPrompt, effectiveContext, userMessageText, agent.temperature);
+            responseText = await this.callAnthropic(modelName, systemPrompt, effectiveContext, userMessageText, agent.temperature, maxTokens);
           } else if (modelName.includes('/')) {
             logger.info(`[RENDER_LOG] [AI_SERVICE] Calling OpenRouter model: ${modelName}`);
-            responseText = await this.callOpenRouter(modelName, systemPrompt, effectiveContext, userMessageText, agent.temperature);
+            responseText = await this.callOpenRouter(modelName, systemPrompt, effectiveContext, userMessageText, agent.temperature, maxTokens);
           } else {
             logger.info(`[RENDER_LOG] [AI_SERVICE] Calling Gemini model: ${modelName}`);
-            responseText = await this.callGeminiWithFallback(modelName, systemPrompt, effectiveContext, userMessageText, agent.temperature);
+            responseText = await this.callGeminiWithFallback(modelName, systemPrompt, effectiveContext, userMessageText, agent.temperature, maxTokens);
           }
         } catch (providerError) {
           logger.error(`[RENDER_LOG] [AI_SERVICE] Primary AI Provider Error (${modelName}): ${providerError.message}`);
@@ -536,7 +579,7 @@ class AIService {
 
           try {
             // Fallback to the current default Gemini model if the primary fails
-            responseText = await this.callGeminiWithFallback(DEFAULT_GEMINI_MODEL, systemPrompt, effectiveContext, userMessageText, agent.temperature);
+            responseText = await this.callGeminiWithFallback(DEFAULT_GEMINI_MODEL, systemPrompt, effectiveContext, userMessageText, agent.temperature, maxTokens);
           } catch (geminiError) {
             logger.error(`[RENDER_LOG] [AI_SERVICE] Fallback Gemini Error: ${geminiError.message}`);
 
@@ -555,7 +598,7 @@ class AIService {
             for (const fallbackModel of openRouterFallbacks) {
               try {
                 logger.info(`[RENDER_LOG] [AI_SERVICE] Attempting Ultimate Fallback to OpenRouter (${fallbackModel})...`);
-                const candidate = await this.callOpenRouter(fallbackModel, systemPrompt, effectiveContext, userMessageText, agent.temperature);
+                const candidate = await this.callOpenRouter(fallbackModel, systemPrompt, effectiveContext, userMessageText, agent.temperature, maxTokens);
                 if (candidate && !AIService.isCannedError(candidate)) {
                   responseText = candidate;
                   logger.info(`[RENDER_LOG] [AI_SERVICE] Ultimate Fallback Success with ${fallbackModel}`);

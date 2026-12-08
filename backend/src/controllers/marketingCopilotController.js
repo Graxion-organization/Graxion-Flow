@@ -126,7 +126,25 @@ exports.generateStrategy = async (req, res, next) => {
       return next(new AppError('Please save business details first', 400));
     }
 
+    // AI calls have a real provider cost — charge credits so this endpoint
+    // can't be spammed as a free content generator.
+    const creditCost = Math.max(1, parseInt(process.env.AI_STRATEGY_CREDIT_COST, 10) || 2);
+    if ((req.user.subscription?.credits ?? 0) < creditCost) {
+      return next(new AppError(`Insufficient credits. Strategy generation costs ${creditCost} credits. Please recharge.`, 402));
+    }
+
     const strategy = await MarketingCopilotService.generateStrategy(campaign.businessDetails);
+
+    const newCredits = await creditHelper.deductCredits(req.user._id, creditCost, 'ai_generation');
+    req.user.subscription.credits = newCredits;
+    creditHelper.logTransaction({
+      userId: req.user._id,
+      type: 'deduction',
+      amount: creditCost,
+      description: 'Marketing Copilot: strategy generation',
+      metadata: { source: 'marketing_copilot_strategy' },
+    }).catch(() => {});
+
     campaign.strategy = strategy;
     await campaign.save();
 
@@ -148,7 +166,23 @@ exports.generateCalendar = async (req, res, next) => {
       return next(new AppError('Please generate strategy first', 400));
     }
 
+    // Calendar generation is the heaviest AI call (30 posts) — check credits first.
+    const calendarCreditCost = Math.max(1, parseInt(process.env.AI_CALENDAR_CREDIT_COST, 10) || 5);
+    if ((req.user.subscription?.credits ?? 0) < calendarCreditCost) {
+      return next(new AppError(`Insufficient credits. Calendar generation costs ${calendarCreditCost} credits. Please recharge.`, 402));
+    }
+
     const calendarPosts = await MarketingCopilotService.generateCalendar(campaign.businessDetails, campaign.strategy);
+
+    const remainingCredits = await creditHelper.deductCredits(req.user._id, calendarCreditCost, 'ai_generation');
+    req.user.subscription.credits = remainingCredits;
+    creditHelper.logTransaction({
+      userId: req.user._id,
+      type: 'deduction',
+      amount: calendarCreditCost,
+      description: 'Marketing Copilot: 30-day calendar generation',
+      metadata: { source: 'marketing_copilot_calendar' },
+    }).catch(() => {});
     
     // Assign scheduled times spread out daily/weekly
     const updatedCalendar = calendarPosts.map((post) => {

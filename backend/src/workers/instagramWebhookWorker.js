@@ -436,7 +436,7 @@ async function handleInstagramDM(event, igAccount, agent) {
       model: 'gpt-4o-mini'
   };
 
-  const aiResult = await AIService.generate(tempAgent, contextMessages.slice(0, -1), currentText, 'instagram');
+  const aiResult = await AIService.generate(tempAgent, contextMessages.slice(0, -1), currentText, 'instagram', false, '', '', `ig:${conversation._id}`);
   if (!aiResult || !aiResult.content) return;
 
   const cleanReply = AIService.sanitizeForPlatform(aiResult.content, 'instagram');
@@ -572,7 +572,7 @@ async function handleInstagramComment(event, igAccount, agent) {
     contextWindow: 1
   };
   
-  const aiResult = await AIService.generate(tempAgent, [], text);
+  const aiResult = await AIService.generate(tempAgent, [], text, 'instagram', false, '', '', `ig:comment:${event.commentId || event._id}`);
   if (!aiResult || !aiResult.content) return;
   if (aiResult.content.toLowerCase().includes('experiencing some technical difficulties')) return;
 

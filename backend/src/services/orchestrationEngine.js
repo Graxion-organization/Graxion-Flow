@@ -96,7 +96,10 @@ class OrchestrationEngine {
 
       for (const modelName of getGeminiModelCandidates(DEFAULT_GEMINI_MODEL)) {
         try {
-          const model = genAI.getGenerativeModel({ model: modelName });
+          const model = genAI.getGenerativeModel({
+            model: modelName,
+            generationConfig: { maxOutputTokens: 400 },
+          });
           const response = await model.generateContent(prompt);
           const text = response.response.text().trim();
           if (text) return text;
@@ -147,7 +150,8 @@ class OrchestrationEngine {
         'whatsapp',
         wantsVoice,
         ragContext,
-        memoryContext
+        memoryContext,
+        `wa:${conversation._id}`
       );
 
       return { agent, response, confidence };
@@ -165,23 +169,38 @@ class OrchestrationEngine {
       // All agents failed to generate a response
       return { content: null, tokensUsed: 0, agent: agentResponses[0]?.agent };
     }
-    
-    if (validResponses.length === 1) {
-      finalContent = validResponses[0].response.content;
-      totalTokens = validResponses[0].response.tokensUsed;
-      primaryAgent = validResponses[0].agent;
+
+    // Agar usage guard ne sabhi agents ko refuse kar diya hai to synthesis LLM
+    // call bhi skip karo — warna refusal text ko merge karne me tokens waste honge.
+    const usableResponses = validResponses.filter(r => !r.response.blocked);
+    if (usableResponses.length === 0) {
+      return {
+        content: validResponses[0].response.content,
+        tokensUsed: 0,
+        blocked: true,
+        agent: validResponses[0].agent,
+      };
+    }
+
+    if (usableResponses.length === 1) {
+      finalContent = usableResponses[0].response.content;
+      totalTokens = usableResponses[0].response.tokensUsed;
+      primaryAgent = usableResponses[0].agent;
     } else {
-      finalContent = await this.synthesizeResponses(userMessageText, validResponses);
-      totalTokens = validResponses.reduce((sum, r) => sum + r.response.tokensUsed, 0) + 150; // Add routing overhead estimate
+      finalContent = await this.synthesizeResponses(userMessageText, usableResponses);
+      totalTokens = usableResponses.reduce((sum, r) => sum + r.response.tokensUsed, 0) + 150; // Add routing overhead estimate
       
       // Select the agent with the highest confidence as the primary/sticky agent
-      const sorted = [...validResponses].sort((a, b) => b.confidence - a.confidence);
+      const sorted = [...usableResponses].sort((a, b) => b.confidence - a.confidence);
       primaryAgent = sorted[0].agent;
     }
 
     return {
       content: finalContent,
       tokensUsed: totalTokens,
+      // Usage guard ne request ko LLM se pehle hi refuse kiya to caller ko
+      // batao taaki credits deduct na hon.
+      blocked: validResponses.some((r) => r.response.blocked),
       agent: primaryAgent
     };
   }

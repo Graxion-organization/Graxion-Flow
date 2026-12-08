@@ -382,7 +382,7 @@ async function handleFacebookMessage(event, fbAccount, agent) {
       };
 
       logger.info(`[RENDER_LOG] [FACEBOOK_DM] Passing to AI with text: "${text}"`);
-      const aiResult = await AIService.generate(tempAgent, contextMessages.slice(0, -1), text, 'facebook');
+      const aiResult = await AIService.generate(tempAgent, contextMessages.slice(0, -1), text, 'facebook', false, '', '', `fb:${conversation._id}`);
       logger.info(`[RENDER_LOG] [FACEBOOK_DM] AI generated reply: "${aiResult.content}"`);
       emitToUser(fbAccount.user.toString(), 'ai_typing', { conversationId: conversation._id, isTyping: false });
       
@@ -415,17 +415,19 @@ async function handleFacebookMessage(event, fbAccount, agent) {
         messages: await conversation.getRecentMessages(),
       });
 
-      // Safely deduct credits and increment usage counters
-      await creditHelper.deductCredits(fbAccount.user, creditCost);
+      // Safely deduct credits and increment usage counters (guard-blocked = free)
+      if (!aiResult.blocked) {
+        await creditHelper.deductCredits(fbAccount.user, creditCost);
 
-      // Log transaction
-      await creditHelper.logTransaction({
-        userId: fbAccount.user,
-        type: 'deduction',
-        amount: creditCost,
-        description: `AI Agent: Facebook Messenger reply to ${conversation.customerName || senderId}`,
-        metadata: { conversationId: conversation._id, platform: 'facebook' },
-      });
+        // Log transaction
+        await creditHelper.logTransaction({
+          userId: fbAccount.user,
+          type: 'deduction',
+          amount: creditCost,
+          description: `AI Agent: Facebook Messenger reply to ${conversation.customerName || senderId}`,
+          metadata: { conversationId: conversation._id, platform: 'facebook' },
+        });
+      }
       
       await fbService.sendAction(senderId, 'typing_off');
     } catch (err) {
@@ -596,7 +598,7 @@ async function handleFacebookComment(commentData, fbAccount, agent) {
           contextWindow: 1
         };
 
-        const aiResult = await AIService.generate(tempAgent, [], text);
+        const aiResult = await AIService.generate(tempAgent, [], text, 'facebook', false, '', '', `fb:comment:${commentId}`);
 
         if (!aiResult || !aiResult.content) {
           logger.warn(`AI returned null content for Facebook Comment ${commentId}, aborting silent fail.`);
@@ -616,17 +618,19 @@ async function handleFacebookComment(commentData, fbAccount, agent) {
           });
         } catch (e) {}
 
-        // Deduct credits
-        await creditHelper.deductCredits(fbAccount.user, creditCost);
+        // Deduct credits (guard-blocked replies are free)
+        if (!aiResult.blocked) {
+          await creditHelper.deductCredits(fbAccount.user, creditCost);
 
-        // Log transaction
-        await creditHelper.logTransaction({
-          userId: fbAccount.user,
-          type: 'deduction',
-          amount: creditCost,
-          description: `AI Agent: Facebook comment reply to comment ID ${commentId}`,
-          metadata: { commentId, platform: 'facebook' },
-        });
+          // Log transaction
+          await creditHelper.logTransaction({
+            userId: fbAccount.user,
+            type: 'deduction',
+            amount: creditCost,
+            description: `AI Agent: Facebook comment reply to comment ID ${commentId}`,
+            metadata: { commentId, platform: 'facebook' },
+          });
+        }
 
         if (agent) {
           await Agent.findByIdAndUpdate(agent._id, {

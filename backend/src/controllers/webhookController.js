@@ -1101,21 +1101,24 @@ async function processSingleWebhookEvent(parsed, options = {}) {
         platform: 'whatsapp',
       }, waAccount.organization?.toString());
 
-      // Update usage counters & deduct credits safely
-      await creditHelper.deductCredits(waAccount.user, creditCost).catch(err => {
-        logger.warn(`Failed to deduct credits: ${err.message}`);
-      });
+      // Update usage counters & deduct credits safely.
+      // Guard-blocked replies cost 0 tokens, so don't charge the customer.
+      if (!aiResult.blocked) {
+        await creditHelper.deductCredits(waAccount.user, creditCost).catch(err => {
+          logger.warn(`Failed to deduct credits: ${err.message}`);
+        });
 
-      // Log transaction
-      await creditHelper.logTransaction({
-        userId: waAccount.user,
-        type: 'deduction',
-        amount: creditCost,
-        description: `AI Agent: WhatsApp reply to ${customerName || from}`,
-        metadata: { conversationId: conversation._id, platform: 'whatsapp' },
-      }).catch(err => {
-        logger.warn(`Failed to log credit transaction: ${err.message}`);
-      });
+        // Log transaction
+        await creditHelper.logTransaction({
+          userId: waAccount.user,
+          type: 'deduction',
+          amount: creditCost,
+          description: `AI Agent: WhatsApp reply to ${customerName || from}`,
+          metadata: { conversationId: conversation._id, platform: 'whatsapp' },
+        }).catch(err => {
+          logger.warn(`Failed to log credit transaction: ${err.message}`);
+        });
+      }
 
       // Update agent stats
       if (targetAgent?._id) {

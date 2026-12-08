@@ -396,9 +396,14 @@ function TestModal({ agent, onClose, isDark }) {
     setLoading(true);
     try {
       const res = await agentAPI.test(agent._id, userMsg);
-      const { response, responseTime, tokensUsed } = res.data.data;
-      setMessages((prev) => [...prev, { role: 'assistant', content: response, meta: `${(responseTime / 1000).toFixed(2)}s · ${tokensUsed} tokens` }]);
-    } catch { toast.error('Test failed'); }
+      const { response, responseTime, tokensUsed, blocked, creditsCharged } = res.data.data;
+      const meta = blocked
+        ? 'Blocked by usage policy · 0 credits used'
+        : `${((responseTime || 0) / 1000).toFixed(2)}s · ${tokensUsed} tokens${creditsCharged ? ` · ${creditsCharged} credit` : ''}`;
+      setMessages((prev) => [...prev, { role: 'assistant', content: response, meta }]);
+    } catch (err) {
+      toast.error(err?.response?.data?.message || 'Test failed');
+    }
     finally { setLoading(false); }
   };
 
@@ -428,7 +433,7 @@ function TestModal({ agent, onClose, isDark }) {
             <div className="h-full flex flex-col items-center justify-center text-center opacity-50">
               <MessageSquare size={48} className="mb-4" />
               <p className="font-medium">Say hello to {agent.name}!</p>
-              <p className="text-xs mt-1">This is a safe sandbox environment.</p>
+              <p className="text-xs mt-1">Sandbox messages use 1 credit each. Off-topic, abusive or spam messages are blocked.</p>
             </div>
           )}
           {messages.map((m, i) => (

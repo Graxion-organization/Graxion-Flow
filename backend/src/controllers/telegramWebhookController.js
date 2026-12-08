@@ -388,7 +388,7 @@ exports.processWebhookPayload = async (payload) => {
 
     let aiResult = null;
     try {
-      aiResult = await AIService.generate(agent, contextMessages.slice(0, -1), text, 'telegram');
+      aiResult = await AIService.generate(agent, contextMessages.slice(0, -1), text, 'telegram', false, '', '', `tg:${conversation._id}`);
     } catch (aiErr) {
       logger.error(`[AI_ORCHESTRATION_FAILED] AIService error for Telegram: ${aiErr.message}`, {
         conversationId: conversation._id,
@@ -472,15 +472,17 @@ exports.processWebhookPayload = async (payload) => {
         platform: 'telegram',
       }, tgAccount.organization?.toString());
 
-      // Deduct credits & log transaction
-      await creditHelper.deductCredits(tgAccount.user, creditCost).catch(() => {});
-      await creditHelper.logTransaction({
-        userId: tgAccount.user,
-        type: 'deduction',
-        amount: creditCost,
-        description: `AI Agent: Telegram reply to ${fromName || fromUsername || fromId}`,
-        metadata: { conversationId: conversation._id, platform: 'telegram' },
-      }).catch(() => {});
+      // Deduct credits & log transaction (guard-blocked replies are free)
+      if (!aiResult.blocked) {
+        await creditHelper.deductCredits(tgAccount.user, creditCost).catch(() => {});
+        await creditHelper.logTransaction({
+          userId: tgAccount.user,
+          type: 'deduction',
+          amount: creditCost,
+          description: `AI Agent: Telegram reply to ${fromName || fromUsername || fromId}`,
+          metadata: { conversationId: conversation._id, platform: 'telegram' },
+        }).catch(() => {});
+      }
 
       // Update agent stats
       await Agent.findByIdAndUpdate(agent._id, {

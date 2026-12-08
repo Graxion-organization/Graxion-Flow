@@ -659,6 +659,16 @@ exports.generateImage = async (req, res, next) => {
       return next(new AppError('Prompt is required', 400));
     }
 
+    // Image generation has a real per-call provider cost. Charge credits up
+    // front so the endpoint cannot be used as a free image generator.
+    const creditCost = Math.max(1, parseInt(process.env.AI_IMAGE_CREDIT_COST, 10) || 2);
+    const User = require('../models/User');
+    const dbUser = await User.findById(req.user._id);
+    if (!dbUser) return next(new AppError('User not found', 404));
+    if ((dbUser.subscription?.credits ?? 0) < creditCost) {
+      return next(new AppError(`Insufficient credits. Image generation costs ${creditCost} credits. Please recharge.`, 402));
+    }
+
     const generated = await GeminiImageService.generateImage({
       prompt: prompt.trim(),
       style,
@@ -671,6 +681,16 @@ exports.generateImage = async (req, res, next) => {
       folder: 'social_hub/ai_generated',
       format: 'png',
     });
+
+    const newCredits = await creditHelper.deductCredits(req.user._id, creditCost, 'posting');
+    req.user.subscription.credits = newCredits;
+    creditHelper.logTransaction({
+      userId: req.user._id,
+      type: 'deduction',
+      amount: creditCost,
+      description: 'AI image generation',
+      metadata: { source: 'ai_generate_image', aspectRatio },
+    }).catch(() => {});
 
     res.status(200).json({
       status: 'success',

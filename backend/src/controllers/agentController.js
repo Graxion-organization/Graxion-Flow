@@ -134,19 +134,54 @@ exports.toggleAgent = async (req, res, next) => {
 exports.testAgent = async (req, res, next) => {
   try {
     const { message } = req.body;
-    if (!message) return next(new AppError('Test message is required.', 400));
+    if (!message || !String(message).trim()) return next(new AppError('Test message is required.', 400));
+    if (String(message).length > 2000) {
+      return next(new AppError('Test message is too long. Maximum 2000 characters allowed.', 400));
+    }
 
     const agent = await Agent.findOne({ _id: req.params.id, organization: req.organization._id });
     if (!agent) return next(new AppError('Agent not found.', 404));
 
-    const result = await AIService.generate(agent, [], message);
+    // The sandbox is a test tool, not a free chatbot. Charge the same credit as
+    // a live AI reply so it cannot be used to burn provider tokens.
+    const Plan = require('../models/Plan');
+    const creditHelper = require('../utils/creditHelper');
+    const plan = await Plan.findOne({ code: req.user.subscription?.plan || 'free' });
+    const creditCost = plan ? Math.max(1, Math.min(plan.agentMsgCreditCost || 1, 5)) : 1;
+    const currentCredits = req.user.subscription?.credits ?? 0;
+
+    if (currentCredits < creditCost) {
+      return next(new AppError('Insufficient credits. Please recharge to keep testing the agent.', 402));
+    }
+
+    const startedAt = Date.now();
+    const result = await AIService.generate(agent, [], String(message).trim(), 'sandbox', false, '', '', `sandbox:${req.user._id}:${agent._id}`);
+
+    let creditCharged = 0;
+    let remainingCredits = currentCredits;
+    if (result.content && !result.blocked) {
+      creditCharged = creditCost;
+      remainingCredits = await creditHelper.deductCredits(req.user._id, creditCost, 'agent');
+      creditHelper.logTransaction({
+        userId: req.user._id,
+        type: 'deduction',
+        amount: creditCost,
+        description: `AI Agent sandbox test: ${agent.name}`,
+        metadata: { agentId: agent._id, platform: 'sandbox' },
+      }).catch(() => {});
+    }
+
     res.status(200).json({
       status: 'success',
       data: {
         response: result.content,
         tokensUsed: result.tokensUsed,
-        responseTime: result.responseTime,
+        responseTime: result.responseTime || (Date.now() - startedAt),
         model: result.model,
+        blocked: !!result.blocked,
+        guardCategory: result.guardCategory || null,
+        creditsCharged: creditCharged,
+        remainingCredits,
       },
     });
   } catch (err) {
