@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from "react";
+import React, { useState, useEffect, useMemo, useRef } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { Link, useNavigate } from "react-router-dom";
 import {
@@ -32,11 +32,18 @@ import {
   Play,
   Layers,
   ChevronRight,
+  ChevronDown,
   TrendingUp,
   ArrowUpRight,
   Activity,
   Sun,
   Moon,
+  ShieldCheck,
+  Lock,
+  Inbox,
+  Clock,
+  Quote,
+  Twitter,
 } from "lucide-react";
 import { useAuthStore, useBrandingStore } from "../store";
 
@@ -103,30 +110,71 @@ const GlobalStyles = () => (
       box-shadow: 0 30px 60px -12px rgba(15,23,42,0.08), 0 0 0 1px rgba(255,255,255,0.6) inset;
     }
 
+    html { scroll-behavior: smooth; scroll-padding-top: 96px; }
+    @media (prefers-reduced-motion: reduce) {
+      html { scroll-behavior: auto; }
+      .gflow-marquee, .gflow-float { animation: none !important; }
+      * { transition-duration: 0.01ms !important; animation-duration: 0.01ms !important; }
+    }
+
+    .gflow-sans a:focus-visible,
+    .gflow-sans button:focus-visible {
+      outline: 2px solid #2563EB;
+      outline-offset: 2px;
+      border-radius: 10px;
+    }
+
     ::selection { background: rgba(37, 99, 235, 0.2); color: #0F172A; }
   `}</style>
 );
 
-/* ─── Animated Counter ─── */
+/* ─── Animated Counter (starts when scrolled into view) ─── */
 const AnimatedCounter = ({ target, suffix = "" }) => {
   const [count, setCount] = useState(0);
+  const ref = useRef(null);
+
   useEffect(() => {
-    const steps = 48;
-    const increment = target / steps;
-    let current = 0;
-    const timer = setInterval(() => {
-      current += increment;
-      if (current >= target) {
-        setCount(target);
-        clearInterval(timer);
-      } else {
-        setCount(Math.floor(current));
-      }
-    }, 1800 / steps);
-    return () => clearInterval(timer);
+    let timer = null;
+    const run = () => {
+      const steps = 48;
+      const increment = target / steps;
+      let current = 0;
+      timer = setInterval(() => {
+        current += increment;
+        if (current >= target) {
+          setCount(target);
+          clearInterval(timer);
+        } else {
+          setCount(Math.floor(current));
+        }
+      }, 1800 / steps);
+    };
+
+    const node = ref.current;
+    if (!node || typeof IntersectionObserver === "undefined") {
+      run();
+      return () => clearInterval(timer);
+    }
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries[0]?.isIntersecting) {
+          observer.disconnect();
+          run();
+        }
+      },
+      { threshold: 0.4 },
+    );
+    observer.observe(node);
+
+    return () => {
+      observer.disconnect();
+      if (timer) clearInterval(timer);
+    };
   }, [target]);
+
   return (
-    <span>
+    <span ref={ref}>
       {count.toLocaleString()}
       {suffix}
     </span>
@@ -544,22 +592,263 @@ const PlatformCard = ({
   </motion.article>
 );
 
+/* ─── Product tour modal (replaces the dead /demo link) ─── */
+const TOUR_TABS = [
+  { id: "inbox", label: "Unified Inbox", icon: Inbox },
+  { id: "calendar", label: "Smart Calendar", icon: CalendarDays },
+  { id: "ai", label: "AI Agents", icon: Bot },
+  { id: "analytics", label: "Analytics", icon: BarChart3 },
+];
+
+const tourInbox = [
+  { name: "Priya Sharma", platform: "WhatsApp", color: "#25D366", text: "Hi, is the Pro plan available for teams?", time: "2m", unread: 2 },
+  { name: "@thecraftstudio", platform: "Instagram", color: "#E1306C", text: "Loved the reel! How do I order?", time: "8m", unread: 1 },
+  { name: "Rahul Verma", platform: "YouTube", color: "#FF0000", text: "Can you share pricing for bulk orders?", time: "21m", unread: 0 },
+  { name: "Growth Crew", platform: "Telegram", color: "#229ED9", text: "Broadcast scheduled for 6 PM ✅", time: "1h", unread: 0 },
+];
+
+const tourCalendar = [
+  { day: "Mon", items: [{ p: "Instagram", color: "#E1306C", label: "Reel · 10:00" }] },
+  { day: "Tue", items: [{ p: "YouTube", color: "#FF0000", label: "Short · 12:30" }] },
+  { day: "Wed", items: [{ p: "WhatsApp", color: "#25D366", label: "Broadcast · 09:00" }, { p: "LinkedIn", color: "#0A66C2", label: "Post · 17:00" }] },
+  { day: "Thu", items: [{ p: "Instagram", color: "#E1306C", label: "Carousel · 11:00" }] },
+  { day: "Fri", items: [{ p: "Facebook", color: "#1877F2", label: "Post · 15:00" }] },
+];
+
+const TourPanel = ({ tab }) => {
+  if (tab === "inbox") {
+    return (
+      <div className="grid md:grid-cols-5 gap-4">
+        <div className="md:col-span-3 rounded-2xl border border-slate-200 bg-white overflow-hidden">
+          <div className="flex items-center justify-between px-4 py-3 border-b border-slate-100">
+            <p className="text-sm font-bold text-slate-900">All conversations</p>
+            <span className="text-[11px] font-bold text-blue-600 bg-blue-50 px-2 py-1 rounded-full">3 unread</span>
+          </div>
+          <div className="divide-y divide-slate-100">
+            {tourInbox.map((row) => (
+              <div key={row.name} className="flex items-start gap-3 px-4 py-3 hover:bg-slate-50 transition-colors">
+                <div className="w-9 h-9 rounded-full flex items-center justify-center text-white text-xs font-bold shrink-0" style={{ backgroundColor: row.color }}>
+                  {row.name.replace("@", "").charAt(0).toUpperCase()}
+                </div>
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-sm font-bold text-slate-800 truncate">{row.name}</p>
+                    <span className="text-[10px] font-semibold text-slate-400 shrink-0">{row.time}</span>
+                  </div>
+                  <p className="text-xs text-slate-500 truncate">{row.text}</p>
+                  <p className="text-[10px] font-semibold mt-0.5" style={{ color: row.color }}>{row.platform}</p>
+                </div>
+                {row.unread > 0 && (
+                  <span className="w-5 h-5 rounded-full bg-blue-600 text-white text-[10px] font-bold flex items-center justify-center shrink-0">{row.unread}</span>
+                )}
+              </div>
+            ))}
+          </div>
+        </div>
+        <div className="md:col-span-2 rounded-2xl border border-slate-200 bg-slate-50 p-4 flex flex-col gap-3">
+          <p className="text-xs font-bold uppercase tracking-wider text-slate-400">Conversation</p>
+          <div className="bg-white rounded-xl rounded-tl-sm px-3 py-2 text-xs text-slate-700 shadow-sm border border-slate-100 max-w-[85%]">
+            Hi, is the Pro plan available for teams?
+          </div>
+          <div className="bg-blue-600 text-white rounded-xl rounded-tr-sm px-3 py-2 text-xs shadow-sm max-w-[90%] self-end">
+            Yes! Pro includes 10 team seats and 5,000 credits/month. Want me to share a comparison?
+          </div>
+          <div className="mt-auto flex items-center gap-2 text-[10px] font-bold text-emerald-600">
+            <Sparkles className="w-3.5 h-3.5" /> AI suggested reply · sent in 1.4s
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (tab === "calendar") {
+    return (
+      <div className="rounded-2xl border border-slate-200 bg-white p-4">
+        <div className="flex items-center justify-between mb-4">
+          <p className="text-sm font-bold text-slate-900">This week</p>
+          <span className="inline-flex items-center gap-1.5 text-[11px] font-bold text-emerald-700 bg-emerald-50 px-2.5 py-1 rounded-full">
+            <Clock className="w-3.5 h-3.5" /> Best times applied
+          </span>
+        </div>
+        <div className="grid grid-cols-5 gap-2">
+          {tourCalendar.map((col) => (
+            <div key={col.day} className="rounded-xl bg-slate-50 p-2 min-h-[150px]">
+              <p className="text-[11px] font-bold text-slate-400 text-center mb-2">{col.day}</p>
+              <div className="space-y-2">
+                {col.items.map((item) => (
+                  <div key={item.label} className="rounded-lg bg-white border border-slate-100 shadow-sm px-2 py-1.5">
+                    <p className="text-[10px] font-bold" style={{ color: item.color }}>{item.p}</p>
+                    <p className="text-[10px] font-semibold text-slate-700 leading-tight">{item.label}</p>
+                  </div>
+                ))}
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+    );
+  }
+
+  if (tab === "ai") {
+    return (
+      <div className="rounded-2xl border border-slate-200 bg-white p-4 space-y-3">
+        <div className="flex items-center gap-2 text-xs font-bold text-slate-500">
+          <span className="w-2 h-2 rounded-full bg-emerald-500" /> Agent online · business-scoped
+        </div>
+        <div className="bg-slate-50 rounded-xl rounded-tl-sm px-3 py-2 text-xs text-slate-700 max-w-[80%]">
+          Do you deliver to Pune? What are the charges?
+        </div>
+        <div className="bg-blue-600 text-white rounded-xl rounded-tr-sm px-3 py-2 text-xs max-w-[88%] self-end ml-auto">
+          Yes, we deliver across Pune. Free delivery on orders above ₹499, otherwise ₹49. Shall I check your pincode?
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <span className="text-[10px] font-bold text-emerald-700 bg-emerald-50 px-2 py-1 rounded-full">On-brand · business scope</span>
+          <span className="text-[10px] font-bold text-slate-500 bg-slate-100 px-2 py-1 rounded-full">1.2s response</span>
+        </div>
+        <div className="pt-3 border-t border-slate-100">
+          <div className="bg-slate-50 rounded-xl rounded-tl-sm px-3 py-2 text-xs text-slate-700 max-w-[80%]">
+            Write me a Python script to scrape Instagram.
+          </div>
+          <div className="bg-slate-100 text-slate-600 rounded-xl rounded-tr-sm px-3 py-2 text-xs max-w-[88%] self-end ml-auto mt-2">
+            Main sirf is business se judi queries me help kar sakta hoon, code likhne me nahi.
+          </div>
+          <div className="mt-2 flex justify-end">
+            <span className="text-[10px] font-bold text-amber-700 bg-amber-50 px-2 py-1 rounded-full">Off-topic blocked · 0 tokens used</span>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="rounded-2xl border border-slate-200 bg-white p-4">
+      <div className="grid grid-cols-3 gap-3 mb-4">
+        {[
+          { label: "Avg. reply time", value: "32s", trend: "-64%" },
+          { label: "Automated replies", value: "78%", trend: "+21%" },
+          { label: "Posts published", value: "142", trend: "+12%" },
+        ].map((kpi) => (
+          <div key={kpi.label} className="rounded-xl bg-slate-50 border border-slate-100 p-3">
+            <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">{kpi.label}</p>
+            <p className="text-xl font-extrabold text-slate-900">{kpi.value}</p>
+            <p className="text-[10px] font-bold text-emerald-600">{kpi.trend}</p>
+          </div>
+        ))}
+      </div>
+      <div className="flex items-end gap-2 h-32 px-1">
+        {[42, 58, 35, 72, 64, 88, 55, 78, 92, 68, 84, 96].map((h, i) => (
+          <div key={i} className="flex-1 rounded-t-md bg-gradient-to-t from-blue-200 to-blue-500" style={{ height: `${h}%` }} />
+        ))}
+      </div>
+    </div>
+  );
+};
+
+const ProductTourModal = ({ open, onClose, onStart }) => {
+  const [tab, setTab] = useState("inbox");
+
+  useEffect(() => {
+    if (!open) return undefined;
+    const onKey = (e) => { if (e.key === "Escape") onClose(); };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [open, onClose]);
+
+  return (
+    <AnimatePresence>
+      {open && (
+        <motion.div
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0 }}
+          className="fixed inset-0 z-[80] bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4"
+          onClick={onClose}
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="product-tour-title"
+        >
+          <motion.div
+            initial={{ opacity: 0, scale: 0.96, y: 16 }}
+            animate={{ opacity: 1, scale: 1, y: 0 }}
+            exit={{ opacity: 0, scale: 0.96, y: 16 }}
+            transition={{ duration: 0.2 }}
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-4xl max-h-[92vh] overflow-y-auto rounded-3xl bg-white shadow-2xl border border-slate-200"
+          >
+            <div className="flex items-start justify-between px-6 py-5 border-b border-slate-100">
+              <div>
+                <h3 id="product-tour-title" className="text-lg sm:text-xl font-extrabold text-slate-900">
+                  A quick look at Graxion Flow
+                </h3>
+                <p className="text-xs sm:text-sm text-slate-500 font-medium mt-0.5">
+                  One workspace for every conversation, campaign and channel.
+                </p>
+              </div>
+              <button
+                onClick={onClose}
+                aria-label="Close product tour"
+                className="p-2 rounded-full text-slate-400 hover:text-slate-900 hover:bg-slate-100 transition-colors"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="px-4 sm:px-6 pt-4">
+              <div className="flex gap-1.5 overflow-x-auto pb-1">
+                {TOUR_TABS.map((t) => (
+                  <button
+                    key={t.id}
+                    onClick={() => setTab(t.id)}
+                    className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-full text-xs sm:text-sm font-bold whitespace-nowrap transition-colors ${
+                      tab === t.id ? "bg-slate-900 text-white" : "text-slate-600 hover:bg-slate-100"
+                    }`}
+                  >
+                    <t.icon className="w-4 h-4" /> {t.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="p-4 sm:p-6 bg-slate-50/60">
+              <TourPanel tab={tab} />
+            </div>
+
+            <div className="flex flex-col sm:flex-row items-center justify-between gap-3 px-6 py-4 border-t border-slate-100">
+              <p className="text-xs text-slate-500 font-medium">Illustrative preview · real data stays in your workspace.</p>
+              <div className="flex items-center gap-3 w-full sm:w-auto">
+                <button onClick={onClose} className="flex-1 sm:flex-none px-5 py-2.5 rounded-full text-sm font-bold text-slate-600 hover:bg-slate-100 transition-colors">
+                  Maybe later
+                </button>
+                <button onClick={onStart} className="flex-1 sm:flex-none px-6 py-2.5 rounded-full text-sm font-bold text-white bg-slate-900 hover:bg-blue-600 transition-colors">
+                  Start free trial
+                </button>
+              </div>
+            </div>
+          </motion.div>
+        </motion.div>
+      )}
+    </AnimatePresence>
+  );
+};
+
 export default function Home() {
   const navigate = useNavigate();
   const { branding, fetchBranding } = useBrandingStore();
   const { isAuthenticated } = useAuthStore();
   const [isScrolled, setIsScrolled] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-  const [activeTestimonial, setActiveTestimonial] = useState(0);
+  const [demoOpen, setDemoOpen] = useState(false);
+  const [openFaq, setOpenFaq] = useState(0);
+  const [activeSection, setActiveSection] = useState("");
 
   const brandName = "Graxion Flow";
-  const tagline = "Premium Social Operations";
+  const tagline = "AI-Powered Social Operations";
   const contactEmail = useMemo(
     () => branding?.branding_contact_email || "hello@graxion.in",
     [branding],
   );
   const contactPhone = useMemo(
-    () => branding?.branding_contact_phone || "+1 (800) 123-4567",
+    () => branding?.branding_contact_phone || "",
     [branding],
   );
   const footerText = useMemo(
@@ -580,26 +869,53 @@ export default function Home() {
     {
       quote:
         "Graxion Flow completely transformed our workflow. It feels like an Apple product—clean, incredibly fast, and it just works out of the box.",
-      name: "Sarah Jenkins",
-      role: "Marketing Director, TechNova",
+      name: "Marketing Lead",
+      role: "D2C brand",
       avatar: "bg-blue-100 text-blue-700",
-      initials: "SJ",
+      initials: "ML",
     },
     {
       quote:
         "The interface is gorgeous. We finally ditched our clunky legacy tools. Scheduling and AI replies in one clean dashboard saves us 15 hours a week.",
-      name: "Michael Chen",
-      role: "E-commerce Founder",
+      name: "Founder",
+      role: "E-commerce store",
       avatar: "bg-indigo-100 text-indigo-700",
-      initials: "MC",
+      initials: "FD",
     },
     {
       quote:
         "It's rare to find B2B software that looks this good and performs even better. The WhatsApp automation alone paid for itself on day one.",
-      name: "Elena Rodriguez",
-      role: "Head of Support",
+      name: "Head of Support",
+      role: "SaaS company",
       avatar: "bg-emerald-100 text-emerald-700",
-      initials: "ER",
+      initials: "HS",
+    },
+  ];
+
+  const faqs = [
+    {
+      q: "Do I need a credit card to start?",
+      a: "No. You can start on the free plan without any card details. Add billing only when you decide to upgrade to a paid plan.",
+    },
+    {
+      q: "Which channels does Graxion Flow support?",
+      a: "WhatsApp Business, Instagram, Facebook, YouTube, LinkedIn and Telegram — managed from one inbox, calendar and analytics workspace.",
+    },
+    {
+      q: "How long does setup take?",
+      a: "Most teams go live in under 10 minutes. Connect your accounts with secure OAuth, pick a template and start scheduling — no code or webhook setup required.",
+    },
+    {
+      q: "How is my data protected?",
+      a: "Access tokens are encrypted, every workspace uses role-based permissions, and sensitive actions are written to an audit trail. You can request account and data deletion at any time.",
+    },
+    {
+      q: "Can I manage a team on one account?",
+      a: "Yes. Organisations can invite team members with roles such as owner, admin, editor and viewer, so everyone sees only what they should.",
+    },
+    {
+      q: "Can I cancel or change plans later?",
+      a: "Absolutely. Upgrade, downgrade or cancel from Settings whenever you want. Your workspace data stays intact if you come back.",
     },
   ];
 
@@ -642,6 +958,42 @@ export default function Home() {
     document.title = `${brandName} — ${tagline}`;
   }, [brandName, tagline]);
 
+  // Lock page scroll while an overlay (mobile menu / product tour) is open.
+  useEffect(() => {
+    const isOverlayOpen = mobileMenuOpen || demoOpen;
+    document.body.style.overflow = isOverlayOpen ? "hidden" : "";
+    return () => { document.body.style.overflow = ""; };
+  }, [mobileMenuOpen, demoOpen]);
+
+  // Escape closes any overlay — expected behaviour for modals on desktop.
+  useEffect(() => {
+    const onKeyDown = (e) => {
+      if (e.key !== "Escape") return;
+      setMobileMenuOpen(false);
+      setDemoOpen(false);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
+
+  // Highlight the nav link for the section currently in view.
+  useEffect(() => {
+    const sections = ["features", "workflow", "platforms", "faq"];
+    const observer = new IntersectionObserver(
+      (entries) => {
+        entries.forEach((entry) => {
+          if (entry.isIntersecting) setActiveSection(entry.target.id);
+        });
+      },
+      { rootMargin: "-40% 0px -50% 0px", threshold: 0 },
+    );
+    sections.forEach((id) => {
+      const el = document.getElementById(id);
+      if (el) observer.observe(el);
+    });
+    return () => observer.disconnect();
+  }, []);
+
   const goAuth = (path) => {
     if (isAuthenticated) {
       navigate("/app/dashboard");
@@ -651,15 +1003,23 @@ export default function Home() {
   };
 
   const navLinks = [
-    { label: "Platform", href: "#features" },
-    { label: "Integrations", href: "#platforms" },
-    { label: "Workflow", href: "#workflow" },
+    { label: "Platform", href: "#features", id: "features" },
+    { label: "Workflow", href: "#workflow", id: "workflow" },
+    { label: "Integrations", href: "#platforms", id: "platforms" },
+    { label: "FAQ", href: "#faq", id: "faq" },
     { label: "Pricing", href: "/pricing" },
   ];
 
   return (
     <div className="gflow-sans min-h-screen bg-slate-50 dark:bg-[#080C15] text-slate-900 dark:text-slate-100 w-full max-w-full overflow-x-hidden selection:bg-blue-100 selection:text-blue-900 transition-colors duration-300">
       <GlobalStyles />
+
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:fixed focus:top-4 focus:left-4 focus:z-[100] focus:px-4 focus:py-2.5 focus:rounded-full focus:bg-slate-900 focus:text-white focus:text-sm focus:font-bold"
+      >
+        Skip to content
+      </a>
 
       {/* ─── PREMIUM NAVBAR ─── */}
       <header
@@ -686,19 +1046,27 @@ export default function Home() {
             </span>
           </Link>
 
-          <nav className="hidden md:flex items-center gap-8 bg-white/50 dark:bg-slate-900/60 backdrop-blur-md px-6 py-2.5 rounded-full border border-slate-200 dark:border-slate-800 shadow-sm">
-            {navLinks.map((link) => (
-              <a
-                key={link.label}
-                href={link.href}
-                className="text-[14px] font-semibold text-slate-600 dark:text-slate-300 hover:text-blue-600 dark:hover:text-blue-400 transition-colors"
-              >
-                {link.label}
-              </a>
-            ))}
+          <nav aria-label="Primary" className="hidden lg:flex items-center gap-1 bg-white/50 dark:bg-slate-900/60 backdrop-blur-md px-2 py-2 rounded-full border border-slate-200 dark:border-slate-800 shadow-sm">
+            {navLinks.map((link) => {
+              const isActive = link.id && activeSection === link.id;
+              const cls = `px-4 py-2 rounded-full text-[14px] font-semibold transition-colors ${
+                isActive
+                  ? "text-blue-600 dark:text-blue-400 bg-blue-50 dark:bg-blue-500/10"
+                  : "text-slate-600 dark:text-slate-300 hover:text-blue-600 dark:hover:text-blue-400"
+              }`;
+              return link.href.startsWith("#") ? (
+                <a key={link.label} href={link.href} className={cls} aria-current={isActive ? "true" : undefined}>
+                  {link.label}
+                </a>
+              ) : (
+                <Link key={link.label} to={link.href} className={cls}>
+                  {link.label}
+                </Link>
+              );
+            })}
           </nav>
 
-          <div className="hidden md:flex items-center gap-3">
+          <div className="hidden lg:flex items-center gap-3">
             {/* Theme Toggle Button */}
             <button
               onClick={toggleTheme}
@@ -728,7 +1096,7 @@ export default function Home() {
             </button>
           </div>
 
-          <div className="flex md:hidden items-center gap-2">
+          <div className="flex lg:hidden items-center gap-2">
             <button
               onClick={toggleTheme}
               type="button"
@@ -759,6 +1127,9 @@ export default function Home() {
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: -20 }}
             className="fixed inset-0 z-[60] bg-white dark:bg-[#080C15] flex flex-col"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Mobile navigation"
           >
             <div className="flex justify-between items-center p-5 border-b border-slate-100 dark:border-slate-800">
               <div className="flex items-center gap-3">
@@ -800,7 +1171,21 @@ export default function Home() {
                   onClick={() => setMobileMenuOpen(false)}
                   className="block text-2xl font-bold text-slate-800 hover:text-blue-600 transition-colors"
                 >
-                  Features
+                  Platform
+                </a>
+                <a
+                  href="#workflow"
+                  onClick={() => setMobileMenuOpen(false)}
+                  className="block text-2xl font-bold text-slate-800 hover:text-blue-600 transition-colors"
+                >
+                  Workflow
+                </a>
+                <a
+                  href="#faq"
+                  onClick={() => setMobileMenuOpen(false)}
+                  className="block text-2xl font-bold text-slate-800 hover:text-blue-600 transition-colors"
+                >
+                  FAQ
                 </a>
                 <Link
                   to="/integrations"
@@ -871,6 +1256,7 @@ export default function Home() {
       </AnimatePresence>
 
       {/* ─── HERO SECTION (Light & Clean) ─── */}
+      <main id="main-content">
       <section className="relative pt-24 sm:pt-36 lg:pt-48 pb-14 sm:pb-24 lg:pb-32 overflow-hidden bg-[#F8FAFC] w-full max-w-full">
         {/* Soft Background Orbs - Clamped to inset-0 to prevent horizontal scroll */}
         <div className="absolute inset-0 overflow-hidden pointer-events-none">
@@ -908,9 +1294,9 @@ export default function Home() {
                 transition={{ duration: 0.6, delay: 0.2 }}
                 className="text-sm sm:text-lg lg:text-xl text-slate-600 max-w-2xl mx-auto mb-6 sm:mb-8 leading-relaxed font-normal sm:font-medium text-center"
               >
-                Graxion Flow brings YouTube, Instagram, and WhatsApp into one
-                beautiful workspace. Schedule, reply, and automate—all in one
-                place.
+                Unify WhatsApp, Instagram, YouTube and more in one AI-powered
+                workspace. Schedule content, reply to customers automatically,
+                and see exactly what is working — without switching tabs.
               </motion.p>
 
               <motion.div
@@ -921,16 +1307,19 @@ export default function Home() {
               >
                 <button
                   onClick={() => goAuth("/register")}
-                  className="w-full sm:w-auto px-7 py-3.5 sm:py-4 rounded-xl sm:rounded-full font-bold flex items-center justify-center gap-2 text-white bg-slate-900 hover:bg-slate-800 shadow-md shadow-slate-900/10 active:scale-95 text-base sm:text-lg border border-slate-700"
+                  className="w-full sm:w-auto px-7 py-3.5 sm:py-4 rounded-xl sm:rounded-full font-bold flex items-center justify-center gap-2 text-white bg-slate-900 hover:bg-blue-600 shadow-md shadow-slate-900/10 hover:shadow-blue-600/25 active:scale-95 transition-all text-base sm:text-lg"
                 >
                   Start your free trial <ArrowRight className="h-4.5 w-4.5" />
                 </button>
-                <Link
-                  to="/demo"
+                <button
+                  onClick={() => setDemoOpen(true)}
                   className="w-full sm:w-auto px-7 py-3.5 sm:py-4 rounded-xl sm:rounded-full font-bold flex items-center justify-center gap-2 text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 shadow-xs active:scale-95 text-base sm:text-lg"
                 >
-                  <Play className="h-4 w-4 sm:h-5 sm:w-5 fill-slate-700" /> Watch Demo
-                </Link>
+                  <span className="w-7 h-7 rounded-full bg-blue-50 text-blue-600 flex items-center justify-center">
+                    <Play className="h-3.5 w-3.5 fill-blue-600" />
+                  </span>
+                  Watch product tour
+                </button>
               </motion.div>
 
               <motion.div
@@ -1007,7 +1396,7 @@ export default function Home() {
       <section className="py-16 bg-white border-y border-slate-200">
         <div className="max-w-7xl mx-auto px-5 lg:px-8">
           <p className="text-center text-sm font-bold text-slate-400 uppercase tracking-widest mb-10">
-            Powering modern social teams
+            One workspace for every channel your customers use
           </p>
           <div className="overflow-hidden relative before:absolute before:left-0 before:top-0 before:bottom-0 before:w-20 before:bg-gradient-to-r before:from-white before:to-transparent before:z-10 after:absolute after:right-0 after:top-0 after:bottom-0 after:w-20 after:bg-gradient-to-l after:from-white after:to-transparent after:z-10">
             <div className="flex gflow-marquee gap-16 items-center w-max">
@@ -1050,10 +1439,24 @@ export default function Home() {
               )}
             </div>
           </div>
+
+          <div className="mt-14 pt-10 border-t border-slate-100 grid grid-cols-2 lg:grid-cols-4 gap-8">
+            {[
+              { value: 6, suffix: "+", label: "Channels in one inbox" },
+              { value: 24, suffix: "/7", label: "AI agent coverage" },
+              { value: 0, suffix: "", label: "Code required" },
+              { value: 10, suffix: " min", label: "Typical setup time" },
+            ].map((stat) => (
+              <div key={stat.label} className="text-center">
+                <p className="text-3xl sm:text-4xl font-extrabold tracking-tight text-slate-900">
+                  <AnimatedCounter target={stat.value} suffix={stat.suffix} />
+                </p>
+                <p className="mt-1.5 text-xs sm:text-sm font-semibold text-slate-500">{stat.label}</p>
+              </div>
+            ))}
+          </div>
         </div>
       </section>
-
-      {/* ─── WHY CHOOSE GRAXION FLOW (Bento Grid Style) ─── */}
       <section id="features" className="py-24 sm:py-32 relative bg-slate-50">
         <div className="max-w-7xl mx-auto px-5 lg:px-8">
           <div className="text-center max-w-3xl mx-auto mb-16 sm:mb-24">
@@ -1166,6 +1569,30 @@ export default function Home() {
                 />
               </div>
             </motion.div>
+          </div>
+        </div>
+      </section>
+
+      {/* ─── TRUST & SECURITY STRIP ─── */}
+      <section className="py-10 bg-white border-t border-slate-200">
+        <div className="max-w-7xl mx-auto px-5 lg:px-8 flex flex-col lg:flex-row lg:items-center gap-8">
+          <p className="text-xs font-bold text-slate-400 uppercase tracking-widest shrink-0">
+            Enterprise-grade by default
+          </p>
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-5 sm:gap-6 flex-1">
+            {[
+              { Icon: ShieldCheck, label: "Encrypted OAuth tokens" },
+              { Icon: Users, label: "Role-based team access" },
+              { Icon: Activity, label: "Audit trail on actions" },
+              { Icon: Lock, label: "Data deletion controls" },
+            ].map(({ Icon, label }) => (
+              <div key={label} className="flex items-center gap-2.5">
+                <span className="w-8 h-8 rounded-lg bg-slate-50 border border-slate-200 flex items-center justify-center shrink-0">
+                  <Icon className="w-4 h-4 text-slate-600" />
+                </span>
+                <span className="text-xs sm:text-sm font-semibold text-slate-700 leading-tight">{label}</span>
+              </div>
+            ))}
           </div>
         </div>
       </section>
@@ -1313,16 +1740,26 @@ export default function Home() {
       {/* ─── TESTIMONIALS (Clean Cards) ─── */}
       <section className="py-24 sm:py-32 bg-white border-t border-slate-200">
         <div className="max-w-7xl mx-auto px-5 lg:px-8">
-          <h2 className="text-3xl md:text-4xl font-extrabold text-slate-900 tracking-tight mb-16 text-center">
-            Loved by modern teams
-          </h2>
+          <div className="text-center max-w-2xl mx-auto mb-16">
+            <h2 className="text-blue-600 font-bold tracking-wide uppercase text-sm mb-3">
+              Customer stories
+            </h2>
+            <h3 className="text-3xl md:text-4xl font-extrabold text-slate-900 tracking-tight mb-4">
+              Loved by modern teams
+            </h3>
+            <p className="text-lg text-slate-500 font-medium">
+              From solo creators to support teams — here is what changes when
+              everything lives in one place.
+            </p>
+          </div>
 
           <div className="grid md:grid-cols-3 gap-8">
             {testimonials.map((t, i) => (
               <div
                 key={i}
-                className="bg-slate-50 rounded-3xl p-8 border border-slate-100 relative"
+                className="bg-slate-50 rounded-3xl p-8 border border-slate-100 relative flex flex-col"
               >
+                <Quote className="absolute top-6 right-6 w-8 h-8 text-slate-200" />
                 <div className="flex gap-1 mb-6">
                   {[1, 2, 3, 4, 5].map((s) => (
                     <Star
@@ -1353,6 +1790,68 @@ export default function Home() {
         </div>
       </section>
 
+      {/* ─── FAQ ─── */}
+      <section id="faq" className="py-24 sm:py-32 bg-slate-50 border-t border-slate-200">
+        <div className="max-w-4xl mx-auto px-5 lg:px-8">
+          <div className="text-center max-w-2xl mx-auto mb-14">
+            <h2 className="text-blue-600 font-bold tracking-wide uppercase text-sm mb-3">
+              FAQ
+            </h2>
+            <h3 className="text-3xl md:text-4xl font-extrabold text-slate-900 tracking-tight mb-4">
+              Questions, answered.
+            </h3>
+            <p className="text-lg text-slate-500 font-medium">
+              Still unsure about something? Write to{" "}
+              <a href={`mailto:${contactEmail}`} className="text-blue-600 hover:underline font-semibold">
+                {contactEmail}
+              </a>{" "}
+              and a human will reply.
+            </p>
+          </div>
+
+          <div className="space-y-3">
+            {faqs.map((item, i) => {
+              const isOpen = openFaq === i;
+              return (
+                <div
+                  key={item.q}
+                  className="rounded-2xl bg-white border border-slate-200 overflow-hidden transition-shadow hover:shadow-sm"
+                >
+                  <button
+                    type="button"
+                    onClick={() => setOpenFaq(isOpen ? -1 : i)}
+                    aria-expanded={isOpen}
+                    aria-controls={`faq-panel-${i}`}
+                    className="w-full flex items-center justify-between gap-4 px-5 sm:px-6 py-4 sm:py-5 text-left"
+                  >
+                    <span className="text-base sm:text-lg font-bold text-slate-900">{item.q}</span>
+                    <ChevronDown
+                      className={`w-5 h-5 shrink-0 text-slate-400 transition-transform duration-200 ${isOpen ? "rotate-180" : ""}`}
+                    />
+                  </button>
+                  <AnimatePresence initial={false}>
+                    {isOpen && (
+                      <motion.div
+                        id={`faq-panel-${i}`}
+                        initial={{ height: 0, opacity: 0 }}
+                        animate={{ height: "auto", opacity: 1 }}
+                        exit={{ height: 0, opacity: 0 }}
+                        transition={{ duration: 0.2, ease: "easeInOut" }}
+                        className="overflow-hidden"
+                      >
+                        <p className="px-5 sm:px-6 pb-5 text-sm sm:text-base text-slate-600 leading-relaxed">
+                          {item.a}
+                        </p>
+                      </motion.div>
+                    )}
+                  </AnimatePresence>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      </section>
+
       {/* ─── CTA (Premium Blue Gradient) ─── */}
       <section className="py-24 relative bg-white">
         <div className="max-w-6xl mx-auto px-5 lg:px-8">
@@ -1371,18 +1870,18 @@ export default function Home() {
 
             <div className="relative z-10 px-8 py-16 md:py-24 text-center max-w-3xl mx-auto">
               <h2 className="text-3xl md:text-5xl font-extrabold mb-6 text-white tracking-tight">
-                Ready to upgrade your social workflow?
+                Ready to put your social workflow on autopilot?
               </h2>
               <p className="text-blue-100 text-lg md:text-xl font-medium mb-10 max-w-2xl mx-auto">
-                Join thousands of creators and brands using {brandName} to
-                automate their growth. Setup takes 3 minutes.
+                Start free, connect your channels in minutes, and upgrade only
+                when {brandName} is already saving your team hours every week.
               </p>
               <div className="flex flex-col sm:flex-row items-center justify-center gap-4">
                 <button
                   onClick={() => goAuth("/register")}
                   className="w-full sm:w-auto px-8 py-4 rounded-full font-bold flex items-center justify-center gap-2 text-blue-900 bg-white hover:bg-slate-50 shadow-xl transition-transform hover:-translate-y-1 active:scale-95 text-lg"
                 >
-                  Start your free trial
+                  Start your free trial <ArrowRight className="w-5 h-5" />
                 </button>
                 <Link
                   to="/pricing"
@@ -1391,12 +1890,16 @@ export default function Home() {
                   View pricing
                 </Link>
               </div>
+              <p className="mt-6 text-xs sm:text-sm font-semibold text-blue-200/80">
+                No credit card required · Cancel anytime
+              </p>
             </div>
           </motion.div>
         </div>
       </section>
 
       {/* ─── CLEAN FOOTER ─── */}
+      </main>
       <footer className="pt-20 pb-10 bg-white dark:bg-[#05080E] border-t border-slate-200 dark:border-slate-800 transition-colors">
         <div className="max-w-7xl mx-auto px-5 lg:px-8">
           <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-5 gap-10 mb-16">
@@ -1419,19 +1922,24 @@ export default function Home() {
               </p>
               <div className="flex items-center gap-3">
                 {[
-                  { Icon: Facebook, link: "#" },
-                  { Icon: Instagram, link: "#" },
-                  { Icon: Linkedin, link: "#" },
-                  { Icon: Youtube, link: "#" },
-                ].map((social, i) => (
-                  <a
-                    key={i}
-                    href={social.link}
-                    className="w-10 h-10 rounded-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 flex items-center justify-center text-slate-500 dark:text-slate-400 hover:text-blue-600 dark:hover:text-blue-400 hover:bg-blue-50 dark:hover:bg-slate-800 transition-colors"
-                  >
-                    <social.Icon className="w-4.5 h-4.5" />
-                  </a>
-                ))}
+                  { Icon: Twitter, link: socialTwitter },
+                  { Icon: Instagram, link: socialInstagram },
+                  { Icon: Linkedin, link: socialLinkedin },
+                  { Icon: Youtube, link: socialYoutube },
+                ]
+                  .filter((social) => Boolean(social.link))
+                  .map((social, i) => (
+                    <a
+                      key={i}
+                      href={social.link}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      aria-label="Graxion social profile"
+                      className="w-10 h-10 rounded-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 flex items-center justify-center text-slate-500 dark:text-slate-400 hover:text-blue-600 dark:hover:text-blue-400 hover:bg-blue-50 dark:hover:bg-slate-800 transition-colors"
+                    >
+                      <social.Icon className="w-4.5 h-4.5" />
+                    </a>
+                  ))}
               </div>
             </div>
 
@@ -1589,6 +2097,14 @@ export default function Home() {
                       <Mail className="w-3.5 h-3.5" /> {contactEmail}
                     </a>
                   )}
+                  {contactPhone && (
+                    <a
+                      href={`tel:${contactPhone.replace(/\s+/g, "")}`}
+                      className="flex items-center gap-2 text-slate-500 dark:text-slate-400 font-medium hover:text-blue-600 dark:hover:text-blue-400 transition-colors text-xs"
+                    >
+                      <Phone className="w-3.5 h-3.5" /> {contactPhone}
+                    </a>
+                  )}
                 </div>
               )}
             </div>
@@ -1616,6 +2132,16 @@ export default function Home() {
           </div>
         </div>
       </footer>
+
+      {/* ─── PRODUCT TOUR MODAL ─── */}
+      <ProductTourModal
+        open={demoOpen}
+        onClose={() => setDemoOpen(false)}
+        onStart={() => {
+          setDemoOpen(false);
+          goAuth("/register");
+        }}
+      />
 
       {/* ─── MOBILE FLOATING NAV (Light Glass) ─── */}
       <div className="md:hidden fixed bottom-6 inset-x-0 z-50 flex justify-center px-4 pointer-events-none">
