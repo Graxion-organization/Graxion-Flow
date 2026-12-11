@@ -1,4 +1,9 @@
+const mongoose = require('mongoose');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
 const Conversation = require('../models/Conversation');
+const Message = require('../models/Message');
 const Deal = require('../models/Deal');
 const Broadcast = require('../models/Broadcast');
 const Organization = require('../models/Organization');
@@ -8,6 +13,7 @@ const WhatsAppService = require('../services/whatsappService');
 const TelegramService = require('../services/telegramService');
 const InstagramService = require('../services/instagramService');
 const FacebookService = require('../services/facebookService');
+const CloudinaryService = require('../services/cloudinaryService');
 const { emitToUser } = require('../utils/socket');
 const { safeDecrypt } = require('../utils/encryption');
 const logger = require('../utils/logger');
@@ -647,3 +653,370 @@ exports.removeTag = catchAsync(async (req, res, next) => {
   if (!conversation) return next(new AppError('Conversation not found', 404));
   res.status(200).json({ status: 'success', data: { tags: conversation.tags } });
 });
+
+const SAFE_INLINE_MIME_PREFIXES = ['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'audio/', 'video/', 'application/pdf'];
+
+const sanitizeServedMimeType = (mimeType) => {
+  const base = String(mimeType || '').split(';')[0].trim().toLowerCase();
+  if (!base || base === 'image/svg+xml' || base === 'text/html' || base.includes('javascript')) {
+    return 'application/octet-stream';
+  }
+  if (SAFE_INLINE_MIME_PREFIXES.some((prefix) => base === prefix || base.startsWith(prefix))) {
+    return base;
+  }
+  return 'application/octet-stream';
+};
+
+const isCloudinaryEnabled = () =>
+  Boolean(
+    process.env.CLOUDINARY_CLOUD_NAME &&
+      process.env.CLOUDINARY_API_KEY &&
+      process.env.CLOUDINARY_API_SECRET
+  );
+
+const ALLOWED_UPLOAD_MIMES = new Set([
+  'image/jpeg',
+  'image/jpg',
+  'image/png',
+  'image/webp',
+  'image/gif',
+  'audio/mpeg',
+  'audio/mp3',
+  'audio/ogg',
+  'audio/opus',
+  'audio/mp4',
+  'audio/aac',
+  'audio/amr',
+  'audio/wav',
+  'audio/webm',
+  'video/mp4',
+  'video/3gpp',
+  'video/webm',
+  'application/pdf',
+  'application/msword',
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  'application/vnd.ms-excel',
+  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  'text/plain',
+]);
+
+async function resolveWhatsAppAccountForConversation(conversation) {
+  let waAccount = conversation.whatsappAccount;
+  if (!waAccount || !waAccount.accessToken) {
+    const WhatsappAccount = require('../models/WhatsappAccount');
+    waAccount = await WhatsappAccount.findOne({
+      $or: [
+        ...(conversation.organization ? [{ organization: conversation.organization }] : []),
+        ...(conversation.user ? [{ user: conversation.user }] : []),
+      ],
+      status: { $ne: 'disconnected' },
+      isActive: { $ne: false },
+    }).select('+accessToken phoneNumberId');
+  }
+  return waAccount;
+}
+
+/**
+ * Authenticated backend proxy for WhatsApp media assets (stickers, audio/voice notes,
+ * GIFs, images, videos, documents). Keeps Meta access tokens strictly server-side,
+ * enforces workspace ownership and message membership, and prevents SSRF.
+ */
+exports.getConversationMedia = async (req, res, next) => {
+  try {
+    const { id, mediaId } = req.params;
+    if (!mongoose.isValidObjectId(id)) {
+      return next(new AppError('Invalid conversation ID.', 400));
+    }
+    if (!mediaId || !/^[A-Za-z0-9_-]{3,128}$/.test(String(mediaId))) {
+      return next(new AppError('Invalid media ID.', 400));
+    }
+
+    const baseFilter = await getBaseFilter(req);
+    let conversation = await Conversation.findOne({ _id: id, ...baseFilter })
+      .populate({ path: 'whatsappAccount', select: '+accessToken phoneNumberId' });
+
+    if (!conversation) {
+      conversation = await Conversation.findOne({ _id: id, user: req.user._id, organization: null })
+        .populate({ path: 'whatsappAccount', select: '+accessToken phoneNumberId' });
+    }
+    if (!conversation) {
+      return next(new AppError('Conversation not found.', 404));
+    }
+
+    // Verify this mediaId actually belongs to a message in this conversation
+    const linkedMessage = await Message.findOne({
+      conversationId: conversation._id,
+      $or: [
+        { 'media.id': mediaId },
+        { 'media.audioId': mediaId },
+        { 'media.imageId': mediaId },
+        { 'media.videoId': mediaId },
+        { 'media.stickerId': mediaId },
+        { 'media.documentId': mediaId },
+      ],
+    }).select('_id media type').lean();
+
+    if (!linkedMessage) {
+      return next(new AppError('Media not found in this conversation.', 404));
+    }
+
+    const waAccount = await resolveWhatsAppAccountForConversation(conversation);
+    if (!waAccount) {
+      return next(new AppError('WhatsApp account not connected.', 400));
+    }
+
+    let waToken;
+    try {
+      waToken = safeDecrypt(waAccount.accessToken);
+    } catch (_) {
+      return next(tokenDecryptError());
+    }
+    if (!waToken) {
+      return next(new AppError('WhatsApp access token is missing.', 400));
+    }
+
+    const waService = new WhatsAppService(waToken, waAccount.phoneNumberId);
+    const details = await waService.getMediaDetails(mediaId);
+    if (!details?.url) {
+      return next(new AppError('WhatsApp media is no longer available.', 404));
+    }
+
+    const { stream, status, headers } = await waService.downloadMediaStream(
+      details.url,
+      req.headers.range
+    );
+
+    const contentType = sanitizeServedMimeType(
+      details.mimeType || headers['content-type'] || linkedMessage?.media?.mimeType
+    );
+
+    res.status(status === 206 ? 206 : 200);
+    res.setHeader('Content-Type', contentType);
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Cache-Control', 'private, max-age=300');
+    if (headers['content-length']) {
+      res.setHeader('Content-Length', headers['content-length']);
+    }
+    if (headers['content-range']) {
+      res.setHeader('Content-Range', headers['content-range']);
+    }
+    if (headers['accept-ranges']) {
+      res.setHeader('Accept-Ranges', headers['accept-ranges']);
+    }
+
+    stream.on('error', (streamErr) => {
+      logger.warn(`[MEDIA_PROXY_STREAM_ERROR] ${streamErr.message}`);
+      if (!res.headersSent) {
+        res.status(502).json({ status: 'error', message: 'Failed to stream media.' });
+      } else {
+        res.end();
+      }
+    });
+
+    stream.pipe(res);
+  } catch (err) {
+    next(err);
+  }
+};
+
+/**
+ * Send an outbound WhatsApp media reply (image, sticker, audio/voice note, GIF/video, document)
+ * from the Inbox, persist it to MongoDB, and broadcast via Socket.IO.
+ */
+exports.replyWithMedia = async (req, res, next) => {
+  let tempFilePath = null;
+  try {
+    const { id } = req.params;
+    if (!mongoose.isValidObjectId(id)) {
+      return next(new AppError('Invalid conversation ID.', 400));
+    }
+    if (!req.file || !req.file.buffer) {
+      return next(new AppError('Please attach a media file to send.', 400));
+    }
+
+    const rawMime = String(req.file.mimetype || '').split(';')[0].trim().toLowerCase();
+    if (!ALLOWED_UPLOAD_MIMES.has(rawMime)) {
+      return next(new AppError(`Unsupported file type (${rawMime || 'unknown'}).`, 400));
+    }
+
+    const caption = typeof req.body?.caption === 'string' ? req.body.caption.trim().slice(0, 1024) : '';
+    const replyToMessageId = typeof req.body?.replyToMessageId === 'string' ? req.body.replyToMessageId.trim() : null;
+    const requestedType = typeof req.body?.mediaType === 'string' ? req.body.mediaType.trim().toLowerCase() : '';
+    const isGifFlag = req.body?.isGif === 'true' || req.body?.isGif === true || rawMime === 'image/gif';
+    const safeFilename = path.basename(req.file.originalname || 'attachment').replace(/[^A-Za-z0-9._-]/g, '_').slice(0, 120);
+
+    const baseFilter = await getBaseFilter(req);
+    let conversation = await Conversation.findOne({ _id: id, ...baseFilter })
+      .populate({ path: 'whatsappAccount', select: '+accessToken phoneNumberId' });
+    if (!conversation) {
+      conversation = await Conversation.findOne({ _id: id, user: req.user._id, organization: null })
+        .populate({ path: 'whatsappAccount', select: '+accessToken phoneNumberId' });
+    }
+    if (!conversation) {
+      return next(new AppError('Conversation not found.', 404));
+    }
+    if (conversation.platform !== 'whatsapp') {
+      return next(new AppError('Media attachments in this reply bar are currently supported for WhatsApp conversations.', 400));
+    }
+
+    const waAccount = await resolveWhatsAppAccountForConversation(conversation);
+    if (!waAccount) {
+      return next(new AppError('WhatsApp account not connected.', 400));
+    }
+    let waToken;
+    try {
+      waToken = safeDecrypt(waAccount.accessToken);
+    } catch (_) {
+      return next(tokenDecryptError());
+    }
+    if (!waToken) {
+      return next(new AppError('WhatsApp access token is missing. Please reconnect the account.', 400));
+    }
+
+    const waService = new WhatsAppService(waToken, waAccount.phoneNumberId);
+
+    // Determine WhatsApp Cloud API message type
+    let waType = 'document';
+    if (rawMime === 'image/webp' || requestedType === 'sticker') {
+      waType = 'sticker';
+    } else if (rawMime === 'image/gif') {
+      // WhatsApp Cloud API delivers GIFs as looping MP4 videos (does not accept raw image/gif uploads)
+      waType = 'video';
+    } else if (rawMime.startsWith('image/')) {
+      waType = 'image';
+    } else if (rawMime.startsWith('audio/')) {
+      waType = 'audio';
+    } else if (rawMime.startsWith('video/')) {
+      waType = 'video';
+    }
+
+    let permanentUrl = null;
+    let cloudinaryPublicId = null;
+    let metaMediaId = null;
+    let sentMsg = null;
+
+    // Optional durable Cloudinary upload (also converts GIF -> MP4 for WhatsApp delivery!)
+    if (isCloudinaryEnabled()) {
+      try {
+        const ext = path.extname(safeFilename).replace(/[^a-zA-Z0-9.]/g, '') || '.bin';
+        tempFilePath = path.join(os.tmpdir(), `wa_out_${Date.now()}_${Math.random().toString(36).slice(2, 8)}${ext}`);
+        await fs.promises.writeFile(tempFilePath, req.file.buffer);
+        const resourceType =
+          waType === 'image' || waType === 'sticker'
+            ? 'image'
+            : waType === 'audio' || waType === 'video'
+              ? 'video'
+              : 'raw';
+        const uploadResult = await CloudinaryService.upload(tempFilePath, {
+          resource_type: rawMime === 'image/gif' ? 'image' : resourceType,
+          folder: 'whatsapp_inbox_media',
+        });
+        permanentUrl = uploadResult?.url || null;
+        cloudinaryPublicId = uploadResult?.public_id || null;
+      } catch (cloudErr) {
+        logger.warn(`[OUTBOUND_MEDIA_CLOUDINARY_FAILED] Proceeding with Meta upload: ${cloudErr.message}`);
+      }
+    }
+
+    if (rawMime === 'image/gif') {
+      if (permanentUrl && permanentUrl.includes('/image/upload/')) {
+        // Cloudinary automatically converts uploaded GIFs to WhatsApp-compatible MP4 via .mp4 URL
+        const mp4Url = permanentUrl.replace(/\.gif(\?.*)?$/i, '.mp4$1');
+        sentMsg = await waService.sendVideoMessage(conversation.customerPhone, mp4Url, caption, replyToMessageId);
+      } else {
+        return next(
+          new AppError(
+            'WhatsApp requires GIFs to be sent as MP4 or via Cloudinary storage. Please upload an MP4 GIF or configure Cloudinary.',
+            400
+          )
+        );
+      }
+    } else {
+      const uploaded = await waService.uploadMediaToMeta(
+        req.file.buffer,
+        rawMime === 'audio/mp3' ? 'audio/mpeg' : rawMime,
+        req.file.size,
+        safeFilename
+      );
+      metaMediaId = uploaded?.id || null;
+      if (!metaMediaId) {
+        return next(new AppError('Failed to upload media to WhatsApp.', 502));
+      }
+      sentMsg = await waService.sendMediaById(
+        conversation.customerPhone,
+        waType,
+        metaMediaId,
+        { caption, filename: safeFilename },
+        replyToMessageId
+      );
+    }
+
+    const fallbackTextMap = {
+      image: '[Image sent]',
+      sticker: '[Sticker sent]',
+      audio: '[Audio sent]',
+      video: isGifFlag ? '[GIF sent]' : '[Video sent]',
+      document: `[Document: ${safeFilename}]`,
+    };
+
+    const mediaPayload = {
+      type: waType,
+      id: metaMediaId,
+      url: permanentUrl,
+      mimeType: rawMime,
+      filename: safeFilename,
+      caption: caption || null,
+      isVoice: waType === 'audio',
+      isAnimated: waType === 'sticker' || isGifFlag,
+      isGif: Boolean(isGifFlag),
+      cloudinaryPublicId,
+      requiresProxy: !permanentUrl && Boolean(metaMediaId),
+    };
+
+    await conversation.addMessage({
+      role: 'assistant',
+      content: caption || fallbackTextMap[waType] || '[Media sent]',
+      waMessageId: sentMsg?.messages?.[0]?.id || '',
+      replyToMessageId: replyToMessageId || null,
+      type: waType,
+      media: mediaPayload,
+      status: 'sent',
+      timestamp: new Date(),
+    });
+
+    conversation.totalMessages = (conversation.totalMessages || 0) + 1;
+    conversation.lastMessageAt = new Date();
+    if (conversation.status === 'closed') {
+      conversation.status = 'active';
+    }
+    await conversation.save();
+
+    const updatedMessages = await conversation.getRecentMessages();
+    emitToUser(
+      req.user._id.toString(),
+      'conversation_updated',
+      {
+        conversationId: conversation._id,
+        messages: updatedMessages,
+        platform: 'whatsapp',
+        customerPhone: conversation.customerPhone,
+        customerName: conversation.customerName,
+      },
+      conversation.organization?.toString()
+    );
+
+    res.status(200).json({
+      status: 'success',
+      data: {
+        conversation,
+        messages: updatedMessages,
+      },
+    });
+  } catch (err) {
+    next(err);
+  } finally {
+    if (tempFilePath) {
+      await fs.promises.unlink(tempFilePath).catch(() => {});
+    }
+  }
+};

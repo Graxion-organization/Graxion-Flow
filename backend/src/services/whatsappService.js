@@ -257,20 +257,76 @@ class WhatsAppService {
     }
   }
 
+  async sendMediaById(to, type, mediaId, options = {}, replyToMessageId = null) {
+    try {
+      const mediaPayload = { id: mediaId };
+      if ((type === 'image' || type === 'video' || type === 'document') && options.caption) {
+        mediaPayload.caption = options.caption;
+      }
+      if (type === 'document' && options.filename) {
+        mediaPayload.filename = options.filename;
+      }
+      const response = await this.client.post(
+        `/${this.phoneNumberId}/messages`,
+        this._buildPayload(to, type, mediaPayload, replyToMessageId)
+      );
+      return response.data;
+    } catch (err) {
+      this._handleApiError(`sendMediaById(${type})`, err, `Failed to send WhatsApp ${type} message.`, 502);
+    }
+  }
+
   // --- Inbound media helpers ---
+
+  static _assertSafeMetaMediaUrl(mediaUrl) {
+    let parsed;
+    try {
+      parsed = new URL(mediaUrl);
+    } catch (_) {
+      throw new AppError('Invalid WhatsApp media URL.', 400);
+    }
+    if (parsed.protocol !== 'https:') {
+      throw new AppError('WhatsApp media URL must use HTTPS.', 400);
+    }
+    const host = parsed.hostname.toLowerCase();
+    const allowedSuffixes = ['.fbsbx.com', '.facebook.com', '.fbcdn.net', '.whatsapp.net'];
+    const isAllowed = allowedSuffixes.some((suffix) => host.endsWith(suffix));
+    if (!isAllowed) {
+      throw new AppError('Disallowed WhatsApp media host.', 403);
+    }
+    return parsed.toString();
+  }
+
+  /**
+   * Resolve a Meta media ID to metadata including temporary download URL and MIME type.
+   */
+  async getMediaDetails(mediaId) {
+    if (!mediaId || !/^[A-Za-z0-9_-]{3,128}$/.test(String(mediaId))) {
+      throw new AppError('Invalid WhatsApp media ID.', 400);
+    }
+    try {
+      const response = await this.client.get(`/${encodeURIComponent(String(mediaId))}`);
+      return {
+        id: String(mediaId),
+        url: response.data?.url || null,
+        mimeType: response.data?.mime_type || null,
+        sha256: response.data?.sha256 || null,
+        fileSize: response.data?.file_size || null,
+      };
+    } catch (err) {
+      logger.error('WhatsApp getMediaDetails error:', err.response?.data || err.message);
+      const status = err.response?.status === 404 ? 404 : 502;
+      throw new AppError('Failed to resolve WhatsApp media URL.', status);
+    }
+  }
 
   /**
    * Resolve a Meta media ID to a temporary download URL.
    * WhatsApp Cloud API requires the app access token to fetch this URL.
    */
   async getMediaUrl(mediaId) {
-    try {
-      const response = await this.client.get(`/${mediaId}`);
-      return response.data?.url || null;
-    } catch (err) {
-      logger.error('WhatsApp getMediaUrl error:', err.response?.data || err.message);
-      throw new AppError('Failed to resolve WhatsApp media URL.', 502);
-    }
+    const details = await this.getMediaDetails(mediaId);
+    return details?.url || null;
   }
 
   /**
@@ -279,13 +335,46 @@ class WhatsAppService {
    */
   async downloadMedia(mediaUrl, filePath) {
     try {
+      const safeUrl = WhatsAppService._assertSafeMetaMediaUrl(mediaUrl);
       const { pipeline } = require('stream/promises');
-      const response = await this.client.get(mediaUrl, { responseType: 'stream' });
+      const response = await this.client.get(safeUrl, {
+        responseType: 'stream',
+        timeout: 30000,
+      });
       await pipeline(response.data, fs.createWriteStream(filePath));
       return filePath;
     } catch (err) {
+      if (err instanceof AppError) throw err;
       logger.error('WhatsApp downloadMedia error:', err.response?.data || err.message);
       throw new AppError('Failed to download WhatsApp media.', 502);
+    }
+  }
+
+  /**
+   * Stream a Meta-hosted media file for authenticated proxy delivery.
+   */
+  async downloadMediaStream(mediaUrl, rangeHeader = null) {
+    try {
+      const safeUrl = WhatsAppService._assertSafeMetaMediaUrl(mediaUrl);
+      const headers = {};
+      if (rangeHeader && /^bytes=\d*-\d*$/.test(String(rangeHeader).trim())) {
+        headers.Range = String(rangeHeader).trim();
+      }
+      const response = await this.client.get(safeUrl, {
+        responseType: 'stream',
+        timeout: 30000,
+        headers,
+        validateStatus: (status) => (status >= 200 && status < 300) || status === 206,
+      });
+      return {
+        stream: response.data,
+        status: response.status,
+        headers: response.headers,
+      };
+    } catch (err) {
+      if (err instanceof AppError) throw err;
+      logger.error('WhatsApp downloadMediaStream error:', err.response?.data || err.message);
+      throw new AppError('Failed to stream WhatsApp media.', 502);
     }
   }
 
@@ -380,24 +469,40 @@ class WhatsAppService {
     }
   }
 
-  async uploadMediaToMeta(fileStream, mimeType, length) {
+  async uploadMediaToMeta(fileStreamOrBuffer, mimeType, length = null, filename = 'media') {
     try {
       const FormData = require('form-data');
       const form = new FormData();
-      form.append('file', fileStream);
+      if (Buffer.isBuffer(fileStreamOrBuffer)) {
+        form.append('file', fileStreamOrBuffer, {
+          filename: filename || 'media',
+          contentType: mimeType,
+        });
+      } else {
+        form.append('file', fileStreamOrBuffer, {
+          filename: filename || 'media',
+          contentType: mimeType,
+        });
+      }
       form.append('type', mimeType);
       form.append('messaging_product', 'whatsapp');
 
+      const headers = { ...form.getHeaders() };
+      if (length && !Buffer.isBuffer(fileStreamOrBuffer)) {
+        headers['Content-Length'] = length;
+      }
+
       const response = await this.client.post(`/${this.phoneNumberId}/media`, form, {
-        headers: {
-          ...form.getHeaders(),
-          'Content-Length': length
-        }
+        headers,
+        timeout: 30000,
+        maxContentLength: Infinity,
+        maxBodyLength: Infinity,
       });
       return response.data; // { id: '<MEDIA_ID>' }
     } catch (err) {
       logger.error('WhatsApp uploadMediaToMeta error:', err.response?.data || err.message);
-      throw new AppError('Failed to upload media to Meta.', 502);
+      const metaMsg = err.response?.data?.error?.message || 'Failed to upload media to Meta.';
+      throw new AppError(metaMsg, 502);
     }
   }
 
@@ -546,8 +651,35 @@ class WhatsAppService {
               let buttonReply = null;
               let listReply = null;
 
+              const caption =
+                message.image?.caption ||
+                message.video?.caption ||
+                message.document?.caption ||
+                '';
+              const mimeType =
+                message.image?.mime_type ||
+                message.audio?.mime_type ||
+                message.video?.mime_type ||
+                message.document?.mime_type ||
+                message.sticker?.mime_type ||
+                null;
+              const filename = message.document?.filename || null;
+              const isVoice = message.type === 'audio' ? Boolean(message.audio?.voice) : false;
+              const isAnimated =
+                message.type === 'sticker'
+                  ? Boolean(message.sticker?.animated)
+                  : Boolean(message.video?.animated);
+              const isGif =
+                (message.type === 'image' && String(message.image?.mime_type || '').toLowerCase() === 'image/gif') ||
+                (message.type === 'video' && Boolean(message.video?.gif || message.video?.animated));
+              const replyToMessageId = message.context?.id || null;
+
               if (message.type === 'text') {
                 text = message.text?.body || '';
+              } else if (message.type === 'image' || message.type === 'video' || message.type === 'document') {
+                text = caption;
+              } else if (message.type === 'reaction' && message.reaction) {
+                text = message.reaction.emoji ? `Reacted ${message.reaction.emoji}` : '[Reaction removed]';
               } else if (message.type === 'interactive' && message.interactive) {
                 if (message.interactive.type === 'button_reply' && message.interactive.button_reply) {
                   buttonReply = message.interactive.button_reply;
@@ -558,7 +690,7 @@ class WhatsAppService {
                 }
               }
 
-              logger.info(`[WhatsApp Webhook] Parsed incoming message ${message.id} from ${message.from} on phoneId: ${phoneNumId}`);
+              logger.info(`[WhatsApp Webhook] Parsed incoming message ${message.id} (${message.type}) from ${message.from} on phoneId: ${phoneNumId}`);
 
               events.push({
                 isStatusUpdate: false,
@@ -566,9 +698,16 @@ class WhatsAppService {
                 from: message.from,
                 customerName: matchedContact?.profile?.name || 'Unknown',
                 messageId: message.id,
+                replyToMessageId,
                 timestamp: message.timestamp,
                 type: message.type,
                 text,
+                caption,
+                mimeType,
+                filename,
+                isVoice,
+                isAnimated,
+                isGif,
                 audioId: message.type === 'audio' ? message.audio?.id : null,
                 imageId: message.type === 'image' ? message.image?.id : null,
                 documentId: message.type === 'document' ? message.document?.id : null,

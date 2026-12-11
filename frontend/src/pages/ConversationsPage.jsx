@@ -1,7 +1,7 @@
 import React, { useEffect, useState, useCallback, useRef } from 'react';
 import ReactMarkdown from 'react-markdown';
 import { useSearchParams } from 'react-router-dom';
-import { MessageSquare, Search, Filter, CheckCircle2, Clock, UserX, ChevronLeft, X, Smartphone, Bot, Facebook, Send, ArrowDown, Maximize, Minimize, Check, CheckCheck, Zap, User, Info, Calendar, Hash, Tag, FileText, ExternalLink, Shield, Activity, Copy, MoreVertical, Star, Link2, Instagram, MessageCircle } from 'lucide-react';
+import { MessageSquare, Search, Filter, CheckCircle2, Clock, UserX, ChevronLeft, X, Smartphone, Bot, Facebook, Send, ArrowDown, Maximize, Minimize, Check, CheckCheck, Zap, User, Info, Calendar, Hash, Tag, FileText, ExternalLink, Shield, Activity, Copy, MoreVertical, Star, Link2, Instagram, MessageCircle, Paperclip, Download } from 'lucide-react';
 import { conversationAPI } from '../services/api';
 import toast from 'react-hot-toast';
 import { formatDistanceToNow, format } from 'date-fns';
@@ -9,6 +9,11 @@ import { getSocket } from '../utils/socket';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useOutletContext, useNavigate } from 'react-router-dom';
 import ActionGuard from '../components/dashboard/ActionGuard';
+import MessageMedia, {
+  shouldHidePlaceholderContent,
+  isBorderlessMediaMessage,
+  getMediaPreviewLabel,
+} from '../components/conversations/MessageMedia';
 
 const STATUS_TABS = [
   { key: '', label: 'All' },
@@ -24,7 +29,7 @@ const StatusIndicator = ({ status }) => {
   return <div className="w-2 h-2 rounded-full bg-gray-300"></div>;
 };
 
-function MessageBubble({ msg, platform, isDark, onReply, quotedMsg }) {
+function MessageBubble({ msg, conversationId, platform, isDark, onReply, quotedMsg, onOpenLightbox }) {
   const isBot = msg.role === 'assistant';
   const isSystem = msg.role === 'system';
 
@@ -45,6 +50,10 @@ function MessageBubble({ msg, platform, isDark, onReply, quotedMsg }) {
   if (platform === 'facebook') userBgClass = 'bg-[#1877F2] text-white shadow-sm';
   if (platform === 'telegram') userBgClass = 'bg-[#229ED9] text-white shadow-sm';
 
+  const isBorderlessSticker = isBorderlessMediaMessage(msg);
+  const hideText = shouldHidePlaceholderContent(msg);
+  const isAudioWithTranscript = msg.type === 'audio' && !hideText && Boolean(msg.content?.trim());
+
   return (
     <motion.div
       initial={{ opacity: 0, y: 8, scale: 0.98 }}
@@ -61,38 +70,78 @@ function MessageBubble({ msg, platform, isDark, onReply, quotedMsg }) {
           <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><polyline points="9 17 4 12 9 7"></polyline><path d="M20 18v-2a4 4 0 0 0-4-4H4"></path></svg>
         </button>
       )}
-      <div className={`max-w-[85%] sm:max-w-[75%] rounded-2xl px-4 py-2.5 shadow-sm flex flex-col ${isBot ? `${userBgClass} rounded-br-sm` : `${'bg-gray-100 text-gray-800 dark:bg-slate-800 dark:text-slate-100 dark:border dark:border-white/10'} rounded-bl-sm`}`}>
-        
+      <div
+        className={
+          isBorderlessSticker
+            ? 'max-w-[85%] sm:max-w-[75%] flex flex-col items-end px-1 py-1'
+            : `max-w-[85%] sm:max-w-[75%] rounded-2xl px-3.5 py-2.5 shadow-sm flex flex-col ${
+                isBot
+                  ? `${userBgClass} rounded-br-sm`
+                  : 'bg-gray-100 text-gray-800 dark:bg-slate-800 dark:text-slate-100 dark:border dark:border-white/10 rounded-bl-sm'
+              }`
+        }
+      >
         {quotedMsg && (
-          <div className={`mb-2 px-3 py-1.5 rounded-xl border-l-4 text-xs opacity-90 ${
-            isBot 
-              ? 'bg-black/10 border-white/40 text-white' 
-              : 'bg-white/50 dark:bg-black/20 border-gray-400 dark:border-slate-500'
+          <div className={`mb-2 px-3 py-1.5 rounded-xl border-l-4 text-xs opacity-90 w-full ${
+            isBot && !isBorderlessSticker
+              ? 'bg-black/10 border-white/40 text-white'
+              : 'bg-white/70 dark:bg-black/25 border-gray-400 dark:border-slate-500 text-gray-700 dark:text-slate-200'
           }`}>
             <div className="font-bold mb-0.5 capitalize">{quotedMsg.role}</div>
-            <div className="truncate opacity-80">{quotedMsg.content}</div>
+            <div className="truncate opacity-80">{getMediaPreviewLabel(quotedMsg)}</div>
           </div>
         )}
 
-        <div className={`markdown-content text-sm leading-relaxed ${isBot ? 'prose-invert' : 'prose-gray'}`}>
-          <ReactMarkdown
-            components={{
-              p: ({ node, ...props }) => <p className="mb-1 last:mb-0" {...props} />,
-              a: ({ node, ...props }) => <a className="underline decoration-2 underline-offset-2 opacity-90 hover:opacity-100" target="_blank" rel="noopener noreferrer" {...props} />,
-              ul: ({ node, ...props }) => <ul className="list-disc ml-4 mb-2" {...props} />,
-              ol: ({ node, ...props }) => <ol className="list-decimal ml-4 mb-2" {...props} />,
-              code: ({ node, ...props }) => <code className={`px-1.5 py-0.5 rounded text-[13px] font-mono ${isBot ? 'bg-white/20' : ('bg-gray-200 dark:bg-white/10 dark:text-slate-100')}`} {...props} />,
-              pre: ({ node, ...props }) => <pre className={`p-3 rounded-lg overflow-x-auto mb-2 font-mono text-xs ${isBot ? 'bg-black/20' : ('bg-gray-800 text-white dark:bg-slate-900 dark:text-slate-100')}`} {...props} />,
-              h1: ({ node, ...props }) => <h1 className="text-lg font-bold mb-2" {...props} />,
-              h2: ({ node, ...props }) => <h2 className="text-base font-bold mb-1.5" {...props} />,
-              h3: ({ node, ...props }) => <h3 className="text-sm font-bold mb-1" {...props} />,
-              blockquote: ({ node, ...props }) => <blockquote className={`border-l-4 pl-3 italic opacity-80 mb-2 ${isBot ? 'border-white/30' : ('border-gray-300 dark:border-white/20')}`} {...props} />,
-            }}
+        <MessageMedia
+          msg={msg}
+          conversationId={conversationId}
+          isBot={isBot && !isBorderlessSticker}
+          onOpenLightbox={onOpenLightbox}
+        />
+
+        {!hideText && msg.content && (
+          <div
+            className={`markdown-content text-sm leading-relaxed ${
+              isBot ? 'prose-invert' : 'prose-gray'
+            } ${
+              isAudioWithTranscript
+                ? `text-xs mt-0.5 px-2 py-1.5 rounded-lg ${isBot ? 'bg-black/10 text-white/95' : 'bg-white/60 dark:bg-slate-900/50 text-gray-700 dark:text-slate-200'}`
+                : ''
+            }`}
           >
-            {msg.content}
-          </ReactMarkdown>
-        </div>
-        <div className={`flex items-center justify-end gap-1 text-[10px] mt-1.5 ${isBot ? 'text-white/80' : ('text-gray-400 dark:text-slate-400')}`}>
+            {isAudioWithTranscript && (
+              <div className={`text-[10px] font-bold uppercase tracking-wider mb-0.5 ${isBot ? 'text-white/75' : 'text-gray-400 dark:text-slate-400'}`}>
+                Transcript
+              </div>
+            )}
+            <ReactMarkdown
+              components={{
+                p: ({ node, ...props }) => <p className="mb-1 last:mb-0" {...props} />,
+                a: ({ node, ...props }) => <a className="underline decoration-2 underline-offset-2 opacity-90 hover:opacity-100" target="_blank" rel="noopener noreferrer" {...props} />,
+                ul: ({ node, ...props }) => <ul className="list-disc ml-4 mb-2" {...props} />,
+                ol: ({ node, ...props }) => <ol className="list-decimal ml-4 mb-2" {...props} />,
+                code: ({ node, ...props }) => <code className={`px-1.5 py-0.5 rounded text-[13px] font-mono ${isBot ? 'bg-white/20' : ('bg-gray-200 dark:bg-white/10 dark:text-slate-100')}`} {...props} />,
+                pre: ({ node, ...props }) => <pre className={`p-3 rounded-lg overflow-x-auto mb-2 font-mono text-xs ${isBot ? 'bg-black/20' : ('bg-gray-800 text-white dark:bg-slate-900 dark:text-slate-100')}`} {...props} />,
+                h1: ({ node, ...props }) => <h1 className="text-lg font-bold mb-2" {...props} />,
+                h2: ({ node, ...props }) => <h2 className="text-base font-bold mb-1.5" {...props} />,
+                h3: ({ node, ...props }) => <h3 className="text-sm font-bold mb-1" {...props} />,
+                blockquote: ({ node, ...props }) => <blockquote className={`border-l-4 pl-3 italic opacity-80 mb-2 ${isBot ? 'border-white/30' : ('border-gray-300 dark:border-white/20')}`} {...props} />,
+              }}
+            >
+              {msg.content}
+            </ReactMarkdown>
+          </div>
+        )}
+
+        <div
+          className={`flex items-center justify-end gap-1 text-[10px] mt-1.5 ${
+            isBorderlessSticker
+              ? 'px-2 py-0.5 rounded-full bg-black/45 text-white backdrop-blur-sm'
+              : isBot
+                ? 'text-white/80'
+                : 'text-gray-400 dark:text-slate-400'
+          }`}
+        >
           {isBot && <Bot size={10} className="mr-0.5 opacity-80" />}
           <span>{new Date(msg.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
           {msg.tokens && <span> · {msg.tokens} tokens</span>}
@@ -249,8 +298,14 @@ export default function ConversationsPage() {
   });
   const [creatingTemplate, setCreatingTemplate] = useState(false);
 
+  // Media Attachment & Lightbox States
+  const [pendingMedia, setPendingMedia] = useState(null); // { file, previewUrl, mimeType }
+  const [sendAsGif, setSendAsGif] = useState(false);
+  const [lightboxMedia, setLightboxMedia] = useState(null);
+
   const messagesContainerRef = useRef(null);
   const messagesEndRef = useRef(null);
+  const mediaInputRef = useRef(null);
   // Track if we already auto-opened from URL param
   const autoOpenedRef = useRef(false);
 
@@ -524,6 +579,8 @@ export default function ConversationsPage() {
 
   const selectConversation = async (conv) => {
     try {
+      clearPendingMedia();
+      setReplyingToMessage(null);
       const res = await conversationAPI.getOne(conv._id);
       setSelected(res.data.data.conversation);
       setShowDetail(true);
@@ -534,6 +591,15 @@ export default function ConversationsPage() {
       setConversations((prev) => prev.map((c) => c._id === conv._id ? { ...c, isRead: true } : c));
     } catch { toast.error('Failed to load conversation'); }
   };
+
+  useEffect(() => {
+    if (!lightboxMedia) return;
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') setLightboxMedia(null);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [lightboxMedia]);
 
   const handleClose = async (id) => {
     try {
@@ -558,16 +624,77 @@ export default function ConversationsPage() {
   };
 
 
+  const clearPendingMedia = useCallback(() => {
+    setPendingMedia((prev) => {
+      if (prev?.previewUrl) URL.revokeObjectURL(prev.previewUrl);
+      return null;
+    });
+    setSendAsGif(false);
+    if (mediaInputRef.current) {
+      mediaInputRef.current.value = '';
+    }
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (pendingMedia?.previewUrl) {
+        URL.revokeObjectURL(pendingMedia.previewUrl);
+      }
+    };
+  }, [pendingMedia?.previewUrl]);
+
+  const handleSelectMediaFile = (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (file.size > 16 * 1024 * 1024) {
+      toast.error('File exceeds the 16 MB WhatsApp media limit.');
+      e.target.value = '';
+      return;
+    }
+    if (pendingMedia?.previewUrl) {
+      URL.revokeObjectURL(pendingMedia.previewUrl);
+    }
+    const previewUrl = URL.createObjectURL(file);
+    setPendingMedia({
+      file,
+      previewUrl,
+      mimeType: (file.type || '').toLowerCase(),
+    });
+    setSendAsGif((file.type || '').toLowerCase() === 'image/gif');
+  };
+
   const handleReply = async (e) => {
     e.preventDefault();
-    if (!replyMessage.trim() || !selected) return;
-    
+    if (!selected) return;
+    if (!replyMessage.trim() && !pendingMedia) return;
+
     setSendingReply(true);
     try {
-      await conversationAPI.reply(selected._id, replyMessage.trim(), replyingToMessage?.waMessageId);
-      setReplyMessage('');
-      setReplyingToMessage(null);
-      // Optimistic update is not strictly needed because the socket will instantly give us the conversation_updated event.
+      if (pendingMedia?.file) {
+        const formData = new FormData();
+        formData.append('file', pendingMedia.file);
+        if (replyMessage.trim()) {
+          formData.append('caption', replyMessage.trim());
+        }
+        if (replyingToMessage?.waMessageId) {
+          formData.append('replyToMessageId', replyingToMessage.waMessageId);
+        }
+        if (sendAsGif) {
+          formData.append('isGif', 'true');
+        }
+        const res = await conversationAPI.replyWithMedia(selected._id, formData);
+        const updatedMessages = res?.data?.data?.messages;
+        if (Array.isArray(updatedMessages)) {
+          setSelected((prev) => (prev && prev._id === selected._id ? { ...prev, messages: updatedMessages } : prev));
+        }
+        clearPendingMedia();
+        setReplyMessage('');
+        setReplyingToMessage(null);
+      } else {
+        await conversationAPI.reply(selected._id, replyMessage.trim(), replyingToMessage?.waMessageId);
+        setReplyMessage('');
+        setReplyingToMessage(null);
+      }
     } catch (err) {
       toast.error(err.response?.data?.message || err.message || 'Failed to send reply');
     } finally {
@@ -1035,12 +1162,14 @@ export default function ConversationsPage() {
                         : null;
                       return (
                         <MessageBubble 
-                          key={i} 
+                          key={msg._id || msg.waMessageId || i}
                           msg={msg} 
+                          conversationId={selected._id}
                           quotedMsg={quotedMsg}
                           platform={selected.platform || 'whatsapp'} 
                           isDark={isDark} 
-                          onReply={setReplyingToMessage} 
+                          onReply={setReplyingToMessage}
+                          onOpenLightbox={setLightboxMedia}
                         />
                       );
                     })}
@@ -1099,7 +1228,7 @@ export default function ConversationsPage() {
                     <div className={`mx-5 mt-3 mb-1 px-4 py-2 rounded-xl flex items-center justify-between border-l-4 ${theme.activeList} ${isDark ? 'bg-white/5 border-white/10' : 'bg-gray-50 border-gray-200'} text-xs relative`}>
                       <div className="flex-1 min-w-0 pr-4">
                         <p className="font-bold mb-0.5 capitalize">{replyingToMessage.role}</p>
-                        <p className="truncate text-gray-500 dark:text-slate-400">{replyingToMessage.content}</p>
+                        <p className="truncate text-gray-500 dark:text-slate-400">{getMediaPreviewLabel(replyingToMessage)}</p>
                       </div>
                       <button
                         type="button"
@@ -1110,18 +1239,93 @@ export default function ConversationsPage() {
                       </button>
                     </div>
                   )}
-                  <form onSubmit={handleReply} className="px-3 sm:px-5 pb-3 sm:pb-4 pt-2 flex gap-2">
+
+                  {pendingMedia && (
+                    <div className={`mx-3 sm:mx-5 mt-2 px-3 py-2 rounded-xl border flex items-center justify-between gap-3 ${isDark ? 'bg-white/5 border-white/10 text-slate-200' : 'bg-gray-50 border-gray-200 text-gray-700'}`}>
+                      <div className="flex items-center gap-3 min-w-0">
+                        {pendingMedia.mimeType.startsWith('image/') ? (
+                          <img
+                            src={pendingMedia.previewUrl}
+                            alt="Attachment preview"
+                            className="w-11 h-11 rounded-lg object-cover border border-black/10 shrink-0"
+                          />
+                        ) : pendingMedia.mimeType.startsWith('audio/') ? (
+                          <audio controls src={pendingMedia.previewUrl} className="h-8 max-w-[180px]" />
+                        ) : pendingMedia.mimeType.startsWith('video/') ? (
+                          <video src={pendingMedia.previewUrl} muted className="w-11 h-11 rounded-lg object-cover shrink-0 bg-black" />
+                        ) : (
+                          <div className="w-10 h-10 rounded-lg bg-indigo-500/10 text-indigo-500 flex items-center justify-center shrink-0">
+                            <FileText size={18} />
+                          </div>
+                        )}
+                        <div className="min-w-0">
+                          <div className="text-xs font-semibold truncate">{pendingMedia.file.name}</div>
+                          <div className="flex items-center gap-2 text-[11px] text-gray-400 dark:text-slate-400">
+                            <span>{(pendingMedia.file.size / 1024).toFixed(0)} KB</span>
+                            {pendingMedia.mimeType === 'image/webp' && (
+                              <span className="px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 font-semibold">Sticker</span>
+                            )}
+                            {pendingMedia.mimeType === 'video/mp4' && (
+                              <label className="inline-flex items-center gap-1 cursor-pointer text-gray-600 dark:text-slate-300">
+                                <input
+                                  type="checkbox"
+                                  checked={sendAsGif}
+                                  onChange={(e) => setSendAsGif(e.target.checked)}
+                                  className="rounded border-gray-300"
+                                />
+                                <span>Send as GIF</span>
+                              </label>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={clearPendingMedia}
+                        className="p-1.5 rounded-lg hover:bg-gray-200 dark:hover:bg-slate-700 text-gray-400 transition-colors shrink-0"
+                        title="Remove attachment"
+                      >
+                        <X size={15} />
+                      </button>
+                    </div>
+                  )}
+
+                  <form onSubmit={handleReply} className="px-3 sm:px-5 pb-3 sm:pb-4 pt-2 flex gap-2 items-center">
+                    {(selected.platform || 'whatsapp') === 'whatsapp' && (
+                      <>
+                        <input
+                          ref={mediaInputRef}
+                          type="file"
+                          accept="image/jpeg,image/png,image/webp,image/gif,audio/*,video/mp4,video/3gpp,application/pdf,.doc,.docx,.xls,.xlsx,.txt"
+                          onChange={handleSelectMediaFile}
+                          className="hidden"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => mediaInputRef.current?.click()}
+                          disabled={sendingReply}
+                          className={`p-2.5 rounded-xl border transition-all shrink-0 ${
+                            isDark
+                              ? 'bg-white/10 border-white/10 text-slate-300 hover:bg-white/15 hover:text-white'
+                              : 'bg-gray-50 border-gray-200 text-gray-600 hover:bg-gray-100 hover:text-gray-900'
+                          }`}
+                          title="Attach image, sticker (.webp), GIF, audio, video, or document"
+                        >
+                          <Paperclip size={17} />
+                        </button>
+                      </>
+                    )}
                     <input
                       type="text"
                       value={replyMessage}
                       onChange={(e) => setReplyMessage(e.target.value)}
-                      placeholder="Type a message to reply directly..."
+                      placeholder={pendingMedia ? 'Add an optional caption...' : 'Type a message to reply directly...'}
                       className={`flex-1 px-4 py-2.5 rounded-xl text-sm focus:outline-none focus:ring-2 transition-all ${isDark ? 'bg-white/10 text-slate-100 border border-white/10 placeholder:text-slate-400' : `${theme.inputBg} border border-gray-200 text-gray-900`} ${theme.ringPrimary}`}
                       disabled={sendingReply}
                     />
                     <button
                       type="submit"
-                      disabled={sendingReply || !replyMessage.trim()}
+                      disabled={sendingReply || (!replyMessage.trim() && !pendingMedia)}
                       className={`px-4 py-2.5 rounded-xl transition-all disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2 font-medium shadow-sm ${theme.btnPrimary}`}
                     >
                       <Send size={16} />
@@ -1706,6 +1910,69 @@ export default function ConversationsPage() {
                       </button>
                     </div>
                   </form>
+                )}
+              </motion.div>
+            </div>
+          )}
+        </AnimatePresence>
+        {/* Media Lightbox Modal */}
+        <AnimatePresence>
+          {lightboxMedia && (
+            <div className="fixed inset-0 z-[130] flex items-center justify-center p-4 sm:p-8">
+              <motion.div
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                exit={{ opacity: 0 }}
+                onClick={() => setLightboxMedia(null)}
+                className="absolute inset-0 bg-black/85 backdrop-blur-md"
+              />
+              <motion.div
+                initial={{ opacity: 0, scale: 0.94 }}
+                animate={{ opacity: 1, scale: 1 }}
+                exit={{ opacity: 0, scale: 0.94 }}
+                transition={{ duration: 0.16 }}
+                className="relative z-10 max-w-4xl max-h-[90vh] flex flex-col items-center gap-3"
+              >
+                <div className="w-full flex items-center justify-between gap-4 text-white px-1">
+                  <span className="text-sm font-semibold truncate max-w-[70vw]">
+                    {lightboxMedia.title || 'Media Preview'}
+                  </span>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <a
+                      href={lightboxMedia.url}
+                      download={lightboxMedia.filename || 'whatsapp-media'}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="p-2 rounded-xl bg-white/10 hover:bg-white/20 text-white transition-colors"
+                      title="Download"
+                    >
+                      <Download size={18} />
+                    </a>
+                    <button
+                      type="button"
+                      onClick={() => setLightboxMedia(null)}
+                      className="p-2 rounded-xl bg-white/10 hover:bg-white/20 text-white transition-colors"
+                      title="Close preview"
+                    >
+                      <X size={18} />
+                    </button>
+                  </div>
+                </div>
+                {lightboxMedia.type === 'video' ? (
+                  <video
+                    src={lightboxMedia.url}
+                    controls
+                    autoPlay
+                    loop={Boolean(lightboxMedia.isGif)}
+                    playsInline
+                    className="max-w-[90vw] max-h-[80vh] rounded-2xl shadow-2xl bg-black"
+                  />
+                ) : (
+                  <img
+                    src={lightboxMedia.url}
+                    alt={lightboxMedia.title || 'Preview'}
+                    className="max-w-[90vw] max-h-[80vh] object-contain rounded-2xl shadow-2xl"
+                  />
                 )}
               </motion.div>
             </div>

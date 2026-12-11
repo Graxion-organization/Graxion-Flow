@@ -251,7 +251,16 @@ export const conversationAPI = {
   getAll: (params) => api.get('/conversations', { params }),
   getOne: (id) => api.get(`/conversations/${id}`),
   getMessages: (id, params) => api.get(`/conversations/${id}/messages`, { params }),
+  getMediaBlob: (id, mediaId) =>
+    api.get(`/conversations/${id}/media/${encodeURIComponent(mediaId)}`, {
+      responseType: 'blob',
+    }),
   reply: (id, message, replyToMessageId = null) => api.post(`/conversations/${id}/reply`, { message, replyToMessageId }),
+  replyWithMedia: (id, formData) =>
+    api.post(`/conversations/${id}/reply-media`, formData, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+      timeout: 60000,
+    }),
   close: (id) => api.patch(`/conversations/${id}/close`),
   getStats: (params) => api.get('/conversations/stats', { params }),
   getLeads: (params) => api.get('/conversations/leads', { params }),

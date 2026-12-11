@@ -61,6 +61,134 @@ function decryptTokenSafely(value, context = 'token') {
   }
 }
 
+const isCloudinaryConfigured = () =>
+  Boolean(
+    process.env.CLOUDINARY_CLOUD_NAME &&
+      process.env.CLOUDINARY_API_KEY &&
+      process.env.CLOUDINARY_API_SECRET
+  );
+
+const MIME_EXTENSION_MAP = {
+  'image/jpeg': 'jpg',
+  'image/jpg': 'jpg',
+  'image/png': 'png',
+  'image/webp': 'webp',
+  'image/gif': 'gif',
+  'audio/ogg': 'ogg',
+  'audio/opus': 'ogg',
+  'audio/mpeg': 'mp3',
+  'audio/mp3': 'mp3',
+  'audio/mp4': 'm4a',
+  'audio/aac': 'aac',
+  'audio/amr': 'amr',
+  'audio/wav': 'wav',
+  'audio/webm': 'webm',
+  'video/mp4': 'mp4',
+  'video/3gpp': '3gp',
+  'video/webm': 'webm',
+  'application/pdf': 'pdf',
+  'text/plain': 'txt',
+};
+
+const getSafeExtension = (mimeType, fallbackExt = 'bin') => {
+  const baseMime = String(mimeType || '').split(';')[0].trim().toLowerCase();
+  return MIME_EXTENSION_MAP[baseMime] || fallbackExt;
+};
+
+/**
+ * Download an incoming WhatsApp media asset once, optionally run a callback
+ * against the local temp file (e.g. speech-to-text), persist it durably to
+ * Cloudinary when configured, and always return proxy-ready metadata.
+ * Never stores Meta's short-lived, auth-protected lookaside URL as a direct browser URL.
+ */
+async function persistIncomingWhatsAppMedia({
+  waService,
+  mediaId,
+  type,
+  mimeType = null,
+  filename = null,
+  caption = null,
+  isVoice = false,
+  isAnimated = false,
+  isGif = false,
+  onTempFile = null,
+}) {
+  const safeId = String(mediaId || '').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 80) || `${Date.now()}`;
+  let resolvedMimeType = mimeType || null;
+  let permanentUrl = null;
+  let cloudinaryPublicId = null;
+  let tempPath = null;
+
+  const fallbackExtMap = {
+    image: isGif ? 'gif' : 'jpg',
+    sticker: 'webp',
+    audio: 'ogg',
+    video: 'mp4',
+    document: 'bin',
+  };
+
+  if (waService && mediaId) {
+    try {
+      const details = await waService.getMediaDetails(mediaId);
+      if (details?.mimeType && !resolvedMimeType) {
+        resolvedMimeType = details.mimeType;
+      }
+
+      const shouldDownload = Boolean(details?.url && (isCloudinaryConfigured() || typeof onTempFile === 'function'));
+      if (shouldDownload) {
+        const ext = getSafeExtension(resolvedMimeType, fallbackExtMap[type] || 'bin');
+        tempPath = path.join(os.tmpdir(), `wa_in_${safeId}_${Date.now()}.${ext}`);
+        await waService.downloadMedia(details.url, tempPath);
+
+        if (typeof onTempFile === 'function') {
+          await onTempFile(tempPath, resolvedMimeType);
+        }
+
+        if (isCloudinaryConfigured()) {
+          const resourceType =
+            type === 'image' || type === 'sticker'
+              ? 'image'
+              : type === 'audio' || type === 'video'
+                ? 'video'
+                : 'raw';
+          try {
+            const uploadResult = await CloudinaryService.upload(tempPath, {
+              resource_type: resourceType,
+              folder: 'whatsapp_inbox_media',
+            });
+            permanentUrl = uploadResult?.url || null;
+            cloudinaryPublicId = uploadResult?.public_id || null;
+          } catch (uploadErr) {
+            logger.warn(`[MEDIA_CLOUDINARY_UPLOAD_FAILED] Falling back to authenticated media proxy for ${type} (${mediaId}): ${uploadErr.message}`);
+          }
+        }
+      }
+    } catch (mediaErr) {
+      logger.warn(`[MEDIA_FETCH_FAILED] Could not download ${type} (${mediaId}) during webhook handling: ${mediaErr.message}`);
+    } finally {
+      if (tempPath) {
+        await deleteTempAudio(tempPath).catch(() => {});
+      }
+    }
+  }
+
+  const normalizedMime = String(resolvedMimeType || '').split(';')[0].trim().toLowerCase() || null;
+
+  return {
+    type,
+    id: mediaId,
+    url: permanentUrl,
+    mimeType: normalizedMime,
+    filename: filename || null,
+    caption: caption || null,
+    isVoice: Boolean(isVoice),
+    isAnimated: Boolean(isAnimated),
+    isGif: Boolean(isGif || normalizedMime === 'image/gif'),
+    cloudinaryPublicId,
+    requiresProxy: !permanentUrl,
+  };
+}
+
 // GET - Webhook verification from Meta
 exports.verifyWebhook = async (req, res) => {
   try {
@@ -267,7 +395,14 @@ async function processSingleWebhookEvent(parsed, options = {}) {
     from,
     customerName,
     messageId,
+    replyToMessageId,
     text,
+    caption,
+    mimeType,
+    filename,
+    isVoice,
+    isAnimated,
+    isGif,
     timestamp,
     type,
     audioId,
@@ -455,67 +590,112 @@ async function processSingleWebhookEvent(parsed, options = {}) {
 
     // 7. Parse Media & Content
     let mediaData = null;
-    if (type === 'audio' && audioId) mediaData = { audioId };
-    if (type === 'image' && imageId) mediaData = { imageId };
-    if (type === 'document' && documentId) mediaData = { documentId };
-    if (type === 'video' && videoId) mediaData = { videoId };
-    if (type === 'sticker' && stickerId) mediaData = { stickerId };
-    if (type === 'reaction' && reaction) mediaData = { reaction };
-    if (type === 'location' && location) mediaData = { location };
-    if (type === 'contacts' && contacts) mediaData = { contacts };
+    if (type === 'audio' && audioId) mediaData = { type: 'audio', id: audioId, audioId, mimeType, isVoice: Boolean(isVoice), requiresProxy: true };
+    if (type === 'image' && imageId) mediaData = { type: 'image', id: imageId, imageId, mimeType, caption: caption || null, isGif: Boolean(isGif), requiresProxy: true };
+    if (type === 'document' && documentId) mediaData = { type: 'document', id: documentId, documentId, mimeType, filename: filename || null, caption: caption || null, requiresProxy: true };
+    if (type === 'video' && videoId) mediaData = { type: 'video', id: videoId, videoId, mimeType, caption: caption || null, isGif: Boolean(isGif), isAnimated: Boolean(isAnimated), requiresProxy: true };
+    if (type === 'sticker' && stickerId) mediaData = { type: 'sticker', id: stickerId, stickerId, mimeType: mimeType || 'image/webp', isAnimated: Boolean(isAnimated), requiresProxy: true };
+    if (type === 'reaction' && reaction) mediaData = { type: 'reaction', reaction };
+    if (type === 'location' && location) mediaData = { type: 'location', data: location, location };
+    if (type === 'contacts' && contacts) mediaData = { type: 'contacts', contacts };
     if (type === 'interactive') {
-      if (buttonReply) mediaData = { buttonReply };
-      if (listReply) mediaData = { listReply };
+      if (buttonReply) mediaData = { type: 'interactive', buttonReply };
+      if (listReply) mediaData = { type: 'interactive', listReply };
     }
 
     let userMessageText = text;
     let isAudioRequest = false;
 
     if (type === 'audio' && audioId) {
-      logger.info(`[MEDIA_AUDIO_INCOMING] Audio message from ${from}. Downloading and transcribing...`);
-      try {
-        if (!waService) throw new Error('WhatsApp token unavailable for media download');
-        const mediaUrl = await waService.getMediaUrl(audioId);
-        const tempAudioPath = path.join(os.tmpdir(), `incoming_${audioId}.ogg`);
-        await waService.downloadMedia(mediaUrl, tempAudioPath);
-        userMessageText = await transcribeAudio(tempAudioPath);
-        await deleteTempAudio(tempAudioPath);
-        logger.info(`[AUDIO_TRANSCRIBED] Transcribed audio text: ${userMessageText}`);
+      logger.info(`[MEDIA_AUDIO_INCOMING] Audio message from ${from}. Downloading, persisting, and transcribing...`);
+      let transcribedText = '';
+      mediaData = await persistIncomingWhatsAppMedia({
+        waService,
+        mediaId: audioId,
+        type: 'audio',
+        mimeType,
+        isVoice,
+        onTempFile: async (tempAudioPath) => {
+          try {
+            transcribedText = await transcribeAudio(tempAudioPath);
+            if (transcribedText) {
+              logger.info(`[AUDIO_TRANSCRIBED] Transcribed audio text: ${transcribedText}`);
+            }
+          } catch (sttError) {
+            logger.error(`[AUDIO_TRANSCRIPTION_FAILED] Failed to transcribe incoming audio: ${sttError.message}`, {
+              service: 'webhookController',
+              provider: 'whatsapp',
+              workspaceId: waAccount.organization,
+              userId: waAccount.user,
+              messageId,
+              stage: 'audio_transcription'
+            });
+          }
+        },
+      });
+      mediaData.audioId = audioId;
+      if (transcribedText) {
+        userMessageText = transcribedText;
         isAudioRequest = true;
-      } catch (sttError) {
-        logger.error(`[AUDIO_TRANSCRIPTION_FAILED] Failed to transcribe incoming audio: ${sttError.message}`, {
-          service: 'webhookController',
-          provider: 'whatsapp',
-          workspaceId: waAccount.organization,
-          userId: waAccount.user,
-          messageId,
-          stage: 'audio_transcription'
-        });
-        userMessageText = '[Voice note received]';
+      } else {
+        userMessageText = isVoice ? '[Voice note received]' : '[Audio received]';
       }
     } else if (type === 'image' && imageId) {
-      userMessageText = text || '[Image received]';
-      try {
-        if (!waService) throw new Error('WhatsApp token unavailable for media download');
-        const mediaUrl = await waService.getMediaUrl(imageId);
-        mediaData = { type: 'image', url: mediaUrl, id: imageId };
-      } catch (err) {
-        mediaData = mediaData || { type: 'image', id: imageId };
-        logger.error('Failed to process image:', err.message);
-      }
+      mediaData = await persistIncomingWhatsAppMedia({
+        waService,
+        mediaId: imageId,
+        type: 'image',
+        mimeType,
+        caption,
+        isGif,
+      });
+      mediaData.imageId = imageId;
+      userMessageText = caption || text || (mediaData.isGif ? '[GIF received]' : '[Image received]');
+    } else if (type === 'sticker' && stickerId) {
+      mediaData = await persistIncomingWhatsAppMedia({
+        waService,
+        mediaId: stickerId,
+        type: 'sticker',
+        mimeType: mimeType || 'image/webp',
+        isAnimated,
+      });
+      mediaData.stickerId = stickerId;
+      userMessageText = isAnimated ? '[Animated sticker received]' : '[Sticker received]';
+    } else if (type === 'video' && videoId) {
+      mediaData = await persistIncomingWhatsAppMedia({
+        waService,
+        mediaId: videoId,
+        type: 'video',
+        mimeType: mimeType || 'video/mp4',
+        caption,
+        isAnimated,
+        isGif,
+      });
+      mediaData.videoId = videoId;
+      userMessageText = caption || text || (mediaData.isGif ? '[GIF received]' : '[Video received]');
     } else if (type === 'document' && documentId) {
-      userMessageText = text || '[Document received]';
-      try {
-        if (!waService) throw new Error('WhatsApp token unavailable for media download');
-        const mediaUrl = await waService.getMediaUrl(documentId);
-        mediaData = { type: 'document', url: mediaUrl, id: documentId };
-      } catch (err) {
-        mediaData = mediaData || { type: 'document', id: documentId };
-        logger.error('Failed to process document:', err.message);
-      }
+      mediaData = await persistIncomingWhatsAppMedia({
+        waService,
+        mediaId: documentId,
+        type: 'document',
+        mimeType,
+        filename,
+        caption,
+      });
+      mediaData.documentId = documentId;
+      userMessageText = caption || text || (filename ? `[Document: ${filename}]` : '[Document received]');
     } else if (type === 'location' && location) {
-      userMessageText = `[Location received: ${location.latitude}, ${location.longitude}]`;
-      mediaData = { type: 'location', data: location };
+      userMessageText = location.name
+        ? `[Location: ${location.name}]`
+        : `[Location: ${location.latitude}, ${location.longitude}]`;
+      mediaData = { type: 'location', data: location, location };
+    } else if (type === 'contacts' && contacts) {
+      const primaryName = contacts?.[0]?.name?.formatted_name || contacts?.[0]?.name?.first_name;
+      userMessageText = primaryName ? `[Contact: ${primaryName}]` : '[Contact shared]';
+      mediaData = { type: 'contacts', contacts };
+    } else if (type === 'reaction' && reaction) {
+      userMessageText = reaction.emoji ? `Reacted ${reaction.emoji}` : '[Reaction removed]';
+      mediaData = { type: 'reaction', reaction };
     } else if (type === 'interactive' && buttonReply) {
       userMessageText = buttonReply.title;
     } else if (type === 'interactive' && listReply) {
@@ -603,6 +783,7 @@ async function processSingleWebhookEvent(parsed, options = {}) {
         role: 'user',
         content: userMessageText,
         waMessageId: messageId,
+        replyToMessageId: replyToMessageId || null,
         type: type || 'text',
         media: mediaData,
         processingStatus: 'saved',
@@ -980,14 +1161,17 @@ async function processSingleWebhookEvent(parsed, options = {}) {
 
     let sentMsg = null;
     let audioSent = false;
+    let ttsAudioUrl = null;
+    let ttsPublicId = null;
     let sendFailed = false;
     let lastSendError = null;
 
     // 23. Send Voice Message if requested & configured
     if (wantsVoice && targetAgent?.elevenLabsVoiceId) {
+      let localAudioPath = null;
       try {
         logger.info(`[VOICE_GENERATION_STARTED] Voice intent detected for ${from}. Generating audio with language ${detectedLanguage}...`);
-        const localAudioPath = await generateSpeech(cleanReply, detectedLanguage);
+        localAudioPath = await generateSpeech(cleanReply, detectedLanguage);
         const uploadResult = await CloudinaryService.upload(localAudioPath, {
           resource_type: 'video',
           folder: 'whatsapp_tts',
@@ -995,10 +1179,11 @@ async function processSingleWebhookEvent(parsed, options = {}) {
 
         sentMsg = await waService.sendAudioMessage(from, uploadResult.url);
         audioSent = true;
+        ttsAudioUrl = uploadResult.url;
+        ttsPublicId = uploadResult.public_id || null;
         logger.info(`[META_SEND_SUCCESS] Audio reply sent to Meta API for ${from}`, {
           metaMessageId: sentMsg?.messages?.[0]?.id
         });
-        await deleteTempAudio(localAudioPath);
       } catch (audioError) {
         logger.error(`[VOICE_GENERATION_FAILED] Error in TTS flow: ${audioError.message}. Falling back to text message.`, {
           service: 'webhookController',
@@ -1006,6 +1191,10 @@ async function processSingleWebhookEvent(parsed, options = {}) {
           conversationId: conversation._id,
           messageId
         });
+      } finally {
+        if (localAudioPath) {
+          await deleteTempAudio(localAudioPath).catch(() => {});
+        }
       }
     }
 
@@ -1049,7 +1238,15 @@ async function processSingleWebhookEvent(parsed, options = {}) {
         content: aiResult.content,
         waMessageId: sentMsg?.messages?.[0]?.id,
         type: audioSent ? 'audio' : 'text',
-        media: audioSent ? { audioUrl: sentMsg?.mediaUrl || null } : null,
+        media: audioSent
+          ? {
+              type: 'audio',
+              url: ttsAudioUrl,
+              mimeType: 'audio/mpeg',
+              isVoice: true,
+              cloudinaryPublicId: ttsPublicId,
+            }
+          : null,
         status: 'sent',
         processingStatus: 'completed',
         tokens: aiResult.tokensUsed || 0,
