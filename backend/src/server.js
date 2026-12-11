@@ -120,12 +120,14 @@ app.use(cors({
     'X-Organization-Id',
     'X-CSRF-Token',
     'Accept',
+    'Range',
     'x-graxion-proxy-secret',
     'X-Developer-Client-Id',
     'X-Developer-Client-Secret',
     'Idempotency-Key',
     'X-Request-Id'
-  ]
+  ],
+  exposedHeaders: ['Content-Type', 'Content-Length', 'Content-Range', 'Accept-Ranges'],
 }));
 
 // Rate limiting - global
@@ -137,7 +139,9 @@ const globalLimiter = rateLimit({
   legacyHeaders: false,
   skip: (req) =>
     req.originalUrl &&
-    (req.originalUrl.includes('/webhook') || req.originalUrl.startsWith('/api/developer/v1')),
+    (req.originalUrl.includes('/webhook') ||
+      req.originalUrl.startsWith('/api/developer/v1') ||
+      /^\/api\/conversations\/[a-f0-9]{24}\/media\//i.test(req.originalUrl)),
 });
 
 // Stricter limiter for auth routes

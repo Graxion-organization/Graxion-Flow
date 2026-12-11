@@ -330,16 +330,21 @@ class WhatsAppService {
   }
 
   /**
-   * Download a media URL to a local file. Meta requires the Authorization
-   * header for media URLs, which this.client already carries.
+   * Download a media URL to a local file. Meta's lookaside CDN requires the
+   * Authorization Bearer header and a clean User-Agent (without JSON Content-Type).
    */
   async downloadMedia(mediaUrl, filePath) {
     try {
       const safeUrl = WhatsAppService._assertSafeMetaMediaUrl(mediaUrl);
       const { pipeline } = require('stream/promises');
-      const response = await this.client.get(safeUrl, {
+      const response = await axios.get(safeUrl, {
         responseType: 'stream',
         timeout: 30000,
+        headers: {
+          Authorization: `Bearer ${this.accessToken}`,
+          'User-Agent': 'GraxionFlow/1.0',
+          Accept: '*/*',
+        },
       });
       await pipeline(response.data, fs.createWriteStream(filePath));
       return filePath;
@@ -356,11 +361,15 @@ class WhatsAppService {
   async downloadMediaStream(mediaUrl, rangeHeader = null) {
     try {
       const safeUrl = WhatsAppService._assertSafeMetaMediaUrl(mediaUrl);
-      const headers = {};
+      const headers = {
+        Authorization: `Bearer ${this.accessToken}`,
+        'User-Agent': 'GraxionFlow/1.0',
+        Accept: '*/*',
+      };
       if (rangeHeader && /^bytes=\d*-\d*$/.test(String(rangeHeader).trim())) {
         headers.Range = String(rangeHeader).trim();
       }
-      const response = await this.client.get(safeUrl, {
+      const response = await axios.get(safeUrl, {
         responseType: 'stream',
         timeout: 30000,
         headers,

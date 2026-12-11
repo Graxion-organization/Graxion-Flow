@@ -193,11 +193,12 @@ export default function MessageMedia({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
   const [retryCount, setRetryCount] = useState(0);
+  const [forceProxy, setForceProxy] = useState(false);
 
   const needsProxyFetch = Boolean(
     media &&
       ['image', 'sticker', 'audio', 'video', 'document'].includes(media.type) &&
-      !media.directUrl &&
+      (!media.directUrl || forceProxy) &&
       media.id &&
       conversationId
   );
@@ -234,9 +235,17 @@ export default function MessageMedia({
     }
   }, [needsProxyFetch, cacheKey, conversationId, media?.id, media?.mimeType]);
 
+  const handleElementError = useCallback(() => {
+    if (!forceProxy && media?.id && conversationId) {
+      setForceProxy(true);
+    } else {
+      setError('Unable to load media');
+    }
+  }, [forceProxy, media?.id, conversationId]);
+
   useEffect(() => {
     if (!media) return;
-    if (media.directUrl) {
+    if (media.directUrl && !forceProxy) {
       setResolvedUrl(media.directUrl);
       setResolvedMime(media.mimeType);
       setError(null);
@@ -245,7 +254,7 @@ export default function MessageMedia({
     if (needsProxyFetch) {
       fetchViaProxy();
     }
-  }, [media?.directUrl, media?.id, needsProxyFetch, retryCount, fetchViaProxy]);
+  }, [media?.directUrl, media?.id, forceProxy, needsProxyFetch, retryCount, fetchViaProxy]);
 
   if (!media) return null;
 
@@ -430,6 +439,7 @@ export default function MessageMedia({
             src={resolvedUrl}
             alt="WhatsApp Sticker"
             loading="lazy"
+            onError={handleElementError}
             className="w-36 h-36 sm:w-40 sm:h-40 object-contain drop-shadow-sm hover:scale-[1.03] transition-transform"
           />
         </button>
@@ -453,6 +463,7 @@ export default function MessageMedia({
             loop
             muted
             playsInline
+            onError={handleElementError}
             onClick={() =>
               onOpenLightbox?.({
                 url: resolvedUrl,
@@ -469,6 +480,7 @@ export default function MessageMedia({
             src={resolvedUrl}
             alt="GIF"
             loading="lazy"
+            onError={handleElementError}
             onClick={() =>
               onOpenLightbox?.({
                 url: resolvedUrl,
@@ -511,6 +523,7 @@ export default function MessageMedia({
           src={resolvedUrl}
           alt={media.caption || 'WhatsApp image'}
           loading="lazy"
+          onError={handleElementError}
           onClick={() =>
             onOpenLightbox?.({
               url: resolvedUrl,
@@ -590,6 +603,7 @@ export default function MessageMedia({
           controls
           preload="metadata"
           src={resolvedUrl}
+          onError={handleElementError}
           className="w-full h-9 rounded-lg"
         />
       </div>
@@ -605,6 +619,7 @@ export default function MessageMedia({
           controls
           playsInline
           preload="metadata"
+          onError={handleElementError}
           className="w-full max-h-[300px] rounded-xl"
         />
         <button
