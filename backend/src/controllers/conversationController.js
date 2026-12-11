@@ -825,16 +825,44 @@ exports.getConversationMedia = async (req, res, next) => {
  */
 exports.replyWithMedia = async (req, res, next) => {
   let tempFilePath = null;
+  let uploadedTempFilePath = null;
   try {
     const { id } = req.params;
     if (!mongoose.isValidObjectId(id)) {
       return next(new AppError('Invalid conversation ID.', 400));
     }
-    if (!req.file || !req.file.buffer) {
+
+    const rawUpload = req.files?.file
+      ? (Array.isArray(req.files.file) ? req.files.file[0] : req.files.file)
+      : req.file || null;
+
+    if (!rawUpload) {
       return next(new AppError('Please attach a media file to send.', 400));
     }
 
-    const rawMime = String(req.file.mimetype || '').split(';')[0].trim().toLowerCase();
+    if (rawUpload.tempFilePath) {
+      uploadedTempFilePath = rawUpload.tempFilePath;
+    }
+
+    const fileSize = Number(rawUpload.size || 0);
+    if (rawUpload.truncated || fileSize > 16 * 1024 * 1024) {
+      return next(new AppError('File exceeds the 16 MB WhatsApp media limit.', 400));
+    }
+
+    let fileBuffer = null;
+    if (rawUpload.tempFilePath) {
+      fileBuffer = await fs.promises.readFile(rawUpload.tempFilePath);
+    } else if (Buffer.isBuffer(rawUpload.data)) {
+      fileBuffer = rawUpload.data;
+    } else if (Buffer.isBuffer(rawUpload.buffer)) {
+      fileBuffer = rawUpload.buffer;
+    }
+
+    if (!fileBuffer || fileBuffer.length === 0) {
+      return next(new AppError('Uploaded file is empty.', 400));
+    }
+
+    const rawMime = String(rawUpload.mimetype || '').split(';')[0].trim().toLowerCase();
     if (!ALLOWED_UPLOAD_MIMES.has(rawMime)) {
       return next(new AppError(`Unsupported file type (${rawMime || 'unknown'}).`, 400));
     }
@@ -843,7 +871,7 @@ exports.replyWithMedia = async (req, res, next) => {
     const replyToMessageId = typeof req.body?.replyToMessageId === 'string' ? req.body.replyToMessageId.trim() : null;
     const requestedType = typeof req.body?.mediaType === 'string' ? req.body.mediaType.trim().toLowerCase() : '';
     const isGifFlag = req.body?.isGif === 'true' || req.body?.isGif === true || rawMime === 'image/gif';
-    const safeFilename = path.basename(req.file.originalname || 'attachment').replace(/[^A-Za-z0-9._-]/g, '_').slice(0, 120);
+    const safeFilename = path.basename(rawUpload.name || rawUpload.originalname || 'attachment').replace(/[^A-Za-z0-9._-]/g, '_').slice(0, 120);
 
     const baseFilter = await getBaseFilter(req);
     let conversation = await Conversation.findOne({ _id: id, ...baseFilter })
@@ -898,16 +926,20 @@ exports.replyWithMedia = async (req, res, next) => {
     // Optional durable Cloudinary upload (also converts GIF -> MP4 for WhatsApp delivery!)
     if (isCloudinaryEnabled()) {
       try {
-        const ext = path.extname(safeFilename).replace(/[^a-zA-Z0-9.]/g, '') || '.bin';
-        tempFilePath = path.join(os.tmpdir(), `wa_out_${Date.now()}_${Math.random().toString(36).slice(2, 8)}${ext}`);
-        await fs.promises.writeFile(tempFilePath, req.file.buffer);
+        let uploadSourcePath = uploadedTempFilePath;
+        if (!uploadSourcePath) {
+          const ext = path.extname(safeFilename).replace(/[^a-zA-Z0-9.]/g, '') || '.bin';
+          tempFilePath = path.join(os.tmpdir(), `wa_out_${Date.now()}_${Math.random().toString(36).slice(2, 8)}${ext}`);
+          await fs.promises.writeFile(tempFilePath, fileBuffer);
+          uploadSourcePath = tempFilePath;
+        }
         const resourceType =
           waType === 'image' || waType === 'sticker'
             ? 'image'
             : waType === 'audio' || waType === 'video'
               ? 'video'
               : 'raw';
-        const uploadResult = await CloudinaryService.upload(tempFilePath, {
+        const uploadResult = await CloudinaryService.upload(uploadSourcePath, {
           resource_type: rawMime === 'image/gif' ? 'image' : resourceType,
           folder: 'whatsapp_inbox_media',
         });
@@ -933,9 +965,9 @@ exports.replyWithMedia = async (req, res, next) => {
       }
     } else {
       const uploaded = await waService.uploadMediaToMeta(
-        req.file.buffer,
+        fileBuffer,
         rawMime === 'audio/mp3' ? 'audio/mpeg' : rawMime,
-        req.file.size,
+        fileBuffer.length,
         safeFilename
       );
       metaMediaId = uploaded?.id || null;
@@ -1017,6 +1049,9 @@ exports.replyWithMedia = async (req, res, next) => {
   } finally {
     if (tempFilePath) {
       await fs.promises.unlink(tempFilePath).catch(() => {});
+    }
+    if (uploadedTempFilePath) {
+      await fs.promises.unlink(uploadedTempFilePath).catch(() => {});
     }
   }
 };
