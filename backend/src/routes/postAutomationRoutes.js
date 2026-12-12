@@ -9,7 +9,12 @@ router.use(protect);
 router.use(injectOrganization);
 router.use(requireOrganization);
 
+router.get('/', postAutomationController.listAutomations);
 router.post('/', postAutomationController.saveAutomation);
+router.get('/logs', postAutomationController.listLogs);
+router.post('/logs/:logId/retry', postAutomationController.retryLog);
+router.patch('/:id/toggle', postAutomationController.toggleAutomation);
+router.delete('/:id', postAutomationController.deleteAutomation);
 router.get('/:platform/:accountId/:mediaId', postAutomationController.getAutomation);
 
 module.exports = router;

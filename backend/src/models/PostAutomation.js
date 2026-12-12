@@ -3,8 +3,11 @@ const mongoose = require('mongoose');
 const postAutomationSchema = new mongoose.Schema({
   organization: { type: mongoose.Schema.Types.ObjectId, ref: 'Organization', required: true, index: true },
   platform: { type: String, enum: ['instagram', 'facebook'], default: 'instagram' },
-  accountId: { type: mongoose.Schema.Types.ObjectId, required: true },
+  accountId: { type: mongoose.Schema.Types.ObjectId, required: true, index: true },
   mediaId: { type: String, required: true, index: true },
+  mediaCaption: { type: String, default: '' },
+  mediaThumbnail: { type: String, default: '' },
+  mediaType: { type: String, default: '' },
   triggerType: { type: String, enum: ['ALL_COMMENTS', 'KEYWORD'], default: 'ALL_COMMENTS' },
   keywords: { type: [String], default: [] },
   dmMessage: { type: String, required: true },
@@ -15,5 +18,7 @@ const postAutomationSchema = new mongoose.Schema({
   buttonNextMessage: { type: String },
   buttonNextLink: { type: String }
 }, { timestamps: true });
+
+postAutomationSchema.index({ organization: 1, platform: 1, accountId: 1, mediaId: 1 }, { unique: true });
 
 module.exports = mongoose.model('PostAutomation', postAutomationSchema);

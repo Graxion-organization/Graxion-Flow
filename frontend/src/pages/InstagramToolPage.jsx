@@ -14,11 +14,13 @@ import {
   AlertCircle,
   Cpu,
   BarChart3,
-  Bot
+  Bot,
+  ListChecks
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { api } from '../services/api';
 import { getSocket } from '../utils/socket';
+import CommentDmTracker from '../components/instagram/CommentDmTracker';
 
 export default function InstagramTool() {
   const [accounts, setAccounts] = useState([]);
@@ -45,8 +47,14 @@ export default function InstagramTool() {
 
   const socketRef = useRef(null);
   
+  // View Switcher & Comment-to-DM Tracker State
+  const [activeView, setActiveView] = useState('inbox'); // 'inbox' | 'comment_dm'
+  const [automationsMap, setAutomationsMap] = useState({});
+  const [trackerRefreshNonce, setTrackerRefreshNonce] = useState(0);
+
   // Post Automation Modal State
   const [showAutoReplyModal, setShowAutoReplyModal] = useState(false);
+  const [autoReplyTargetMedia, setAutoReplyTargetMedia] = useState(null);
   const [autoReplyConfig, setAutoReplyConfig] = useState({
     triggerType: 'ALL_COMMENTS',
     keywords: '',
@@ -60,6 +68,14 @@ export default function InstagramTool() {
   });
   const [loadingAutoReply, setLoadingAutoReply] = useState(false);
   const [savingAutoReply, setSavingAutoReply] = useState(false);
+
+  const syncAutomationsMap = React.useCallback((list = []) => {
+    const next = {};
+    list.forEach((a) => {
+      if (a?.mediaId) next[String(a.mediaId)] = a;
+    });
+    setAutomationsMap(next);
+  }, []);
 
 
   const selectedMediaRef = useRef(null);
@@ -182,15 +198,17 @@ export default function InstagramTool() {
       }).catch(err => console.error("Failed stats:", err))
       .finally(() => setLoadingStats(false));
 
-      const [res, togglesRes] = await Promise.all([
+      const [res, togglesRes, autosRes] = await Promise.all([
         api.get(`/instagram/manual/${account._id}/media`),
-        api.get(`/social-hub/posts/ai-toggles`).catch(() => ({ data: { data: [] } }))
+        api.get(`/social-hub/posts/ai-toggles`).catch(() => ({ data: { data: [] } })),
+        api.get(`/post-automations`, { params: { platform: 'instagram', accountId: account._id } }).catch(() => ({ data: { data: { automations: [] } } }))
       ]);
       setMediaItems(res.data.data.media || []);
       
       const map = {};
       (togglesRes.data.data || []).forEach(t => { map[t.mediaId] = t.isAiEnabled; });
       setPostAIToggles(map);
+      syncAutomationsMap(autosRes.data?.data?.automations || []);
     } catch (err) {
       toast.error('Failed to fetch media for this account');
     } finally {
@@ -275,8 +293,10 @@ export default function InstagramTool() {
   };
 
   const fetchPostAutomation = async (mediaOverride = null) => {
-    const mediaToUse = mediaOverride || selectedMedia;
+    const isMediaObj = mediaOverride && typeof mediaOverride === 'object' && mediaOverride.id;
+    const mediaToUse = isMediaObj ? mediaOverride : selectedMedia;
     if (!mediaToUse || !selectedAccount) return;
+    setAutoReplyTargetMedia(mediaToUse);
     setLoadingAutoReply(true);
     try {
       const res = await api.get(`/post-automations/instagram/${selectedAccount._id}/${mediaToUse.id}`);
@@ -307,15 +327,22 @@ export default function InstagramTool() {
   };
 
   const savePostAutomation = async () => {
+    const targetMedia = autoReplyTargetMedia || selectedMedia;
+    if (!targetMedia || !selectedAccount) {
+      return toast.error('No post selected.');
+    }
     if (!autoReplyConfig.dmMessage || !autoReplyConfig.commentReply) {
       return toast.error('DM message and comment reply are required.');
     }
     setSavingAutoReply(true);
     try {
-      await api.post(`/post-automations`, {
+      const res = await api.post(`/post-automations`, {
         platform: 'instagram',
         accountId: selectedAccount._id,
-        mediaId: selectedMedia.id,
+        mediaId: targetMedia.id,
+        mediaCaption: targetMedia.caption || '',
+        mediaThumbnail: targetMedia.thumbnail_url || targetMedia.media_url || '',
+        mediaType: targetMedia.media_type || '',
         triggerType: autoReplyConfig.triggerType,
         keywords: autoReplyConfig.keywords.split(',').map(k => k.trim()).filter(k => k),
         dmMessage: autoReplyConfig.dmMessage,
@@ -326,10 +353,14 @@ export default function InstagramTool() {
         buttonNextMessage: autoReplyConfig.buttonNextMessage,
         buttonNextLink: autoReplyConfig.buttonNextLink
       });
+      if (res.data?.data) {
+        setAutomationsMap(prev => ({ ...prev, [String(targetMedia.id)]: res.data.data }));
+      }
+      setTrackerRefreshNonce(n => n + 1);
       toast.success('Post automation saved successfully');
       setShowAutoReplyModal(false);
     } catch (err) {
-      toast.error('Failed to save post automation config');
+      toast.error(err.response?.data?.message || 'Failed to save post automation config');
     } finally {
       setSavingAutoReply(false);
     }
@@ -381,11 +412,43 @@ export default function InstagramTool() {
         </div>
         
         {selectedAccount && (
-          <div className="flex items-center gap-1.5 lg:gap-2">
+          <div className="flex items-center gap-1.5 lg:gap-2 flex-wrap justify-end">
+            {/* VIEW TABS: POSTS INBOX vs COMMENT-TO-DM LIST */}
+            <div className="flex items-center bg-slate-200/70 dark:bg-black/30 p-0.5 rounded-xl border border-slate-200 dark:border-white/10">
+              <button
+                onClick={() => setActiveView('inbox')}
+                className={`px-2.5 lg:px-3 py-1 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 ${
+                  activeView === 'inbox'
+                    ? 'bg-white dark:bg-[#1e293b] text-slate-900 dark:text-white shadow-sm'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                }`}
+              >
+                <MessageCircle className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">Posts & Comments</span>
+                <span className="sm:hidden">Inbox</span>
+              </button>
+              <button
+                onClick={() => setActiveView('comment_dm')}
+                className={`px-2.5 lg:px-3 py-1 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 ${
+                  activeView === 'comment_dm'
+                    ? 'bg-white dark:bg-[#1e293b] text-indigo-600 dark:text-indigo-300 shadow-sm'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                }`}
+              >
+                <ListChecks className="w-3.5 h-3.5" />
+                <span>Comment-to-DM</span>
+                {Object.keys(automationsMap).length > 0 && (
+                  <span className="px-1.5 py-0.2 rounded-md text-[10px] font-extrabold bg-indigo-500/15 text-indigo-600 dark:text-indigo-300">
+                    {Object.keys(automationsMap).length}
+                  </span>
+                )}
+              </button>
+            </div>
+
             {/* DESKTOP PER-POST ACTIONS */}
-            {selectedMedia && (
+            {activeView === 'inbox' && selectedMedia && (
               <div className="hidden lg:flex items-center gap-2 mr-1 lg:mr-2 border-r border-slate-200 dark:border-white/10 pr-2 lg:pr-3">
-                 <button onClick={fetchPostAutomation} disabled={loadingAutoReply} className="p-1.5 lg:px-3 lg:py-1.5 bg-indigo-500/10 text-indigo-500 hover:bg-indigo-500/20 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5">
+                 <button onClick={() => fetchPostAutomation(selectedMedia)} disabled={loadingAutoReply} className="p-1.5 lg:px-3 lg:py-1.5 bg-indigo-500/10 text-indigo-500 hover:bg-indigo-500/20 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5">
                    {loadingAutoReply ? <Loader2 className="w-4 h-4 animate-spin" /> : <Bot className="w-4 h-4" />}
                    <span>Auto-DM</span>
                  </button>
@@ -449,6 +512,14 @@ export default function InstagramTool() {
         <div className="flex-1 flex justify-center items-center"><Loader2 className="w-8 h-8 animate-spin text-pink-500" /></div>
       ) : !selectedAccount ? (
         <div className="flex-1 flex justify-center items-center text-slate-400 dark:text-gray-500 text-sm font-medium">No connected accounts found. Connect an account first.</div>
+      ) : activeView === 'comment_dm' ? (
+        <CommentDmTracker
+          selectedAccount={selectedAccount}
+          mediaItems={mediaItems}
+          onConfigurePost={(media) => fetchPostAutomation(media)}
+          onAutomationsChanged={syncAutomationsMap}
+          refreshNonce={trackerRefreshNonce}
+        />
       ) : (
         <div className="flex-1 flex min-h-0 relative">
           
@@ -496,8 +567,19 @@ export default function InstagramTool() {
                       onError={(e) => { e.target.src = 'https://via.placeholder.com/150'; }}
                     />
                     <div className="flex-1 min-w-0 flex flex-col justify-center">
-                      <div className="flex items-center justify-between mb-0.5">
+                      <div className="flex items-center justify-between gap-1 mb-0.5">
                         <span className="text-[10px] font-bold text-pink-500 uppercase tracking-wider">{media.media_type}</span>
+                        {automationsMap[String(media.id)] && (
+                          <span
+                            className={`text-[9px] font-bold px-1.5 py-0.5 rounded-full ${
+                              automationsMap[String(media.id)].isActive
+                                ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300'
+                                : 'bg-amber-100 text-amber-700 dark:bg-amber-500/20 dark:text-amber-300'
+                            }`}
+                          >
+                            {automationsMap[String(media.id)].isActive ? 'DM On' : 'DM Paused'}
+                          </span>
+                        )}
                       </div>
                       <div className="text-sm font-semibold text-slate-800 dark:text-gray-200 line-clamp-1 leading-tight">
                         {media.caption || 'No caption'}
