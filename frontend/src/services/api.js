@@ -438,12 +438,14 @@ export const contactAPI = {
   create: (data) => api.post('/contacts', data),
   update: (id, data) => api.patch(`/contacts/${id}`, data),
   delete: (id) => api.delete(`/contacts/${id}`),
+  syncWhatsApp: () => api.post('/contacts/sync-whatsapp'),
   importCsv: (formData) => api.post('/contacts/import', formData, { headers: { 'Content-Type': 'multipart/form-data' } })
 };
 
 // Groups
 export const contactGroupAPI = {
   getAll: () => api.get('/contact-groups'),
+  getOne: (id) => api.get(`/contact-groups/${id}`),
   create: (data) => api.post('/contact-groups', data),
   update: (id, data) => api.patch(`/contact-groups/${id}`, data),
   delete: (id) => api.delete(`/contact-groups/${id}`)

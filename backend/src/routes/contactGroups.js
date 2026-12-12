@@ -15,6 +15,7 @@ router
 
 router
   .route('/:id')
+  .get(contactGroupController.getGroup)
   .patch(contactGroupController.updateGroup)
   .delete(contactGroupController.deleteGroup);
 

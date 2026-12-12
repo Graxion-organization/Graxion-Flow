@@ -10,6 +10,7 @@ router.use(protect);
 router.use(injectOrganization);
 router.use(requireOrganization);
 
+router.post('/sync-whatsapp', contactController.syncWhatsAppContacts);
 router.post('/import', upload.single('file'), contactController.importContacts);
 router.get('/export', contactController.exportContacts);
 

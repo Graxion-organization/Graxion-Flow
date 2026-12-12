@@ -1,20 +1,60 @@
 import { create } from 'zustand';
-import { contactAPI, templateAPI, broadcastAPI, campaignAPI } from '../services/api';
+import { contactAPI, contactGroupAPI, templateAPI, broadcastAPI, campaignAPI } from '../services/api';
 
-export const useCrmStore = create((set, get) => ({
+export const useCrmStore = create((set) => ({
   contacts: [],
+  totalContacts: 0,
+  activeGroupManualPhones: [],
+  groups: [],
   templates: [],
   broadcasts: [],
   campaigns: [],
   isLoading: false,
+  isGroupsLoading: false,
+  isSyncingWhatsApp: false,
 
-  fetchContacts: async (params) => {
+  fetchContacts: async (params = {}) => {
     set({ isLoading: true });
     try {
-      const { data } = await contactAPI.getAll(params);
-      set({ contacts: data.data.contacts, isLoading: false });
+      const { data } = await contactAPI.getAll({ limit: 500, ...params });
+      const payload = data?.data || {};
+      set({
+        contacts: payload.contacts || [],
+        totalContacts: params.groupId && params.groupId !== 'all' ? undefined : (payload.total ?? (payload.contacts || []).length),
+        activeGroupManualPhones: payload.manualPhones || [],
+        isLoading: false,
+      });
     } catch (err) {
       set({ isLoading: false });
+    }
+  },
+
+  fetchGroups: async () => {
+    set({ isGroupsLoading: true });
+    try {
+      const { data } = await contactGroupAPI.getAll();
+      const payload = data?.data || {};
+      set({
+        groups: payload.groups || [],
+        totalContacts: payload.totalContacts ?? 0,
+        isGroupsLoading: false,
+      });
+      return payload.groups || [];
+    } catch (err) {
+      set({ isGroupsLoading: false });
+      return [];
+    }
+  },
+
+  syncWhatsAppContacts: async () => {
+    set({ isSyncingWhatsApp: true });
+    try {
+      const { data } = await contactAPI.syncWhatsApp();
+      set({ isSyncingWhatsApp: false });
+      return data;
+    } catch (err) {
+      set({ isSyncingWhatsApp: false });
+      throw err;
     }
   },
 
@@ -46,5 +86,5 @@ export const useCrmStore = create((set, get) => ({
     } catch (err) {
       set({ isLoading: false });
     }
-  }
+  },
 }));
