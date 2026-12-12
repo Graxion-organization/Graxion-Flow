@@ -520,167 +520,33 @@ async function handleInstagramComment(event, igAccount, agent) {
     if (commentDetails && commentDetails.media) mediaId = commentDetails.media.id;
   }
 
-  const CommentDmLog = require('../models/CommentDmLog');
-  const { composeDmBody } = require('../controllers/postAutomationController');
-
-  const upsertCommentDmLog = async (fields) => {
-    try {
-      const logDoc = await CommentDmLog.findOneAndUpdate(
-        { organization: igAccount.organization, commentId },
-        {
-          $set: {
-            platform: 'instagram',
-            accountId: igAccount._id,
-            mediaId: mediaId || 'unknown',
-            commenterId: commenterId || '',
-            commenterUsername,
-            commentText: text,
-            ...fields,
-          },
-        },
-        { upsert: true, new: true }
-      ).lean();
-
-      if (igAccount.user) {
-        emitToUser(
-          igAccount.user.toString(),
-          'comment_dm_updated',
-          { log: logDoc, accountId: igAccount._id.toString() },
-          igAccount.organization?.toString()
-        );
-      }
-      return logDoc;
-    } catch (logErr) {
-      logger.warn(`[CommentDmLog] Could not persist status for comment ${commentId}: ${logErr.message}`);
-      return null;
-    }
-  };
-
   if (mediaId) {
-    const PostAIToggle = require('../models/PostAIToggle');
-    const aiToggle = await PostAIToggle.findOne({ platform: 'instagram', accountId: igAccount._id, mediaId });
-
     const PostAutomation = require('../models/PostAutomation');
-    // Look up automation regardless of isActive so paused automations still appear as "not_started"
+    const { processCommentForAutomation } = require('../services/commentDmEngine');
+
     const postAutomation = await PostAutomation.findOne({
+      organization: igAccount.organization,
       platform: 'instagram',
       accountId: igAccount._id,
-      mediaId,
+      mediaId: String(mediaId),
     });
 
-    if (aiToggle && aiToggle.isAiEnabled === false) {
-      if (postAutomation) {
-        await upsertCommentDmLog({
-          automationId: postAutomation._id,
-          mediaCaption: postAutomation.mediaCaption || '',
-          mediaThumbnail: postAutomation.mediaThumbnail || '',
-          dmStatus: 'not_started',
-          commentReplyStatus: 'not_started',
-          reason: 'Post AI toggle is disabled for this post',
-        });
-      }
+    if (postAutomation) {
+      await processCommentForAutomation({
+        igAccount,
+        postAutomation,
+        commentId: String(commentId),
+        commenterId: String(commenterId || ''),
+        commenterUsername,
+        commentText: text,
+        forceSend: false,
+      });
       return;
     }
 
-    if (postAutomation) {
-      if (!postAutomation.isActive) {
-        await upsertCommentDmLog({
-          automationId: postAutomation._id,
-          mediaCaption: postAutomation.mediaCaption || '',
-          mediaThumbnail: postAutomation.mediaThumbnail || '',
-          dmStatus: 'not_started',
-          commentReplyStatus: 'not_started',
-          reason: 'Automation is paused (not started)',
-        });
-        return;
-      }
-
-      let matches = false;
-      if (postAutomation.triggerType === 'ALL_COMMENTS') {
-        matches = true;
-      } else if (postAutomation.triggerType === 'KEYWORD' && postAutomation.keywords && postAutomation.keywords.length > 0) {
-        const lowerText = text.toLowerCase().trim();
-        matches = postAutomation.keywords.some((kw) => lowerText.includes(kw.toLowerCase().trim()));
-      }
-
-      if (!matches) {
-        await upsertCommentDmLog({
-          automationId: postAutomation._id,
-          mediaCaption: postAutomation.mediaCaption || '',
-          mediaThumbnail: postAutomation.mediaThumbnail || '',
-          dmStatus: 'not_started',
-          commentReplyStatus: 'not_started',
-          reason: `Comment did not match keywords (${(postAutomation.keywords || []).join(', ')})`,
-        });
-        return;
-      }
-
-      const dmBody = composeDmBody(postAutomation);
-      let dmStatus = 'not_started';
-      let dmReason = 'No DM message configured';
-      let commentReplyStatus = 'not_started';
-
-      await upsertCommentDmLog({
-        automationId: postAutomation._id,
-        mediaCaption: postAutomation.mediaCaption || '',
-        mediaThumbnail: postAutomation.mediaThumbnail || '',
-        dmStatus: 'not_started',
-        commentReplyStatus: 'not_started',
-        reason: 'Sending DM...',
-        attempts: 1,
-        lastAttemptAt: new Date(),
-      });
-
-      if (dmBody) {
-        try {
-          await executeActionIdempotent(
-            `ig_action_pdm_${event._id}`,
-            event._id,
-            igAccount._id,
-            'private_reply',
-            commenterId,
-            { mediaId, commentId },
-            () => igService.sendPrivateReply(commentId, dmBody)
-          );
-          dmStatus = 'success';
-          dmReason = 'DM sent successfully';
-        } catch (dmErr) {
-          dmStatus = 'failed';
-          dmReason = dmErr.response?.data?.error?.message || dmErr.message || 'Meta API failed to send DM';
-          logger.error(`[CommentToDM] Private reply failed for comment ${commentId}: ${dmReason}`);
-        }
-      }
-
-      if (postAutomation.commentReply) {
-        try {
-          await executeActionIdempotent(
-            `ig_action_preply_${event._id}`,
-            event._id,
-            igAccount._id,
-            'reply_comment',
-            commenterId,
-            { mediaId, commentId },
-            () => igService.replyToComment(igAccount.igAccountId, commentId, postAutomation.commentReply)
-          );
-          commentReplyStatus = 'success';
-        } catch (replyErr) {
-          commentReplyStatus = 'failed';
-          logger.error(`[CommentToDM] Public comment reply failed for comment ${commentId}: ${replyErr.message}`);
-        }
-      }
-
-      await upsertCommentDmLog({
-        automationId: postAutomation._id,
-        mediaCaption: postAutomation.mediaCaption || '',
-        mediaThumbnail: postAutomation.mediaThumbnail || '',
-        dmStatus,
-        commentReplyStatus,
-        reason: dmReason,
-        dmMessageSent: dmStatus === 'success' ? dmBody : '',
-        attempts: 1,
-        lastAttemptAt: new Date(),
-      });
-
+    const PostAIToggle = require('../models/PostAIToggle');
+    const aiToggle = await PostAIToggle.findOne({ platform: 'instagram', accountId: igAccount._id, mediaId });
+    if (aiToggle && aiToggle.isAiEnabled === false) {
       return;
     }
   }

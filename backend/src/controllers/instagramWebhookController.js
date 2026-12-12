@@ -249,8 +249,8 @@ exports.processWebhookPayload = async (body) => {
       for (const change of changes) {
         if (change.field === 'comments' && change.value) {
           const commentId = change.value.id;
-          const commenterId = change.value.from?.id;
-          if (commentId && commenterId) {
+          const commenterId = change.value.from?.id || change.value.from?.username || 'unknown';
+          if (commentId) {
             await persistAndEnqueueEvent(igAccount, 'comment', `ig_cmt_${commentId}`, commenterId, change.value, { commentId });
             successCount++;
           }

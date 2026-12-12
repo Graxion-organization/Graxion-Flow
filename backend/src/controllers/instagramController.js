@@ -334,7 +334,7 @@ exports.updateBotSettings = async (req, res, next) => {
         ...(messengerBotPrompt !== undefined && { messengerBotPrompt })
       },
       { new: true, runValidators: true }
-    );
+    ).select('+pageAccessToken');
 
     if (!account) return next(new AppError('Account not found', 404));
 

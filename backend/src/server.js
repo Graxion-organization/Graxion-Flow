@@ -333,6 +333,7 @@ const { initSocket } = require('./utils/socket');
 const { startSocialPostScheduler } = require('./services/socialPostScheduler');
 const { startDeletionScheduler } = require('./services/dataDeletionService');
 const { startInstagramWorker } = require('./jobs/instagramWorker');
+const { startCommentDmLiveEngine } = require('./services/commentDmEngine');
 require('./workers/instagramWebhookWorker');
 require('./queues/webhookQueue');
 // ─── Start Server ─────────────────────────────────────────
@@ -358,6 +359,7 @@ if (ioInstance && typeof ioInstance.of === 'function') {
 startSocialPostScheduler();
 startDeletionScheduler();
 startInstagramWorker();
+startCommentDmLiveEngine();
 
 // Initialize BullMQ broadcast worker in inline mode (for single-process hosts like Render)
 if (process.env.DISABLE_INLINE_WORKERS !== 'true') {

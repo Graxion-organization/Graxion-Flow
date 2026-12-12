@@ -7,41 +7,14 @@ const AppError = require('../utils/AppError');
 const logger = require('../utils/logger');
 const { emitToUser } = require('../utils/socket');
 
+const {
+  composeDmBody,
+  sanitizeHttpUrl,
+  ensurePageWebhookSubscribed,
+  syncAutomationComments,
+} = require('../services/commentDmEngine');
+
 const escapeRegex = (str) => String(str).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-
-const sanitizeHttpUrl = (raw) => {
-  if (!raw || typeof raw !== 'string') return '';
-  const trimmed = raw.trim();
-  if (!trimmed) return '';
-  try {
-    const parsed = new URL(trimmed);
-    if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
-      return parsed.toString();
-    }
-    return '';
-  } catch {
-    return '';
-  }
-};
-
-const composeDmBody = (automation) => {
-  let msg = (automation?.dmMessage || '').trim();
-  if (automation?.hasButton) {
-    const extraParts = [];
-    if (automation.buttonNextMessage && automation.buttonNextMessage.trim()) {
-      extraParts.push(automation.buttonNextMessage.trim());
-    }
-    const safeLink = sanitizeHttpUrl(automation.buttonNextLink);
-    if (safeLink) {
-      const label = (automation.buttonText || 'Open Link').trim();
-      extraParts.push(`${label}: ${safeLink}`);
-    }
-    if (extraParts.length > 0) {
-      msg = `${msg}\n\n${extraParts.join('\n')}`;
-    }
-  }
-  return msg;
-};
 
 exports.composeDmBody = composeDmBody;
 
@@ -288,6 +261,22 @@ exports.saveAutomation = async (req, res, next) => {
       });
     }
 
+    if (automation.isActive && platform === 'instagram') {
+      const autoPlain = automation.toObject();
+      setImmediate(async () => {
+        try {
+          const igAcc = await InstagramAccount.findOne({
+            _id: automation.accountId,
+            organization: req.organization._id,
+          }).select('+pageAccessToken');
+          if (igAcc) await ensurePageWebhookSubscribed(igAcc);
+          await syncAutomationComments(autoPlain, { lookbackHours: 48, retryNotStarted: true });
+        } catch (bgErr) {
+          logger.warn(`[saveAutomation] Background Comment-to-DM sync warning: ${bgErr.message}`);
+        }
+      });
+    }
+
     res.status(200).json({
       status: 'success',
       data: automation,
@@ -313,12 +302,94 @@ exports.toggleAutomation = async (req, res, next) => {
     automation.isActive = req.body.isActive !== undefined ? Boolean(req.body.isActive) : !automation.isActive;
     await automation.save();
 
+    let syncSummary = null;
+    if (automation.isActive && automation.platform === 'instagram') {
+      try {
+        const igAcc = await InstagramAccount.findOne({
+          _id: automation.accountId,
+          organization: req.organization._id,
+        }).select('+pageAccessToken');
+        if (igAcc) await ensurePageWebhookSubscribed(igAcc);
+        syncSummary = await syncAutomationComments(automation.toObject(), {
+          lookbackHours: 168,
+          retryNotStarted: true,
+        });
+      } catch (syncErr) {
+        logger.warn(`[toggleAutomation] Sync warning: ${syncErr.message}`);
+      }
+    }
+
     res.status(200).json({
       status: 'success',
       data: automation,
+      sync: syncSummary,
     });
   } catch (err) {
     logger.error('Error in toggleAutomation:', err);
+    next(err);
+  }
+};
+
+exports.startAllAndSync = async (req, res, next) => {
+  try {
+    const orgId = req.organization._id;
+    const { accountId } = req.body || {};
+
+    const query = {
+      organization: orgId,
+      platform: 'instagram',
+    };
+
+    if (accountId) {
+      if (!mongoose.Types.ObjectId.isValid(accountId)) {
+        return next(new AppError('Invalid account ID', 400));
+      }
+      const igAcc = await InstagramAccount.findOne({
+        _id: accountId,
+        organization: orgId,
+      }).select('+pageAccessToken');
+      if (!igAcc) {
+        return next(new AppError('Instagram account not found in this organization', 404));
+      }
+      await ensurePageWebhookSubscribed(igAcc);
+      query.accountId = igAcc._id;
+    }
+
+    // Activate any paused/not-started post automations
+    const updateRes = await PostAutomation.updateMany(
+      { ...query, isActive: { $ne: true } },
+      { $set: { isActive: true } }
+    );
+
+    const activeAutomations = await PostAutomation.find({ ...query, isActive: true }).lean();
+
+    const totals = {
+      activatedCount: updateRes.modifiedCount || 0,
+      totalActive: activeAutomations.length,
+      processed: 0,
+      sent: 0,
+      failed: 0,
+      skipped: 0,
+    };
+
+    for (const auto of activeAutomations) {
+      try {
+        const r = await syncAutomationComments(auto, { lookbackHours: 168, retryNotStarted: true });
+        totals.processed += r.processed;
+        totals.sent += r.sent;
+        totals.failed += r.failed;
+        totals.skipped += r.skipped;
+      } catch (syncErr) {
+        logger.warn(`[startAllAndSync] Sync failed for automation ${auto._id}: ${syncErr.message}`);
+      }
+    }
+
+    res.status(200).json({
+      status: 'success',
+      data: totals,
+    });
+  } catch (err) {
+    logger.error('Error in startAllAndSync:', err);
     next(err);
   }
 };

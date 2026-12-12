@@ -367,23 +367,24 @@ class InstagramService {
 
   async sendPrivateReply(commentId, text) {
     try {
-      const endpointId = 'me';
-      const chunks = InstagramService.splitMessage(text, 950);
-      let lastResponse = null;
-
-      for (const chunk of chunks) {
-        if (!chunk.trim()) continue;
-        
-        lastResponse = await axios.post(
-          `${this.baseUrl}/${endpointId}/messages`,
-          {
-            recipient: { comment_id: commentId },
-            message: { text: chunk }
-          },
-          { params: { access_token: this.accessToken } }
-        );
+      const endpointId = this.pageId || 'me';
+      const cleanText = String(text || '').trim().slice(0, 990);
+      if (!cleanText) {
+        throw new Error('Private reply message cannot be empty');
       }
-      return lastResponse.data;
+
+      const response = await axios.post(
+        `${this.baseUrl}/${endpointId}/messages`,
+        {
+          recipient: { comment_id: commentId },
+          message: { text: cleanText }
+        },
+        {
+          params: { access_token: this.accessToken },
+          timeout: 15000,
+        }
+      );
+      return response.data;
     } catch (error) {
       const errDetail = error.response?.data?.error?.message || error.message;
       logger.error(`Instagram sendPrivateReply error: ${errDetail}`);

@@ -16,7 +16,8 @@ import {
   MessageSquare,
   ListChecks,
   X,
-  AlertTriangle
+  AlertTriangle,
+  Zap
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { api } from '../../services/api';
@@ -108,6 +109,7 @@ export default function CommentDmTracker({
   const [debouncedSearch, setDebouncedSearch] = useState('');
 
   const [togglingId, setTogglingId] = useState(null);
+  const [startingAll, setStartingAll] = useState(false);
   const [deletingId, setDeletingId] = useState(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState(null);
   const [retryingLogId, setRetryingLogId] = useState(null);
@@ -194,7 +196,7 @@ export default function CommentDmTracker({
     fetchLogs();
   }, [fetchLogs, refreshNonce]);
 
-  // Live Socket.IO updates
+  // Live Socket.IO updates + 15s silent safety refresh while viewing this tab
   useEffect(() => {
     const socket = getSocket();
     const handleCommentDmUpdated = (payload) => {
@@ -203,18 +205,60 @@ export default function CommentDmTracker({
       fetchLogs(true);
     };
     socket.on('comment_dm_updated', handleCommentDmUpdated);
+
+    const interval = setInterval(() => {
+      if (!accountIdRef.current) return;
+      fetchAutomations(true);
+      fetchLogs(true);
+    }, 15000);
+
     return () => {
       socket.off('comment_dm_updated', handleCommentDmUpdated);
+      clearInterval(interval);
     };
   }, [fetchAutomations, fetchLogs]);
+
+  const handleStartAllAndSync = async () => {
+    if (!accountId) return;
+    setStartingAll(true);
+    try {
+      const res = await api.post('/post-automations/start-all', { accountId });
+      const data = res.data?.data || {};
+      const parts = [];
+      if (data.activatedCount > 0) parts.push(`${data.activatedCount} post started`);
+      if (data.sent > 0) parts.push(`${data.sent} DM sent`);
+      if (data.failed > 0) parts.push(`${data.failed} failed`);
+      toast.success(
+        parts.length > 0
+          ? `Comment-to-DM live! (${parts.join(', ')})`
+          : 'All Comment-to-DM automations are Active & synced!'
+      );
+      fetchAutomations(true);
+      fetchLogs(true);
+    } catch (err) {
+      toast.error(err.response?.data?.message || 'Failed to start & sync Comment-to-DM');
+    } finally {
+      setStartingAll(false);
+    }
+  };
 
   const handleToggleAutomation = async (auto) => {
     setTogglingId(auto._id);
     try {
       const nextActive = !auto.isActive;
-      await api.patch(`/post-automations/${auto._id}/toggle`, { isActive: nextActive });
-      toast.success(nextActive ? 'Comment-to-DM started for this post' : 'Comment-to-DM paused (Not Started)');
+      const res = await api.patch(`/post-automations/${auto._id}/toggle`, { isActive: nextActive });
+      const sync = res.data?.sync;
+      if (nextActive) {
+        toast.success(
+          sync?.sent > 0
+            ? `Started! ${sync.sent} pending comment(s) replied immediately.`
+            : 'Comment-to-DM started — ab har naye comment par instant reply jayega!'
+        );
+      } else {
+        toast.success('Comment-to-DM paused (Not Started)');
+      }
       fetchAutomations(true);
+      fetchLogs(true);
     } catch (err) {
       toast.error(err.response?.data?.message || 'Failed to update automation status');
     } finally {
@@ -367,6 +411,27 @@ export default function CommentDmTracker({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            {automations.length > 0 && (
+              <button
+                onClick={handleStartAllAndSync}
+                disabled={startingAll}
+                className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold text-white transition-all shadow-sm disabled:opacity-50 ${
+                  pausedPostsCount > 0 || summary.notStarted > 0
+                    ? 'bg-emerald-600 hover:bg-emerald-700'
+                    : 'bg-indigo-600 hover:bg-indigo-700'
+                }`}
+              >
+                {startingAll ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Zap className="w-3.5 h-3.5" />
+                )}
+                {pausedPostsCount > 0 || summary.notStarted > 0
+                  ? 'Start All & Reply Now'
+                  : 'Sync & Reply Now'}
+              </button>
+            )}
+
             {unconfiguredMedia.length > 0 && (
               <div className="flex items-center gap-1.5 bg-slate-50 dark:bg-black/30 p-1 rounded-xl border border-slate-200 dark:border-white/10">
                 <select
