@@ -17,15 +17,7 @@ import {
 } from 'lucide-react';
 import { useAuthStore, useBrandingStore } from '../store';
 import SecurityChallengeModal from '../components/auth/SecurityChallengeModal';
-import {
-  WhatsAppLogo,
-  InstagramLogo,
-  FacebookLogo,
-  TelegramLogo,
-  YouTubeLogo,
-  LinkedInLogo,
-  MetaLogo,
-} from '../components/common/BrandLogos';
+import { MetaLogo } from '../components/common/BrandLogos';
 import toast from 'react-hot-toast';
 
 /* ─── Background Effects (exported for AdminAuthPage compatibility) ─── */
@@ -192,21 +184,6 @@ export function AuthShell({ children, subtitle, title }) {
               <p className="mt-4 text-sm text-slate-600 dark:text-slate-400 leading-relaxed font-medium">
                 Unify WhatsApp Business, Instagram, Facebook, YouTube, LinkedIn, and Telegram with 24/7 AI replies and scheduling.
               </p>
-
-              {/* Official Real Channel Logos */}
-              <div className="mt-7">
-                <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-3">
-                  Officially Connected Channels
-                </p>
-                <div className="flex flex-wrap items-center gap-2.5">
-                  <WhatsAppLogo className="w-9 h-9 rounded-[10px] shadow-xs" />
-                  <InstagramLogo className="w-9 h-9 rounded-[10px] shadow-xs" />
-                  <FacebookLogo className="w-9 h-9 rounded-[10px] shadow-xs" />
-                  <TelegramLogo className="w-9 h-9 rounded-[10px] shadow-xs" />
-                  <YouTubeLogo className="w-9 h-9 rounded-[10px] shadow-xs" />
-                  <LinkedInLogo className="w-9 h-9 rounded-[10px] shadow-xs" />
-                </div>
-              </div>
             </div>
 
             <div className="relative z-10 space-y-5 mt-8">
@@ -256,16 +233,6 @@ export function AuthShell({ children, subtitle, title }) {
               {title}
             </h1>
             <p className="mt-1.5 text-sm text-slate-600 dark:text-slate-400 font-medium">{subtitle}</p>
-
-            {/* Mobile Channel Logos Strip */}
-            <div className="flex lg:hidden items-center gap-2 mt-4">
-              <WhatsAppLogo className="w-6 h-6 rounded-[6px]" />
-              <InstagramLogo className="w-6 h-6 rounded-[6px]" />
-              <FacebookLogo className="w-6 h-6 rounded-[6px]" />
-              <TelegramLogo className="w-6 h-6 rounded-[6px]" />
-              <YouTubeLogo className="w-6 h-6 rounded-[6px]" />
-              <LinkedInLogo className="w-6 h-6 rounded-[6px]" />
-            </div>
 
             <div className="mt-6">{children}</div>
 
