@@ -1,10 +1,11 @@
 /* Graxion Flow Service Worker — App Shell Caching & Offline Resilience */
-const CACHE_NAME = 'graxion-flow-shell-v2';
+const CACHE_NAME = 'graxion-flow-shell-v3';
 const STATIC_ASSETS = [
   '/',
   '/index.html',
   '/manifest.json',
-  '/icon.svg',
+  '/favicon.png',
+  '/favicon.ico',
   '/pwa-192x192.png',
   '/pwa-512x512.png',
   '/apple-touch-icon.png',
