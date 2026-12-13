@@ -2,32 +2,19 @@ import React, { useState, useEffect, useMemo } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { Link, useNavigate } from "react-router-dom";
 import {
-  MessageSquare,
-  Home as HomeIcon,
   Bot,
   Zap,
   BarChart3,
-  Shield,
   Workflow,
   Menu,
   X,
   ArrowRight,
   Globe,
-  Users,
-  Send,
   Sparkles,
   CheckCircle2,
   Star,
-  Phone,
-  Mail,
   MapPin,
-  Instagram,
-  Youtube,
-  Facebook,
-  Linkedin,
-  MessageCircle,
   CalendarDays,
-  LayoutDashboard,
   BadgeCheck,
   Play,
   Layers,
@@ -35,18 +22,25 @@ import {
   ChevronDown,
   TrendingUp,
   ArrowUpRight,
-  Activity,
   Sun,
   Moon,
   ShieldCheck,
-  Lock,
   Inbox,
-  Clock,
   Quote,
-  Twitter,
 } from "lucide-react";
 import { useAuthStore, useBrandingStore } from "../store";
 import PWAInstallButton from "../components/common/PWAInstallButton";
+import FooterSocialIcons from "../components/common/FooterSocialIcons";
+import {
+  WhatsAppLogo,
+  InstagramLogo,
+  FacebookLogo,
+  TelegramLogo,
+  YouTubeLogo,
+  LinkedInLogo,
+  MetaLogo,
+  BrandLogo,
+} from "../components/common/BrandLogos";
 
 /* ─────────────────────────────────────────────────────────
    Premium Light Theme Tokens (Self-contained)
@@ -97,19 +91,19 @@ const GlobalStyles = () => (
       color: transparent;
     }
 
-    .glass-nav {
-      background: rgba(255, 255, 255, 0.65);
-      backdrop-filter: blur(24px);
-      -webkit-backdrop-filter: blur(24px);
-      border-bottom: 1px solid rgba(255,255,255,0.4);
-    }
-
     .premium-glass-card {
-      background: linear-gradient(145deg, rgba(255,255,255,0.95) 0%, rgba(255,255,255,0.7) 100%);
+      background: linear-gradient(145deg, rgba(255,255,255,0.97) 0%, rgba(248,250,252,0.92) 100%);
       backdrop-filter: blur(20px);
       -webkit-backdrop-filter: blur(20px);
-      border: 1px solid rgba(255,255,255,0.8);
-      box-shadow: 0 30px 60px -12px rgba(15,23,42,0.08), 0 0 0 1px rgba(255,255,255,0.6) inset;
+      border: 1px solid rgba(226,232,240,0.95);
+      box-shadow: 0 28px 60px -16px rgba(15,23,42,0.12), 0 0 0 1px rgba(255,255,255,0.75) inset;
+    }
+
+    .dark .premium-glass-card,
+    [data-theme='dark'] .premium-glass-card {
+      background: linear-gradient(145deg, rgba(15,23,42,0.94) 0%, rgba(8,13,26,0.96) 100%);
+      border: 1px solid rgba(51,65,85,0.7);
+      box-shadow: 0 30px 70px -15px rgba(0,0,0,0.65), 0 0 0 1px rgba(148,163,184,0.08) inset;
     }
 
     html { scroll-behavior: smooth; scroll-padding-top: 96px; }
@@ -291,6 +285,7 @@ export default function Home() {
   const [openFaq, setOpenFaq] = useState(0);
   const [activeSection, setActiveSection] = useState("");
   const [activePreviewTab, setActivePreviewTab] = useState("whatsapp");
+  const [activeInboxIdx, setActiveInboxIdx] = useState(0);
   const [activeWorkflowStep, setActiveWorkflowStep] = useState(0);
 
   const brandName = "Graxion Flow";
@@ -309,13 +304,10 @@ export default function Home() {
     [branding],
   );
   const logoUrl =
+    branding?.branding_logo_url ||
     "https://res.cloudinary.com/dh6uiegxw/image/upload/v1784957805/social_hub/qth6s6bzkoawy0q1qprl.png";
 
   const address = useMemo(() => branding?.branding_address || "", [branding]);
-  const socialTwitter = useMemo(() => branding?.branding_social_twitter || "", [branding]);
-  const socialLinkedin = useMemo(() => branding?.branding_social_linkedin || "", [branding]);
-  const socialInstagram = useMemo(() => branding?.branding_social_instagram || "", [branding]);
-  const socialYoutube = useMemo(() => branding?.branding_social_youtube || "", [branding]);
 
   const testimonials = [
     {
@@ -375,44 +367,44 @@ export default function Home() {
     {
       name: "WhatsApp Business",
       desc: "Official Cloud API inbox, AI auto-replies, stickers, voice notes & template broadcasts.",
-      icon: MessageCircle,
-      color: "bg-emerald-50 text-emerald-600 border-emerald-100",
+      icon: WhatsAppLogo,
       badge: "Official Cloud API",
+      metaPowered: true,
     },
     {
       name: "Instagram",
       desc: "Auto-DM from Reel comments, story replies, and visual post scheduling.",
-      icon: Instagram,
-      color: "bg-pink-50 text-pink-600 border-pink-100",
+      icon: InstagramLogo,
       badge: "Meta Graph API",
+      metaPowered: true,
     },
     {
       name: "Facebook",
       desc: "Centralized Messenger conversations, page publishing & comment management.",
-      icon: Facebook,
-      color: "bg-blue-50 text-blue-600 border-blue-100",
+      icon: FacebookLogo,
       badge: "Pages & Messenger",
+      metaPowered: true,
     },
     {
       name: "Telegram",
       desc: "Instant bot automation, customer support threads & channel broadcasts.",
-      icon: Send,
-      color: "bg-sky-50 text-sky-600 border-sky-100",
+      icon: TelegramLogo,
       badge: "Bot & Channel API",
+      metaPowered: false,
     },
     {
       name: "YouTube",
       desc: "Schedule Shorts & video releases with unified engagement analytics.",
-      icon: Youtube,
-      color: "bg-red-50 text-red-600 border-red-100",
+      icon: YouTubeLogo,
       badge: "YouTube Data API",
+      metaPowered: false,
     },
     {
       name: "LinkedIn",
       desc: "Company page & executive content scheduling with team approval workflows.",
-      icon: Linkedin,
-      color: "bg-indigo-50 text-indigo-600 border-indigo-100",
+      icon: LinkedInLogo,
       badge: "Marketing API",
+      metaPowered: false,
     },
   ];
 
@@ -520,32 +512,32 @@ export default function Home() {
   };
 
   return (
-    <div className="gflow-sans min-h-screen bg-[#F8FAFC] dark:bg-[#080C15] text-slate-900 dark:text-slate-100 selection:bg-blue-100 selection:text-blue-900 overflow-x-hidden">
+    <div className="gflow-sans min-h-screen bg-[#F8FAFC] dark:bg-[#080C15] text-slate-900 dark:text-slate-100 selection:bg-blue-100 selection:text-blue-900 overflow-x-clip">
       <GlobalStyles />
 
       {/* ─── HEADER / NAVBAR ─── */}
       <header
-        className={`fixed top-0 left-0 right-0 z-50 transition-all duration-300 ${
+        className={`fixed top-0 left-0 right-0 z-50 bg-white/95 dark:bg-[#0B0F19]/95 backdrop-blur-xl border-b transition-all duration-200 ${
           isScrolled
-            ? "glass-nav dark:bg-[#0B0F19]/85 border-b border-slate-200/80 dark:border-slate-800/80 py-3 shadow-xs"
-            : "bg-transparent py-5"
+            ? "border-slate-200/90 dark:border-slate-800 shadow-sm shadow-slate-900/5"
+            : "border-slate-200/60 dark:border-slate-800/60"
         }`}
       >
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex items-center justify-between">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-3">
           {/* Brand */}
-          <Link to="/" className="flex items-center gap-2.5 group">
+          <Link to="/" className="flex items-center gap-2.5 group shrink-0">
             <img
               src={logoUrl}
               alt={brandName}
-              className="h-8 w-auto group-hover:scale-105 transition-transform"
+              className="h-8 w-auto max-w-[140px] object-contain shrink-0 group-hover:scale-105 transition-transform"
             />
-            <span className="text-xl font-extrabold tracking-tight text-slate-900 dark:text-white">
+            <span className="text-lg sm:text-xl font-extrabold tracking-tight text-slate-900 dark:text-white whitespace-nowrap">
               {brandName}
             </span>
           </Link>
 
-          {/* Center Pill Nav */}
-          <nav className="hidden md:flex items-center gap-7 bg-white/75 dark:bg-slate-900/65 backdrop-blur-md px-6 py-2 rounded-full border border-slate-200/80 dark:border-slate-800 shadow-xs">
+          {/* Desktop Center Nav */}
+          <nav className="hidden md:flex items-center gap-1 bg-slate-100/80 dark:bg-slate-900/80 px-2 py-1.5 rounded-full border border-slate-200/70 dark:border-slate-800">
             {[
               { name: "Features", href: "#features", id: "features" },
               { name: "Workflow", href: "#workflow", id: "workflow" },
@@ -555,10 +547,10 @@ export default function Home() {
               <a
                 key={item.id}
                 href={item.href}
-                className={`text-[13px] font-semibold transition-colors ${
+                className={`px-3.5 py-1 rounded-full text-[13px] font-semibold transition-colors ${
                   activeSection === item.id
-                    ? "text-blue-600 dark:text-blue-400"
-                    : "text-slate-600 dark:text-slate-300 hover:text-blue-600 dark:hover:text-blue-400"
+                    ? "bg-white dark:bg-slate-800 text-blue-600 dark:text-blue-400 shadow-xs"
+                    : "text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white"
                 }`}
               >
                 {item.name}
@@ -566,62 +558,68 @@ export default function Home() {
             ))}
             <Link
               to="/pricing"
-              className="text-[13px] font-semibold text-slate-600 dark:text-slate-300 hover:text-blue-600 dark:hover:text-blue-400 transition-colors"
+              className="px-3.5 py-1 rounded-full text-[13px] font-semibold text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white transition-colors"
             >
               Pricing
             </Link>
           </nav>
 
           {/* Desktop Right Controls */}
-          <div className="hidden md:flex items-center gap-3">
+          <div className="hidden md:flex items-center gap-2.5 shrink-0">
             <PWAInstallButton variant="pill" />
             <button
               onClick={toggleTheme}
               type="button"
               aria-label="Toggle theme"
-              className="p-2 rounded-full border border-slate-200 dark:border-slate-800 bg-white/80 dark:bg-slate-900/80 text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 transition-all shadow-xs"
+              className="w-9 h-9 rounded-full border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-center transition-colors"
               title={theme === "dark" ? "Switch to light mode" : "Switch to dark mode"}
             >
               {theme === "dark" ? (
-                <Sun className="h-4.5 w-4.5 text-amber-400" />
+                <Sun className="h-4 w-4 text-amber-400" />
               ) : (
-                <Moon className="h-4.5 w-4.5 text-slate-600" />
+                <Moon className="h-4 w-4 text-slate-600" />
               )}
             </button>
 
             {!isAuthenticated && (
               <button
                 onClick={() => goAuth("/login")}
-                className="px-4 py-2 text-[14px] font-bold text-slate-700 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white transition-colors"
+                className="px-3.5 py-2 text-[14px] font-bold text-slate-700 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white transition-colors"
               >
                 Log in
               </button>
             )}
             <button
               onClick={() => goAuth("/register")}
-              className="px-5 py-2.5 text-[14px] font-bold rounded-full text-white bg-slate-900 dark:bg-blue-600 hover:bg-blue-600 dark:hover:bg-blue-500 shadow-md shadow-slate-900/10 dark:shadow-blue-600/20 transition-all duration-300 active:scale-95"
+              className="px-5 py-2 text-[14px] font-bold rounded-full text-white bg-slate-900 dark:bg-blue-600 hover:bg-blue-600 dark:hover:bg-blue-500 shadow-sm transition-all active:scale-95"
             >
               {isAuthenticated ? "Dashboard" : "Get Started"}
             </button>
           </div>
 
           {/* Mobile Controls */}
-          <div className="flex md:hidden items-center gap-2">
+          <div className="flex md:hidden items-center gap-2 shrink-0">
             <PWAInstallButton variant="mobile-icon" isDark={theme === "dark"} />
+            <button
+              onClick={() => goAuth("/register")}
+              className="px-3.5 h-9 text-xs font-bold rounded-full text-white bg-blue-600 hover:bg-blue-700 shadow-xs transition-colors active:scale-95"
+            >
+              {isAuthenticated ? "Dashboard" : "Start"}
+            </button>
             <button
               onClick={toggleTheme}
               type="button"
               aria-label="Toggle theme"
-              className="p-2 rounded-full border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 shadow-xs"
+              className="w-9 h-9 rounded-full border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900 text-slate-600 dark:text-slate-300 flex items-center justify-center"
             >
               {theme === "dark" ? <Sun className="h-4 w-4 text-amber-400" /> : <Moon className="h-4 w-4 text-slate-600" />}
             </button>
             <button
-              className="p-2 text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-900 rounded-full shadow-xs border border-slate-200 dark:border-slate-800"
+              className="w-9 h-9 rounded-full border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900 text-slate-700 dark:text-slate-200 flex items-center justify-center"
               onClick={() => setMobileMenuOpen(true)}
               aria-label="Open menu"
             >
-              <Menu className="h-5 w-5" />
+              <Menu className="h-4.5 w-4.5" />
             </button>
           </div>
         </div>
@@ -638,8 +636,8 @@ export default function Home() {
           >
             <div className="flex justify-between items-center p-5 border-b border-slate-100 dark:border-slate-800">
               <div className="flex items-center gap-2.5">
-                <img src={logoUrl} alt={brandName} className="h-7 w-auto" />
-                <span className="text-lg font-bold text-slate-900 dark:text-white">{brandName}</span>
+                <img src={logoUrl} alt={brandName} className="h-8 w-auto max-w-[140px] object-contain shrink-0" />
+                <span className="text-lg font-extrabold tracking-tight text-slate-900 dark:text-white whitespace-nowrap">{brandName}</span>
               </div>
               <button
                 onClick={() => setMobileMenuOpen(false)}
@@ -779,7 +777,7 @@ export default function Home() {
                 <CheckCircle2 className="w-4 h-4 text-emerald-500" /> No credit card required
               </span>
               <span className="inline-flex items-center gap-1.5">
-                <CheckCircle2 className="w-4 h-4 text-emerald-500" /> Official Meta Cloud API
+                <MetaLogo className="w-5 h-3.5" /> Official Meta Cloud API
               </span>
               <span className="inline-flex items-center gap-1.5">
                 <CheckCircle2 className="w-4 h-4 text-emerald-500" /> Go live in 10 minutes
@@ -794,33 +792,35 @@ export default function Home() {
             transition={{ duration: 0.7, delay: 0.15, ease: [0.16, 1, 0.3, 1] }}
             className="mt-14 sm:mt-16 max-w-5xl mx-auto"
           >
-            <div className="premium-glass-card dark:bg-slate-900/90 dark:border-slate-800 rounded-3xl p-4 sm:p-6">
+            <div className="premium-glass-card rounded-3xl p-4 sm:p-6">
               {/* Top Browser / App Bar */}
-              <div className="flex flex-wrap items-center justify-between gap-3 pb-4 mb-5 border-b border-slate-200/70 dark:border-slate-800">
+              <div className="flex flex-wrap items-center justify-between gap-3 pb-4 mb-5 border-b border-slate-200/80 dark:border-slate-800/90">
                 <div className="flex items-center gap-2">
-                  <span className="w-3 h-3 rounded-full bg-red-400" />
+                  <span className="w-3 h-3 rounded-full bg-rose-400" />
                   <span className="w-3 h-3 rounded-full bg-amber-400" />
                   <span className="w-3 h-3 rounded-full bg-emerald-400" />
-                  <span className="ml-2 text-xs font-bold text-slate-500 dark:text-slate-400">
+                  <span className="ml-2 text-xs font-semibold text-slate-500 dark:text-slate-400 bg-slate-100/90 dark:bg-slate-800/80 px-2.5 py-1 rounded-md border border-slate-200/70 dark:border-slate-700/70">
                     flow.graxion.in / workspace
                   </span>
                 </div>
 
-                <div className="flex items-center gap-1.5 bg-slate-100 dark:bg-slate-800 p-1 rounded-full">
+                <div className="flex items-center gap-1 bg-slate-100 dark:bg-slate-800/90 p-1 rounded-full border border-slate-200/70 dark:border-slate-700/70">
                   {[
-                    { id: "whatsapp", label: "WhatsApp AI" },
+                    { id: "whatsapp", label: "WhatsApp AI", showLogo: true },
                     { id: "scheduler", label: "Scheduler" },
                     { id: "analytics", label: "Analytics" },
                   ].map((tab) => (
                     <button
                       key={tab.id}
+                      type="button"
                       onClick={() => setActivePreviewTab(tab.id)}
-                      className={`px-3.5 py-1.5 rounded-full text-xs font-bold transition-all ${
+                      className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-bold transition-all ${
                         activePreviewTab === tab.id
-                          ? "bg-white dark:bg-slate-900 text-blue-600 shadow-xs"
-                          : "text-slate-600 dark:text-slate-400 hover:text-slate-900"
+                          ? "bg-white dark:bg-slate-900 text-blue-600 dark:text-blue-400 shadow-xs"
+                          : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white"
                       }`}
                     >
+                      {tab.showLogo && <WhatsAppLogo className="w-3.5 h-3.5 rounded-[4px]" />}
                       {tab.label}
                     </button>
                   ))}
@@ -828,93 +828,231 @@ export default function Home() {
               </div>
 
               {/* Preview Body */}
-              {activePreviewTab === "whatsapp" && (
-                <div className="grid grid-cols-1 md:grid-cols-12 gap-5">
-                  <div className="md:col-span-5 bg-slate-50 dark:bg-slate-950/60 rounded-2xl p-4 border border-slate-100 dark:border-slate-800 space-y-2.5">
-                    <div className="flex items-center justify-between text-xs font-bold text-slate-500 mb-2">
-                      <span>ACTIVE INBOX</span>
-                      <span className="text-emerald-600">Live Sync</span>
-                    </div>
-                    {[
-                      { name: "Priya Sharma", ch: "WhatsApp", msg: "Sent a voice note + product photo", time: "Just now", active: true },
-                      { name: "Rohan Verma", ch: "Instagram", msg: "Commented 'PRICE' on Reel", time: "2m ago", active: false },
-                      { name: "Kiran Traders", ch: "Telegram", msg: "Shared wholesale order sheet", time: "8m ago", active: false },
-                    ].map((row) => (
-                      <div
-                        key={row.name}
-                        className={`p-3 rounded-xl border text-left ${
-                          row.active
-                            ? "bg-white dark:bg-slate-900 border-blue-200 dark:border-blue-500/40 shadow-xs"
-                            : "bg-white/60 dark:bg-slate-900/40 border-slate-100 dark:border-slate-800"
-                        }`}
-                      >
-                        <div className="flex items-center justify-between">
-                          <span className="text-xs font-bold text-slate-900 dark:text-white">{row.name}</span>
-                          <span className="text-[10px] font-semibold text-slate-400">{row.time}</span>
-                        </div>
-                        <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 truncate">{row.msg}</p>
-                        <span className="inline-block mt-1.5 text-[10px] font-bold text-blue-600 bg-blue-50 dark:bg-blue-950/50 px-2 py-0.5 rounded-full">
-                          {row.ch}
+              {activePreviewTab === "whatsapp" && (() => {
+                const inboxThreads = [
+                  {
+                    name: "Priya Sharma",
+                    initials: "PS",
+                    ch: "WhatsApp",
+                    chLabel: "WhatsApp Business · AI Active",
+                    msg: "Sent a voice note + product photo",
+                    time: "Just now",
+                    replySpeed: "Reply in 1.2s",
+                    avatarBg: "bg-gradient-to-br from-emerald-500 to-teal-600 text-white shadow-emerald-500/25",
+                    badgeCls: "text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-500/15 border-emerald-200/80 dark:border-emerald-500/30",
+                    dotCls: "bg-emerald-500",
+                    customerMsg: "Hi! Do you have this ceramic set in stock for Pune delivery before Friday?",
+                    aiMsg: "Hi Priya! Yes, it's in stock and delivers to Pune within 48 hours with free shipping. Shall I send your checkout link?",
+                    aiTag: "Stock Verified · Checkout Ready",
+                  },
+                  {
+                    name: "Rohan Verma",
+                    initials: "RV",
+                    ch: "Instagram",
+                    chLabel: "Instagram DM · Comment-to-DM",
+                    msg: "Commented 'PRICE' on Reel",
+                    time: "2m ago",
+                    replySpeed: "Auto-DM in 0.9s",
+                    avatarBg: "bg-gradient-to-br from-pink-500 via-rose-500 to-amber-500 text-white shadow-pink-500/25",
+                    badgeCls: "text-pink-700 dark:text-pink-300 bg-pink-50 dark:bg-pink-500/15 border-pink-200/80 dark:border-pink-500/30",
+                    dotCls: "bg-pink-500",
+                    customerMsg: "Commented 'PRICE' on your Ceramic Dinnerware Reel",
+                    aiMsg: "Hey Rohan! Thanks for commenting. The 12-piece ceramic set is ₹2,499 (15% off today). Tap below to view photos & order!",
+                    aiTag: "Reel Trigger Matched · Link Sent",
+                  },
+                  {
+                    name: "Kiran Traders",
+                    initials: "KT",
+                    ch: "Telegram",
+                    chLabel: "Telegram Bot · Wholesale AI",
+                    msg: "Shared wholesale order sheet",
+                    time: "8m ago",
+                    replySpeed: "Reply in 1.4s",
+                    avatarBg: "bg-gradient-to-br from-sky-500 to-blue-600 text-white shadow-sky-500/25",
+                    badgeCls: "text-sky-700 dark:text-sky-300 bg-sky-50 dark:bg-sky-500/15 border-sky-200/80 dark:border-sky-500/30",
+                    dotCls: "bg-sky-500",
+                    customerMsg: "Uploaded bulk_order_oct.xlsx — Need GST invoice for 120 units to Surat.",
+                    aiMsg: "Received your 120-unit sheet! Total with 18% GST & bulk tier discount is ₹1,84,200. Proforma invoice is attached & ready.",
+                    aiTag: "Sheet Parsed · GST Quote Sent",
+                  },
+                ];
+                const current = inboxThreads[activeInboxIdx] || inboxThreads[0];
+
+                return (
+                  <div className="grid grid-cols-1 md:grid-cols-12 gap-4 sm:gap-5">
+                    {/* Left Column: Active Inbox List */}
+                    <div className="md:col-span-5 bg-slate-100/80 dark:bg-slate-900/70 rounded-2xl p-3.5 sm:p-4 border border-slate-200/80 dark:border-slate-800 space-y-2.5">
+                      <div className="flex items-center justify-between px-1 pb-1">
+                        <span className="text-[11px] font-extrabold tracking-wider uppercase text-slate-500 dark:text-slate-400">
+                          ACTIVE INBOX
+                        </span>
+                        <span className="inline-flex items-center gap-1.5 text-[11px] font-bold text-emerald-700 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-500/15 border border-emerald-200/70 dark:border-emerald-500/25 px-2.5 py-0.5 rounded-full">
+                          <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                          Live Sync
                         </span>
                       </div>
-                    ))}
-                  </div>
 
-                  <div className="md:col-span-7 bg-white dark:bg-slate-950/80 rounded-2xl p-5 border border-slate-100 dark:border-slate-800 flex flex-col justify-between space-y-4">
-                    <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-3">
-                      <div className="flex items-center gap-2.5">
-                        <div className="w-8 h-8 rounded-full bg-blue-100 text-blue-700 font-bold text-xs flex items-center justify-center">
-                          PS
+                      {inboxThreads.map((row, idx) => {
+                        const isSelected = idx === activeInboxIdx;
+                        return (
+                          <button
+                            key={row.name}
+                            type="button"
+                            onClick={() => setActiveInboxIdx(idx)}
+                            className={`w-full p-3 rounded-xl border text-left transition-all duration-200 ${
+                              isSelected
+                                ? "bg-white dark:bg-slate-800/95 border-blue-300 dark:border-blue-500/50 shadow-sm ring-1 ring-blue-500/15 dark:ring-blue-400/20"
+                                : "bg-white/75 dark:bg-slate-900/50 border-slate-200/70 dark:border-slate-800/90 hover:bg-white dark:hover:bg-slate-800/60 hover:border-slate-300 dark:hover:border-slate-700"
+                            }`}
+                          >
+                            <div className="flex items-start gap-2.5">
+                              <div className={`w-8 h-8 rounded-full flex items-center justify-center text-[11px] font-extrabold shrink-0 shadow-sm ${row.avatarBg}`}>
+                                {row.initials}
+                              </div>
+                              <div className="min-w-0 flex-1">
+                                <div className="flex items-center justify-between gap-2">
+                                  <span className="text-xs font-bold text-slate-900 dark:text-white truncate">
+                                    {row.name}
+                                  </span>
+                                  <span className="text-[10px] font-semibold text-slate-400 dark:text-slate-500 shrink-0">
+                                    {row.time}
+                                  </span>
+                                </div>
+                                <p className="text-[11.5px] text-slate-600 dark:text-slate-400 mt-0.5 truncate">
+                                  {row.msg}
+                                </p>
+                                <div className="mt-2 flex items-center justify-between">
+                                  <span className={`inline-flex items-center gap-1.5 text-[10px] font-bold pl-1.5 pr-2 py-0.5 rounded-full border ${row.badgeCls}`}>
+                                    <BrandLogo name={row.ch} className="w-3.5 h-3.5 rounded-[4px]" />
+                                    {row.ch}
+                                  </span>
+                                  {isSelected && (
+                                    <span className="text-[10px] font-bold text-blue-600 dark:text-blue-400">
+                                      Viewing →
+                                    </span>
+                                  )}
+                                </div>
+                              </div>
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    {/* Right Column: Live Conversation + KPI Strip */}
+                    <div className="md:col-span-7 bg-white dark:bg-slate-900/90 rounded-2xl p-4 sm:p-5 border border-slate-200/80 dark:border-slate-800 shadow-xs flex flex-col justify-between space-y-4">
+                      {/* Thread Header */}
+                      <div className="flex items-center justify-between gap-2 border-b border-slate-100 dark:border-slate-800 pb-3.5">
+                        <div className="flex items-center gap-3 min-w-0">
+                          <div className="relative shrink-0">
+                            <div className={`w-9 h-9 rounded-full font-extrabold text-xs flex items-center justify-center shadow-sm ${current.avatarBg}`}>
+                              {current.initials}
+                            </div>
+                            <span className="absolute -bottom-1 -right-1 rounded-[5px] ring-2 ring-white dark:ring-slate-900 overflow-hidden shadow-xs">
+                              <BrandLogo name={current.ch} className="w-4 h-4" />
+                            </span>
+                          </div>
+                          <div className="min-w-0">
+                            <p className="text-sm font-extrabold text-slate-900 dark:text-white truncate">
+                              {current.name}
+                            </p>
+                            <p className="text-[11px] text-emerald-600 dark:text-emerald-400 font-semibold truncate">
+                              {current.chLabel}
+                            </p>
+                          </div>
                         </div>
-                        <div>
-                          <p className="text-xs font-bold text-slate-900 dark:text-white">Priya Sharma</p>
-                          <p className="text-[11px] text-emerald-600 font-semibold">WhatsApp Business · AI Active</p>
+                        <span className="inline-flex items-center gap-1 text-[11px] font-bold px-2.5 py-1 rounded-full bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-200/80 dark:border-emerald-500/30 shrink-0">
+                          <Zap className="w-3 h-3" />
+                          {current.replySpeed}
+                        </span>
+                      </div>
+
+                      {/* Chat Messages */}
+                      <div className="space-y-3 text-xs sm:text-[13px] leading-relaxed">
+                        <div className="max-w-[88%] bg-slate-100 dark:bg-slate-800/90 text-slate-800 dark:text-slate-100 border border-slate-200/70 dark:border-slate-700/70 rounded-2xl rounded-tl-sm px-4 py-3 text-left">
+                          <p>{current.customerMsg}</p>
+                          <span className="block mt-1.5 text-[10px] font-semibold text-slate-400 dark:text-slate-500">
+                            Customer · {current.time}
+                          </span>
+                        </div>
+
+                        <div className="max-w-[88%] ml-auto bg-gradient-to-br from-blue-600 to-indigo-600 dark:from-blue-600 dark:to-indigo-500 text-white rounded-2xl rounded-tr-sm px-4 py-3 shadow-md shadow-blue-600/20 text-left">
+                          <div className="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-blue-100 mb-1">
+                            <Sparkles className="w-3 h-3" /> Graxion AI
+                          </div>
+                          <p className="text-white/95">{current.aiMsg}</p>
+                          <div className="mt-2 pt-2 border-t border-white/15 flex items-center justify-between gap-2 text-[10px] font-semibold text-blue-100">
+                            <span>{current.aiTag}</span>
+                            <span>Delivered ✓✓</span>
+                          </div>
                         </div>
                       </div>
-                      <span className="text-[11px] font-bold px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700">
-                        Reply in 1.2s
-                      </span>
-                    </div>
 
-                    <div className="space-y-3 text-xs">
-                      <div className="max-w-[85%] bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-200 rounded-2xl rounded-tl-sm p-3.5">
-                        Hi! Do you have this ceramic set in stock for Pune delivery before Friday?
-                      </div>
-                      <div className="max-w-[85%] ml-auto bg-blue-600 text-white rounded-2xl rounded-tr-sm p-3.5 shadow-sm">
-                        Hi Priya! Yes, it&apos;s in stock and delivers to Pune within 48 hours with free shipping. Shall I send your checkout link?
-                      </div>
-                    </div>
-
-                    <div className="grid grid-cols-3 gap-3 pt-2 border-t border-slate-100 dark:border-slate-800 text-center">
-                      <div className="bg-slate-50 dark:bg-slate-900 rounded-xl p-2.5">
-                        <p className="text-sm font-extrabold text-slate-900 dark:text-white">98.4%</p>
-                        <p className="text-[10px] font-semibold text-slate-500">AI Resolution</p>
-                      </div>
-                      <div className="bg-slate-50 dark:bg-slate-900 rounded-xl p-2.5">
-                        <p className="text-sm font-extrabold text-blue-600">1.2s</p>
-                        <p className="text-[10px] font-semibold text-slate-500">Avg. Reply</p>
-                      </div>
-                      <div className="bg-slate-50 dark:bg-slate-900 rounded-xl p-2.5">
-                        <p className="text-sm font-extrabold text-emerald-600">24/7</p>
-                        <p className="text-[10px] font-semibold text-slate-500">Coverage</p>
+                      {/* KPI Metrics Footer */}
+                      <div className="grid grid-cols-3 gap-2.5 sm:gap-3 pt-3 border-t border-slate-100 dark:border-slate-800 text-center">
+                        <div className="bg-slate-50 dark:bg-slate-800/70 border border-slate-200/70 dark:border-slate-700/60 rounded-xl p-2.5 sm:p-3">
+                          <p className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-white">98.4%</p>
+                          <p className="text-[10px] sm:text-[11px] font-semibold text-slate-500 dark:text-slate-400 mt-0.5">
+                            AI Resolution
+                          </p>
+                        </div>
+                        <div className="bg-blue-50/70 dark:bg-blue-500/10 border border-blue-200/70 dark:border-blue-500/25 rounded-xl p-2.5 sm:p-3">
+                          <p className="text-sm sm:text-base font-extrabold text-blue-600 dark:text-blue-400">1.2s</p>
+                          <p className="text-[10px] sm:text-[11px] font-semibold text-slate-500 dark:text-slate-400 mt-0.5">
+                            Avg. Reply
+                          </p>
+                        </div>
+                        <div className="bg-emerald-50/70 dark:bg-emerald-500/10 border border-emerald-200/70 dark:border-emerald-500/25 rounded-xl p-2.5 sm:p-3">
+                          <p className="text-sm sm:text-base font-extrabold text-emerald-600 dark:text-emerald-400">24/7</p>
+                          <p className="text-[10px] sm:text-[11px] font-semibold text-slate-500 dark:text-slate-400 mt-0.5">
+                            Coverage
+                          </p>
+                        </div>
                       </div>
                     </div>
                   </div>
-                </div>
-              )}
+                );
+              })()}
 
               {activePreviewTab === "scheduler" && (
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 text-left">
                   {[
-                    { day: "Monday · 10:00 AM", channel: "Instagram Reel", title: "Summer Collection Launch", stat: "Auto-DM Enabled" },
-                    { day: "Wednesday · 2:30 PM", channel: "WhatsApp Broadcast", title: "VIP Restock Alert (4,200 contacts)", stat: "Meta Approved" },
-                    { day: "Friday · 6:00 PM", channel: "YouTube + LinkedIn", title: "Behind the Scenes Founder Story", stat: "Cross-Post Ready" },
+                    {
+                      day: "Monday · 10:00 AM",
+                      channel: "Instagram Reel",
+                      logos: ["instagram"],
+                      title: "Summer Collection Launch",
+                      stat: "Auto-DM Enabled",
+                    },
+                    {
+                      day: "Wednesday · 2:30 PM",
+                      channel: "WhatsApp Broadcast",
+                      logos: ["whatsapp"],
+                      title: "VIP Restock Alert (4,200 contacts)",
+                      stat: "Meta Approved",
+                      showMeta: true,
+                    },
+                    {
+                      day: "Friday · 6:00 PM",
+                      channel: "YouTube + LinkedIn",
+                      logos: ["youtube", "linkedin"],
+                      title: "Behind the Scenes Founder Story",
+                      stat: "Cross-Post Ready",
+                    },
                   ].map((item) => (
-                    <div key={item.title} className="bg-slate-50 dark:bg-slate-950/60 border border-slate-100 dark:border-slate-800 rounded-2xl p-4 space-y-2">
-                      <span className="text-[11px] font-bold text-blue-600">{item.day}</span>
+                    <div key={item.title} className="bg-slate-50 dark:bg-slate-900/80 border border-slate-200/80 dark:border-slate-800 rounded-2xl p-4 space-y-2.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[11px] font-bold text-blue-600 dark:text-blue-400">{item.day}</span>
+                        <div className="flex items-center gap-1">
+                          {item.logos.map((logoKey) => (
+                            <BrandLogo key={logoKey} name={logoKey} className="w-5 h-5 rounded-[6px] shadow-xs" />
+                          ))}
+                        </div>
+                      </div>
                       <h4 className="text-sm font-extrabold text-slate-900 dark:text-white">{item.title}</h4>
-                      <p className="text-xs font-semibold text-slate-500">{item.channel}</p>
-                      <span className="inline-block text-[10px] font-bold px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700">
+                      <p className="text-xs font-semibold text-slate-500 dark:text-slate-400">{item.channel}</p>
+                      <span className="inline-flex items-center gap-1.5 text-[10px] font-bold px-2.5 py-1 rounded-full bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-200/70 dark:border-emerald-500/25">
+                        {item.showMeta && <MetaLogo className="w-3.5 h-2.5" />}
                         {item.stat}
                       </span>
                     </div>
@@ -923,17 +1061,17 @@ export default function Home() {
               )}
 
               {activePreviewTab === "analytics" && (
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 text-left">
                   {[
                     { label: "Messages Handled", value: "28,490", delta: "+34%" },
                     { label: "Broadcast Open Rate", value: "91.8%", delta: "+12%" },
                     { label: "Qualified Leads", value: "1,842", delta: "+48%" },
                     { label: "Hours Saved / Mo", value: "160 hrs", delta: "AI Powered" },
                   ].map((stat) => (
-                    <div key={stat.label} className="bg-slate-50 dark:bg-slate-950/60 border border-slate-100 dark:border-slate-800 rounded-2xl p-4">
-                      <p className="text-xs font-semibold text-slate-500">{stat.label}</p>
+                    <div key={stat.label} className="bg-slate-50 dark:bg-slate-900/80 border border-slate-200/80 dark:border-slate-800 rounded-2xl p-4">
+                      <p className="text-xs font-semibold text-slate-500 dark:text-slate-400">{stat.label}</p>
                       <p className="text-2xl font-extrabold text-slate-900 dark:text-white mt-1">{stat.value}</p>
-                      <span className="inline-block mt-2 text-xs font-bold text-emerald-600">{stat.delta}</span>
+                      <span className="inline-block mt-2 text-xs font-bold text-emerald-600 dark:text-emerald-400">{stat.delta}</span>
                     </div>
                   ))}
                 </div>
@@ -946,11 +1084,16 @@ export default function Home() {
       {/* ─── CHANNEL MARQUEE STRIP ─── */}
       <section className="py-8 bg-white dark:bg-[#0A0F1C] border-y border-slate-100 dark:border-slate-800/80 overflow-hidden">
         <div className="flex w-max gflow-marquee items-center gap-12 px-6">
-          {[...platforms, ...platforms].map((p, idx) => {
+          {[
+            ...platforms,
+            { name: "Meta Cloud API", icon: MetaLogo, isMeta: true },
+            ...platforms,
+            { name: "Meta Cloud API", icon: MetaLogo, isMeta: true },
+          ].map((p, idx) => {
             const Icon = p.icon;
             return (
-              <div key={`${p.name}-${idx}`} className="flex items-center gap-2.5 text-slate-600 dark:text-slate-400 font-bold text-sm">
-                <Icon className="w-5 h-5 text-blue-600" />
+              <div key={`${p.name}-${idx}`} className="flex items-center gap-2.5 text-slate-700 dark:text-slate-300 font-bold text-sm">
+                <Icon className={p.isMeta ? "w-7 h-5" : "w-6 h-6 rounded-[7px] shadow-xs"} />
                 <span>{p.name}</span>
               </div>
             );
@@ -977,37 +1120,40 @@ export default function Home() {
             {[
               {
                 icon: Inbox,
-                color: "bg-blue-50 text-blue-600",
+                color: "bg-blue-50 dark:bg-blue-950/60 text-blue-600 dark:text-blue-400",
+                miniLogos: ["whatsapp", "instagram", "facebook", "telegram"],
                 title: "Unified Rich-Media Inbox",
                 desc: "Manage WhatsApp, Instagram, Facebook, and Telegram threads in real time — including images, stickers, voice notes, GIFs, and documents.",
               },
               {
                 icon: Bot,
-                color: "bg-indigo-50 text-indigo-600",
+                color: "bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400",
                 title: "24/7 Business AI Agents",
                 desc: "Ground your AI assistant on your catalog and policies. Instant answers in under 2 seconds with seamless human takeover.",
               },
               {
                 icon: CalendarDays,
-                color: "bg-emerald-50 text-emerald-600",
+                color: "bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400",
+                miniLogos: ["instagram", "youtube", "linkedin", "facebook"],
                 title: "Visual Content Scheduler",
                 desc: "Plan, preview, and publish Reels, Shorts, carousels, and updates across every connected social profile from one calendar.",
               },
               {
-                icon: Send,
-                color: "bg-sky-50 text-sky-600",
+                icon: WhatsAppLogo,
+                isBrandLogo: true,
+                showMetaBadge: true,
                 title: "Official WhatsApp Broadcasts",
                 desc: "Segment your real contacts, select custom lists or manual numbers, and dispatch Meta-approved templates with delivery tracking.",
               },
               {
                 icon: BarChart3,
-                color: "bg-violet-50 text-violet-600",
+                color: "bg-violet-50 dark:bg-violet-950/60 text-violet-600 dark:text-violet-400",
                 title: "Live Conversion Analytics",
                 desc: "Track open rates, response times, AI token efficiency, and campaign performance in a clean visual dashboard.",
               },
               {
                 icon: ShieldCheck,
-                color: "bg-amber-50 text-amber-600",
+                color: "bg-amber-50 dark:bg-amber-950/60 text-amber-600 dark:text-amber-400",
                 title: "Team Roles & Security",
                 desc: "Encrypted OAuth tokens, role-based permissions, and audit trails built for growing agencies and commerce teams.",
               },
@@ -1018,8 +1164,33 @@ export default function Home() {
                   key={feat.title}
                   className="p-7 rounded-3xl bg-[#F8FAFC] dark:bg-slate-900/60 border border-slate-200/80 dark:border-slate-800 hover:border-blue-300 dark:hover:border-blue-500/40 hover:shadow-lg hover:shadow-blue-500/5 transition-all"
                 >
-                  <div className={`w-12 h-12 rounded-2xl flex items-center justify-center mb-5 ${feat.color}`}>
-                    <Icon className="w-6 h-6" />
+                  <div className="flex items-center justify-between gap-3 mb-5">
+                    {feat.isBrandLogo ? (
+                      <Icon className="w-12 h-12 rounded-[13px] shadow-sm" />
+                    ) : (
+                      <div className={`w-12 h-12 rounded-2xl flex items-center justify-center ${feat.color}`}>
+                        <Icon className="w-6 h-6" />
+                      </div>
+                    )}
+
+                    {feat.miniLogos && (
+                      <div className="flex items-center -space-x-1.5">
+                        {feat.miniLogos.map((logoKey) => (
+                          <span
+                            key={logoKey}
+                            className="rounded-[7px] ring-2 ring-[#F8FAFC] dark:ring-slate-900 overflow-hidden shadow-xs"
+                          >
+                            <BrandLogo name={logoKey} className="w-6 h-6" />
+                          </span>
+                        ))}
+                      </div>
+                    )}
+
+                    {feat.showMetaBadge && (
+                      <span className="inline-flex items-center gap-1.5 text-[11px] font-bold text-slate-600 dark:text-slate-300 bg-white dark:bg-slate-800 px-2.5 py-1 rounded-full border border-slate-200/80 dark:border-slate-700">
+                        <MetaLogo className="w-4 h-2.5" /> Meta API
+                      </span>
+                    )}
                   </div>
                   <h3 className="text-xl font-extrabold text-slate-900 dark:text-white mb-2.5">
                     {feat.title}
@@ -1086,9 +1257,20 @@ export default function Home() {
 
             <div className="lg:col-span-6">
               <div className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200/80 dark:border-slate-800 p-8 sm:p-10 shadow-xl shadow-slate-200/40 dark:shadow-none text-center space-y-5">
-                <div className="w-16 h-16 rounded-2xl bg-emerald-50 dark:bg-emerald-950/50 text-emerald-600 flex items-center justify-center mx-auto">
-                  <BadgeCheck className="w-9 h-9" />
-                </div>
+                {activeWorkflowStep === 0 ? (
+                  <div className="flex flex-wrap items-center justify-center gap-2.5 mx-auto">
+                    <WhatsAppLogo className="w-10 h-10 rounded-[11px] shadow-sm" />
+                    <InstagramLogo className="w-10 h-10 rounded-[11px] shadow-sm" />
+                    <FacebookLogo className="w-10 h-10 rounded-[11px] shadow-sm" />
+                    <TelegramLogo className="w-10 h-10 rounded-[11px] shadow-sm" />
+                    <YouTubeLogo className="w-10 h-10 rounded-[11px] shadow-sm" />
+                    <LinkedInLogo className="w-10 h-10 rounded-[11px] shadow-sm" />
+                  </div>
+                ) : (
+                  <div className="w-16 h-16 rounded-2xl bg-emerald-50 dark:bg-emerald-950/50 text-emerald-600 flex items-center justify-center mx-auto">
+                    <BadgeCheck className="w-9 h-9" />
+                  </div>
+                )}
                 <span className="inline-block text-xs font-bold uppercase tracking-wider text-blue-600 bg-blue-50 dark:bg-blue-950/50 px-3 py-1 rounded-full">
                   Step {workflowSteps[activeWorkflowStep].step} Active
                 </span>
@@ -1141,10 +1323,9 @@ export default function Home() {
                   className="p-6 rounded-3xl bg-[#F8FAFC] dark:bg-slate-900/60 border border-slate-200/80 dark:border-slate-800 hover:border-blue-300 transition-all"
                 >
                   <div className="flex items-center justify-between mb-4">
-                    <div className={`w-11 h-11 rounded-2xl border flex items-center justify-center ${p.color}`}>
-                      <Icon className="w-5 h-5" />
-                    </div>
-                    <span className="text-[11px] font-bold text-slate-500 dark:text-slate-400 bg-white dark:bg-slate-800 px-2.5 py-1 rounded-full border border-slate-200/80 dark:border-slate-700">
+                    <Icon className="w-12 h-12 rounded-[13px] shadow-sm" />
+                    <span className="inline-flex items-center gap-1.5 text-[11px] font-bold text-slate-600 dark:text-slate-300 bg-white dark:bg-slate-800 px-2.5 py-1 rounded-full border border-slate-200/80 dark:border-slate-700">
+                      {p.metaPowered && <MetaLogo className="w-4 h-2.5" />}
                       {p.badge}
                     </span>
                   </div>
@@ -1257,6 +1438,14 @@ export default function Home() {
       {/* ─── FINAL CTA SECTION ─── */}
       <section className="py-16 sm:py-24 px-4 sm:px-6 lg:px-8 bg-[#F8FAFC] dark:bg-[#080C15]">
         <div className="max-w-5xl mx-auto rounded-[2rem] bg-gradient-to-br from-slate-900 via-blue-950 to-blue-900 p-8 sm:p-14 text-center text-white shadow-2xl shadow-blue-950/20">
+          <div className="inline-flex items-center justify-center gap-2.5 mb-6 px-4 py-2 rounded-2xl bg-white/10 border border-white/15 backdrop-blur-md">
+            <WhatsAppLogo className="w-7 h-7 rounded-[8px] shadow-sm" />
+            <InstagramLogo className="w-7 h-7 rounded-[8px] shadow-sm" />
+            <FacebookLogo className="w-7 h-7 rounded-[8px] shadow-sm" />
+            <TelegramLogo className="w-7 h-7 rounded-[8px] shadow-sm" />
+            <YouTubeLogo className="w-7 h-7 rounded-[8px] shadow-sm" />
+            <LinkedInLogo className="w-7 h-7 rounded-[8px] shadow-sm" />
+          </div>
           <h2 className="text-3xl sm:text-5xl font-extrabold tracking-tight">
             Ready to put your social channels on autopilot?
           </h2>
@@ -1281,184 +1470,139 @@ export default function Home() {
       </section>
 
       {/* ─── FOOTER ─── */}
-      <footer className="pt-16 pb-28 md:pb-12 border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-[#05080E]">
+      <footer className="pt-10 sm:pt-14 pb-10 border-t border-slate-200 dark:border-slate-800 bg-gradient-to-b from-slate-100 to-slate-200/60 dark:from-[#04070E] dark:to-[#020409]">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-10 mb-12">
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-10 mb-7 sm:mb-10">
             {/* Brand */}
-            <div className="lg:col-span-2">
-              <Link to="/" className="inline-flex items-center gap-2.5 mb-4">
-                <img src={logoUrl} alt={brandName} className="h-8 w-auto" />
-                <span className="text-xl font-extrabold text-slate-900 dark:text-white">
+            <div className="lg:col-span-4">
+              <Link to="/" className="inline-flex items-center gap-2.5 mb-3">
+                <img src={logoUrl} alt={brandName} className="h-8 w-auto max-w-[140px] object-contain shrink-0" />
+                <span className="text-lg sm:text-xl font-extrabold tracking-tight text-slate-900 dark:text-white whitespace-nowrap">
                   {brandName}
                 </span>
               </Link>
-              <p className="text-slate-500 dark:text-slate-400 text-sm max-w-sm leading-relaxed mb-6">
+              <p className="text-slate-600 dark:text-slate-400 text-[13px] sm:text-sm max-w-sm leading-relaxed mb-4">
                 One AI-powered workspace for WhatsApp, Instagram, Facebook, YouTube, LinkedIn and Telegram.
               </p>
-              <div className="flex items-center gap-3">
-                {socialTwitter && (
-                  <a
-                    href={socialTwitter}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="w-9 h-9 rounded-xl bg-slate-100 dark:bg-slate-800 flex items-center justify-center text-slate-500 hover:text-blue-600 transition-colors"
-                  >
-                    <Twitter className="w-4 h-4" />
-                  </a>
-                )}
-                {socialLinkedin && (
-                  <a
-                    href={socialLinkedin}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="w-9 h-9 rounded-xl bg-slate-100 dark:bg-slate-800 flex items-center justify-center text-slate-500 hover:text-blue-600 transition-colors"
-                  >
-                    <Linkedin className="w-4 h-4" />
-                  </a>
-                )}
-                {socialInstagram && (
-                  <a
-                    href={socialInstagram}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="w-9 h-9 rounded-xl bg-slate-100 dark:bg-slate-800 flex items-center justify-center text-slate-500 hover:text-pink-600 transition-colors"
-                  >
-                    <Instagram className="w-4 h-4" />
-                  </a>
-                )}
-                {socialYoutube && (
-                  <a
-                    href={socialYoutube}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="w-9 h-9 rounded-xl bg-slate-100 dark:bg-slate-800 flex items-center justify-center text-slate-500 hover:text-red-600 transition-colors"
-                  >
-                    <Youtube className="w-4 h-4" />
-                  </a>
-                )}
-              </div>
+              <FooterSocialIcons contactEmail={contactEmail} contactPhone={contactPhone} />
             </div>
 
-            {/* Product */}
-            <div>
-              <h4 className="text-slate-900 dark:text-white font-bold mb-5">Product</h4>
-              <ul className="space-y-3">
-                <li>
-                  <Link to="/pricing" className="text-slate-500 dark:text-slate-400 font-medium hover:text-blue-600 dark:hover:text-blue-400 transition-colors">
-                    Pricing
-                  </Link>
-                </li>
-                <li>
-                  <Link to="/integrations" className="text-slate-500 dark:text-slate-400 font-medium hover:text-blue-600 dark:hover:text-blue-400 transition-colors">
-                    Integrations
-                  </Link>
-                </li>
-                <li>
-                  <Link to="/roadmap" className="text-slate-500 dark:text-slate-400 font-medium hover:text-blue-600 dark:hover:text-blue-400 transition-colors">
-                    Roadmap
-                  </Link>
-                </li>
-                <li>
-                  <Link to="/changelog" className="text-slate-500 dark:text-slate-400 font-medium hover:text-blue-600 dark:hover:text-blue-400 transition-colors">
-                    Changelog
-                  </Link>
-                </li>
-              </ul>
-            </div>
-
-            {/* Company */}
-            <div>
-              <h4 className="text-slate-900 dark:text-white font-bold mb-5">Company</h4>
-              <ul className="space-y-3">
-                <li>
-                  <Link to="/about-us" className="text-slate-500 dark:text-slate-400 font-medium hover:text-blue-600 dark:hover:text-blue-400 transition-colors">
-                    About Us
-                  </Link>
-                </li>
-                <li>
-                  <Link to="/blog" className="text-slate-500 dark:text-slate-400 font-medium hover:text-blue-600 dark:hover:text-blue-400 transition-colors">
-                    Blog
-                  </Link>
-                </li>
-                <li>
-                  <Link to="/careers" className="text-slate-500 dark:text-slate-400 font-medium hover:text-blue-600 dark:hover:text-blue-400 transition-colors">
-                    Careers
-                  </Link>
-                </li>
-                <li>
-                  <Link to="/contact" className="text-slate-500 dark:text-slate-400 font-medium hover:text-blue-600 dark:hover:text-blue-400 transition-colors">
-                    Contact
-                  </Link>
-                </li>
-              </ul>
-            </div>
-
-            {/* Legal & Policies */}
-            <div>
-              <h4 className="text-slate-900 dark:text-white font-bold mb-5">Legal &amp; Policies</h4>
-              <ul className="space-y-3">
-                <li>
-                  <Link to="/privacy-policy" className="text-slate-500 dark:text-slate-400 font-medium hover:text-blue-600 dark:hover:text-blue-400 transition-colors text-sm">
-                    Privacy Policy
-                  </Link>
-                </li>
-                <li>
-                  <Link to="/terms-of-service" className="text-slate-500 dark:text-slate-400 font-medium hover:text-blue-600 dark:hover:text-blue-400 transition-colors text-sm">
-                    Terms of Service
-                  </Link>
-                </li>
-                <li>
-                  <Link to="/security" className="text-slate-500 dark:text-slate-400 font-medium hover:text-blue-600 dark:hover:text-blue-400 transition-colors text-sm">
-                    Security
-                  </Link>
-                </li>
-                <li>
-                  <Link to="/cookie-policy" className="text-slate-500 dark:text-slate-400 font-medium hover:text-blue-600 dark:hover:text-blue-400 transition-colors text-sm">
-                    Cookie Policy
-                  </Link>
-                </li>
-                <li>
-                  <Link to="/data-deletion-policy" className="text-slate-500 dark:text-slate-400 font-medium hover:text-blue-600 dark:hover:text-blue-400 transition-colors text-sm">
-                    Data Deletion
-                  </Link>
-                </li>
-                <li>
-                  <Link to="/ai-policy" className="text-slate-500 dark:text-slate-400 font-medium hover:text-blue-600 dark:hover:text-blue-400 transition-colors text-sm">
-                    AI Ethics Policy
-                  </Link>
-                </li>
-                <li>
-                  <Link to="/acceptable-use" className="text-slate-500 dark:text-slate-400 font-medium hover:text-blue-600 dark:hover:text-blue-400 transition-colors text-sm">
-                    Acceptable Use
-                  </Link>
-                </li>
-              </ul>
-              {(contactEmail || contactPhone) && (
-                <div className="mt-6 space-y-2 pt-6 border-t border-slate-100 dark:border-slate-800">
-                  {contactEmail && (
-                    <a
-                      href={`mailto:${contactEmail}`}
-                      className="flex items-center gap-2 text-slate-500 dark:text-slate-400 font-medium hover:text-blue-600 dark:hover:text-blue-400 transition-colors text-xs"
-                    >
-                      <Mail className="w-3.5 h-3.5" /> {contactEmail}
-                    </a>
-                  )}
-                  {contactPhone && (
-                    <a
-                      href={`tel:${contactPhone.replace(/\s+/g, "")}`}
-                      className="flex items-center gap-2 text-slate-500 dark:text-slate-400 font-medium hover:text-blue-600 dark:hover:text-blue-400 transition-colors text-xs"
-                    >
-                      <Phone className="w-3.5 h-3.5" /> {contactPhone}
-                    </a>
-                  )}
+            {/* Footer Page Columns — Balanced Side by Side */}
+            <div className="lg:col-span-8 rounded-2xl bg-white dark:bg-slate-900/60 border border-slate-200/80 dark:border-slate-800/80 p-4 sm:p-6 shadow-xs lg:p-0 lg:bg-transparent lg:dark:bg-transparent lg:border-0 lg:rounded-none lg:shadow-none">
+              <div className="grid grid-cols-3 gap-3 sm:gap-8">
+                {/* Product */}
+                <div className="min-w-0">
+                  <h4 className="text-slate-900 dark:text-white font-extrabold text-[11px] sm:text-xs uppercase tracking-wider mb-3 sm:mb-4">
+                    Product
+                  </h4>
+                  <ul className="space-y-2 sm:space-y-2.5 text-[12.5px] sm:text-sm leading-snug">
+                    <li>
+                      <a href="#features" className="text-slate-600 dark:text-slate-400 font-medium hover:text-blue-600 dark:hover:text-blue-400 transition-colors">
+                        Features
+                      </a>
+                    </li>
+                    <li>
+                      <Link to="/pricing" className="text-slate-600 dark:text-slate-400 font-medium hover:text-blue-600 dark:hover:text-blue-400 transition-colors">
+                        Pricing
+                      </Link>
+                    </li>
+                    <li>
+                      <Link to="/integrations" className="text-slate-600 dark:text-slate-400 font-medium hover:text-blue-600 dark:hover:text-blue-400 transition-colors">
+                        Integrations
+                      </Link>
+                    </li>
+                    <li>
+                      <Link to="/roadmap" className="text-slate-600 dark:text-slate-400 font-medium hover:text-blue-600 dark:hover:text-blue-400 transition-colors">
+                        Roadmap
+                      </Link>
+                    </li>
+                    <li>
+                      <Link to="/changelog" className="text-slate-600 dark:text-slate-400 font-medium hover:text-blue-600 dark:hover:text-blue-400 transition-colors">
+                        Changelog
+                      </Link>
+                    </li>
+                  </ul>
                 </div>
-              )}
+
+                {/* Company */}
+                <div className="min-w-0">
+                  <h4 className="text-slate-900 dark:text-white font-extrabold text-[11px] sm:text-xs uppercase tracking-wider mb-3 sm:mb-4">
+                    Company
+                  </h4>
+                  <ul className="space-y-2 sm:space-y-2.5 text-[12.5px] sm:text-sm leading-snug">
+                    <li>
+                      <Link to="/about-us" className="text-slate-600 dark:text-slate-400 font-medium hover:text-blue-600 dark:hover:text-blue-400 transition-colors">
+                        About Us
+                      </Link>
+                    </li>
+                    <li>
+                      <Link to="/blog" className="text-slate-600 dark:text-slate-400 font-medium hover:text-blue-600 dark:hover:text-blue-400 transition-colors">
+                        Blog
+                      </Link>
+                    </li>
+                    <li>
+                      <Link to="/careers" className="text-slate-600 dark:text-slate-400 font-medium hover:text-blue-600 dark:hover:text-blue-400 transition-colors">
+                        Careers
+                      </Link>
+                    </li>
+                    <li>
+                      <Link to="/contact" className="text-slate-600 dark:text-slate-400 font-medium hover:text-blue-600 dark:hover:text-blue-400 transition-colors">
+                        Contact
+                      </Link>
+                    </li>
+                    <li>
+                      <Link to="/security" className="text-slate-600 dark:text-slate-400 font-medium hover:text-blue-600 dark:hover:text-blue-400 transition-colors">
+                        Security
+                      </Link>
+                    </li>
+                  </ul>
+                </div>
+
+                {/* Legal */}
+                <div className="min-w-0">
+                  <h4 className="text-slate-900 dark:text-white font-extrabold text-[11px] sm:text-xs uppercase tracking-wider mb-3 sm:mb-4">
+                    Legal
+                  </h4>
+                  <ul className="space-y-2 sm:space-y-2.5 text-[12.5px] sm:text-sm leading-snug">
+                    <li>
+                      <Link to="/privacy-policy" className="text-slate-600 dark:text-slate-400 font-medium hover:text-blue-600 dark:hover:text-blue-400 transition-colors">
+                        Privacy Policy
+                      </Link>
+                    </li>
+                    <li>
+                      <Link to="/terms-of-service" className="text-slate-600 dark:text-slate-400 font-medium hover:text-blue-600 dark:hover:text-blue-400 transition-colors">
+                        Terms of Service
+                      </Link>
+                    </li>
+                    <li>
+                      <Link to="/cookie-policy" className="text-slate-600 dark:text-slate-400 font-medium hover:text-blue-600 dark:hover:text-blue-400 transition-colors">
+                        Cookie Policy
+                      </Link>
+                    </li>
+                    <li>
+                      <Link to="/data-deletion-policy" className="text-slate-600 dark:text-slate-400 font-medium hover:text-blue-600 dark:hover:text-blue-400 transition-colors">
+                        Data Deletion
+                      </Link>
+                    </li>
+                    <li>
+                      <Link to="/ai-policy" className="text-slate-600 dark:text-slate-400 font-medium hover:text-blue-600 dark:hover:text-blue-400 transition-colors">
+                        AI Ethics Policy
+                      </Link>
+                    </li>
+                    <li>
+                      <Link to="/acceptable-use" className="text-slate-600 dark:text-slate-400 font-medium hover:text-blue-600 dark:hover:text-blue-400 transition-colors">
+                        Acceptable Use
+                      </Link>
+                    </li>
+                  </ul>
+                </div>
+              </div>
             </div>
           </div>
 
-          <div className="pt-8 border-t border-slate-200 dark:border-slate-800 flex flex-col md:flex-row justify-between items-center gap-4">
-            <p className="text-slate-500 dark:text-slate-400 font-medium text-sm">{footerText}</p>
-            <div className="flex flex-wrap items-center gap-4 text-xs font-semibold text-slate-400 dark:text-slate-500">
+          <div className="pt-5 border-t border-slate-200/80 dark:border-slate-800/80 flex flex-col md:flex-row justify-between items-center gap-2.5 text-center md:text-left">
+            <p className="text-slate-500 dark:text-slate-400 font-medium text-xs sm:text-sm">{footerText}</p>
+            <div className="hidden md:flex flex-wrap items-center gap-3.5 text-xs font-semibold text-slate-400 dark:text-slate-500">
               <Link to="/privacy-policy" className="hover:text-slate-700 dark:hover:text-slate-200 transition-colors">Privacy</Link>
               <span>·</span>
               <Link to="/terms-of-service" className="hover:text-slate-700 dark:hover:text-slate-200 transition-colors">Terms</Link>
@@ -1475,6 +1619,11 @@ export default function Home() {
                 </>
               )}
             </div>
+            {address && (
+              <span className="flex md:hidden items-center gap-1 text-xs text-slate-400 dark:text-slate-500">
+                <MapPin className="w-3.5 h-3.5" /> {address}
+              </span>
+            )}
           </div>
         </div>
       </footer>
@@ -1488,37 +1637,6 @@ export default function Home() {
           goAuth("/register");
         }}
       />
-
-      {/* ─── MOBILE FLOATING NAV (Light Glass) ─── */}
-      <div className="md:hidden fixed bottom-6 inset-x-0 z-50 flex justify-center px-4 pointer-events-none">
-        <nav className="pointer-events-auto flex items-center justify-between gap-1 p-2 rounded-full glass-nav border border-slate-200/60 shadow-lg shadow-slate-200/50">
-          <button
-            onClick={() => window.scrollTo({ top: 0, behavior: "smooth" })}
-            className="flex items-center gap-1.5 px-4 py-2.5 rounded-full text-sm font-bold text-blue-600 bg-blue-50"
-          >
-            <HomeIcon className="w-4.5 h-4.5" />
-            <span>Home</span>
-          </button>
-          <a
-            href="#features"
-            className="flex items-center gap-1.5 px-4 py-2.5 rounded-full text-sm font-bold text-slate-600 hover:bg-slate-50"
-          >
-            <LayoutDashboard className="w-4.5 h-4.5" />
-          </a>
-          <Link
-            to="/integrations"
-            className="flex items-center gap-1.5 px-4 py-2.5 rounded-full text-sm font-bold text-slate-600 hover:bg-slate-50"
-          >
-            <Globe className="w-4.5 h-4.5" />
-          </Link>
-          <button
-            onClick={() => goAuth("/register")}
-            className="flex items-center gap-1.5 px-5 py-2.5 rounded-full text-sm font-bold text-white bg-blue-600 ml-1"
-          >
-            Start
-          </button>
-        </nav>
-      </div>
     </div>
   );
 }

@@ -3,12 +3,32 @@ import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
-import { MessageSquare, Eye, EyeOff, Loader2, Sparkles, ArrowRight, Shield, CheckCircle2 } from 'lucide-react';
+import {
+  Eye,
+  EyeOff,
+  Loader2,
+  Sparkles,
+  ArrowRight,
+  ArrowLeft,
+  ShieldCheck,
+  CheckCircle2,
+  Sun,
+  Moon,
+} from 'lucide-react';
 import { useAuthStore, useBrandingStore } from '../store';
 import SecurityChallengeModal from '../components/auth/SecurityChallengeModal';
+import {
+  WhatsAppLogo,
+  InstagramLogo,
+  FacebookLogo,
+  TelegramLogo,
+  YouTubeLogo,
+  LinkedInLogo,
+  MetaLogo,
+} from '../components/common/BrandLogos';
 import toast from 'react-hot-toast';
 
-/* ─── Background Effects (exported for AdminAuthPage) ─── */
+/* ─── Background Effects (exported for AdminAuthPage compatibility) ─── */
 export const CursorGlow = () => {
   const ref = useRef(null);
   useEffect(() => {
@@ -25,19 +45,16 @@ export const CursorGlow = () => {
     <div
       ref={ref}
       className="fixed w-64 h-64 sm:w-[320px] sm:h-[320px] rounded-full pointer-events-none z-[5] -translate-x-1/2 -translate-y-1/2 transition-[left_top] duration-100 ease-out"
-      style={{ background: 'radial-gradient(circle, rgba(34,197,94,0.1) 0%, transparent 70%)' }}
+      style={{ background: 'radial-gradient(circle, rgba(37,99,235,0.08) 0%, transparent 70%)' }}
     />
   );
 };
 
 export const BackgroundElements = () => (
-  <>
-    <div className="absolute inset-0 pointer-events-none" style={{ background: 'radial-gradient(ellipse 70% 55% at 10% 5%, rgba(34,197,94,0.08) 0%, transparent 58%), radial-gradient(ellipse 60% 45% at 90% 85%, rgba(34,197,94,0.06) 0%, transparent 55%)' }} />
-    <div className="absolute inset-0 pointer-events-none opacity-20" style={{ backgroundImage: 'linear-gradient(rgba(255,255,255,0.03) 1px, transparent 1px), linear-gradient(90deg, rgba(255,255,255,0.03) 1px, transparent 1px)', backgroundSize: '64px 64px' }} />
-    <div className="absolute top-[8%] left-[12%] w-80 h-80 bg-brand-500 rounded-full blur-[150px] opacity-[0.06] animate-pulse" />
-    <div className="absolute bottom-[8%] right-[10%] w-64 h-64 sm:w-[360px] sm:h-[360px] bg-cyan-500 rounded-full blur-[150px] opacity-[0.04] animate-pulse" style={{ animationDelay: '1.2s' }} />
-    <CursorGlow />
-  </>
+  <div className="absolute inset-0 overflow-hidden pointer-events-none">
+    <div className="absolute -top-24 right-1/4 w-[480px] h-[480px] bg-gradient-to-br from-blue-200/45 via-indigo-200/30 to-purple-200/20 dark:from-blue-600/15 dark:via-indigo-600/10 dark:to-transparent rounded-full blur-[90px]" />
+    <div className="absolute bottom-0 -left-24 w-[420px] h-[420px] bg-gradient-to-tr from-emerald-100/50 via-blue-100/40 to-transparent dark:from-emerald-500/10 dark:to-transparent rounded-full blur-[80px]" />
+  </div>
 );
 
 const loginSchema = z.object({
@@ -57,96 +74,233 @@ const registerSchema = z
     path: ['confirmPassword'],
   });
 
-/* ─── Input component ─── */
-const AuthInput = ({ label, error, children }) => (
+/* ─── Input Wrapper (Light + Dark matched to Home) ─── */
+export const AuthInput = ({ label, rightElement, error, children }) => (
   <div>
-    <label className="block text-xs font-semibold text-gray-400 uppercase tracking-wider mb-2">{label}</label>
+    <div className="flex items-center justify-between gap-2 mb-1.5">
+      <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 tracking-wide">
+        {label}
+      </label>
+      {rightElement}
+    </div>
     {children}
-    {error && <p className="text-red-400 text-xs mt-1.5">{error}</p>}
+    {error && <p className="text-rose-600 dark:text-rose-400 text-xs font-medium mt-1.5">{error}</p>}
   </div>
 );
 
-/* ─── Auth Shell ─── */
-function AuthShell({ children, subtitle, title }) {
-  const navigate = useNavigate();
-  const { branding } = useBrandingStore();
-  const brandName = branding?.branding_site_name || 'Graxion';
-  const logoUrl = "https://res.cloudinary.com/dh6uiegxw/image/upload/v1784957805/social_hub/qth6s6bzkoawy0q1qprl.png";
-  const tagline = branding?.branding_tagline || 'The Next-Gen Automation Platform';
+/* ─── Auth Shell (Matches Home Page Look, Typography, Light/Dark Theme & Brand Logos) ─── */
+export function AuthShell({ children, subtitle, title }) {
+  const { branding, fetchBranding } = useBrandingStore();
+  const brandName = 'Graxion Flow';
+  const logoUrl =
+    branding?.branding_logo_url ||
+    'https://res.cloudinary.com/dh6uiegxw/image/upload/v1784957805/social_hub/qth6s6bzkoawy0q1qprl.png';
+
+  const [theme, setTheme] = useState(() => localStorage.getItem('app-theme') || 'light');
+
+  useEffect(() => {
+    fetchBranding?.().catch(() => {});
+  }, [fetchBranding]);
+
+  useEffect(() => {
+    const handleThemeChange = (e) => {
+      if (e.detail?.theme) setTheme(e.detail.theme);
+    };
+    window.addEventListener('app-theme-change', handleThemeChange);
+    return () => window.removeEventListener('app-theme-change', handleThemeChange);
+  }, []);
+
+  useEffect(() => {
+    document.documentElement.setAttribute('data-theme', theme);
+    if (theme === 'dark') {
+      document.documentElement.classList.add('dark');
+    } else {
+      document.documentElement.classList.remove('dark');
+    }
+    localStorage.setItem('app-theme', theme);
+  }, [theme]);
+
+  const toggleTheme = () => {
+    const nextTheme = theme === 'dark' ? 'light' : 'dark';
+    setTheme(nextTheme);
+    window.dispatchEvent(new CustomEvent('app-theme-change', { detail: { theme: nextTheme } }));
+  };
 
   return (
-    <div className="min-h-screen bg-[#060912] flex items-center justify-center p-4 relative overflow-hidden font-sans">
+    <div className="min-h-screen flex flex-col bg-gradient-to-b from-blue-50/70 via-[#F8FAFC] to-white dark:from-blue-950/20 dark:via-[#080C15] dark:to-[#080C15] text-slate-900 dark:text-slate-100 relative overflow-x-clip font-sans">
       <BackgroundElements />
 
-      <div className="w-full max-w-5xl relative z-10 grid lg:grid-cols-[1fr_1fr] rounded-[2rem] overflow-hidden border border-white/[0.06] bg-white/[0.02] backdrop-blur-xl shadow-glass-lg">
-        {/* Left Panel */}
-        <aside className="hidden lg:flex flex-col justify-between p-10 border-r border-white/[0.06] bg-gradient-to-br from-[#0a1020]/80 to-[#060912]/80 relative overflow-hidden">
-          <div className="absolute top-0 right-0 w-[300px] h-[300px] bg-brand-500/[0.06] blur-[100px] rounded-full" />
-          
-          <div className="relative z-10">
-            <button onClick={() => navigate('/')} className="flex items-center gap-3 group">
-              {logoUrl ? (
-                <img src={logoUrl} alt="Graxion Flow Logo" className="h-10 max-w-[150px] object-contain rounded-lg" />
+      {/* ─── Matching Header Bar ─── */}
+      <header className="sticky top-0 z-40 bg-white/95 dark:bg-[#0B0F19]/95 backdrop-blur-xl border-b border-slate-200/70 dark:border-slate-800/80">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-3">
+          <Link to="/" className="flex items-center gap-2.5 group shrink-0">
+            <img
+              src={logoUrl}
+              alt={brandName}
+              className="h-8 w-auto max-w-[140px] object-contain shrink-0 group-hover:scale-105 transition-transform"
+            />
+            <span className="text-lg sm:text-xl font-extrabold tracking-tight text-slate-900 dark:text-white whitespace-nowrap">
+              {brandName}
+            </span>
+          </Link>
+
+          <div className="flex items-center gap-2.5 shrink-0">
+            <Link
+              to="/"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs sm:text-sm font-bold text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800/80 transition-colors"
+            >
+              <ArrowLeft className="w-4 h-4" />
+              <span>Home</span>
+            </Link>
+            <button
+              onClick={toggleTheme}
+              type="button"
+              aria-label="Toggle theme"
+              className="w-9 h-9 rounded-full border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-center transition-colors"
+              title={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
+            >
+              {theme === 'dark' ? (
+                <Sun className="h-4 w-4 text-amber-400" />
               ) : (
-                <div className="h-10 w-10 rounded-xl bg-gradient-to-br from-brand-500 to-brand-400 text-white flex items-center justify-center shadow-glow-sm">
-                  <MessageSquare size={18} />
-                </div>
+                <Moon className="h-4 w-4 text-slate-600" />
               )}
-              <span className="text-slate-100 font-bold tracking-tight text-lg">{brandName}</span>
             </button>
-
-            <h2 className="mt-12 text-3xl font-extrabold text-slate-100 leading-tight">
-              Premium AI CRM for
-              <span className="block text-gradient mt-1">modern businesses</span>
-            </h2>
-            <p className="mt-4 text-sm text-gray-400 max-w-sm leading-relaxed">
-              Build faster response loops, convert more leads, and run a sharper customer experience across every chat channel.
-            </p>
           </div>
+        </div>
+      </header>
 
-          <div className="space-y-3 text-sm text-gray-400 relative z-10">
-            {['Unified inbox for all channels', 'AI + human handoff in seconds', 'Security-first onboarding flow'].map((item) => (
-              <div key={item} className="flex items-center gap-3">
-                <CheckCircle2 className="w-4 h-4 text-brand-500/70 shrink-0" />
-                <span>{item}</span>
+      {/* ─── Main Centered Split Card ─── */}
+      <main className="flex-1 flex items-center justify-center px-4 py-8 sm:py-12 relative z-10">
+        <div className="w-full max-w-5xl grid lg:grid-cols-12 rounded-3xl overflow-hidden border border-slate-200/90 dark:border-slate-800 bg-white/95 dark:bg-slate-900/90 backdrop-blur-xl shadow-2xl shadow-slate-900/10 dark:shadow-black/50">
+          {/* Left Panel: Home-Aligned Brand Showcase */}
+          <aside className="hidden lg:flex lg:col-span-5 flex-col justify-between p-9 border-r border-slate-200/80 dark:border-slate-800 bg-gradient-to-br from-blue-50/90 via-slate-50 to-white dark:from-slate-900 dark:via-[#0B1222] dark:to-[#080C15] relative overflow-hidden">
+            <div className="absolute -top-20 -right-20 w-64 h-64 bg-blue-400/15 dark:bg-blue-600/15 blur-[80px] rounded-full pointer-events-none" />
+
+            <div className="relative z-10">
+              <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-white dark:bg-slate-800/90 border border-blue-100 dark:border-slate-700 shadow-xs mb-6">
+                <Sparkles className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
+                <span className="text-xs font-bold text-blue-700 dark:text-blue-400">
+                  AI-Powered Social Workspace
+                </span>
               </div>
-            ))}
-          </div>
-        </aside>
 
-        {/* Right Panel - Form */}
-        <section className="p-6 sm:p-8 lg:p-10">
-          {/* Mobile logo */}
-          <div className="lg:hidden flex items-center gap-3 mb-8">
-            {logoUrl ? (
-              <img src={logoUrl} alt="Graxion Flow Logo" className="h-8 w-auto" />
-            ) : (
-              <div className="h-9 w-9 rounded-xl bg-gradient-to-br from-brand-500 to-brand-400 text-white flex items-center justify-center">
-                <MessageSquare size={16} />
+              <h2 className="text-3xl font-extrabold tracking-tight leading-[1.12] text-slate-900 dark:text-white">
+                Automate every social channel in{' '}
+                <span className="text-blue-600 dark:text-blue-400">one smart workspace.</span>
+              </h2>
+
+              <p className="mt-4 text-sm text-slate-600 dark:text-slate-400 leading-relaxed font-medium">
+                Unify WhatsApp Business, Instagram, Facebook, YouTube, LinkedIn, and Telegram with 24/7 AI replies and scheduling.
+              </p>
+
+              {/* Official Real Channel Logos */}
+              <div className="mt-7">
+                <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-3">
+                  Officially Connected Channels
+                </p>
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <WhatsAppLogo className="w-9 h-9 rounded-[10px] shadow-xs" />
+                  <InstagramLogo className="w-9 h-9 rounded-[10px] shadow-xs" />
+                  <FacebookLogo className="w-9 h-9 rounded-[10px] shadow-xs" />
+                  <TelegramLogo className="w-9 h-9 rounded-[10px] shadow-xs" />
+                  <YouTubeLogo className="w-9 h-9 rounded-[10px] shadow-xs" />
+                  <LinkedInLogo className="w-9 h-9 rounded-[10px] shadow-xs" />
+                </div>
               </div>
-            )}
-            <span className="text-white font-bold">{brandName}</span>
-          </div>
+            </div>
 
-          <div className="flex items-center gap-2 text-xs text-brand-400 font-semibold uppercase tracking-[0.18em]">
-            <Shield size={14} />
-            Secure Access
-          </div>
-          <h1 className="mt-3 text-3xl font-extrabold text-slate-100 tracking-tight">{title}</h1>
-          <p className="mt-2 text-sm text-gray-400">{subtitle}</p>
-          <div className="mt-7">{children}</div>
-        </section>
-      </div>
+            <div className="relative z-10 space-y-5 mt-8">
+              <div className="space-y-2.5 text-sm text-slate-600 dark:text-slate-300 font-medium">
+                {[
+                  'Unified rich-media inbox for all 6 channels',
+                  '24/7 AI replies + 1-click human handoff',
+                  'Encrypted OAuth & role-based workspace security',
+                ].map((item) => (
+                  <div key={item} className="flex items-center gap-2.5">
+                    <CheckCircle2 className="w-4 h-4 text-emerald-500 shrink-0" />
+                    <span>{item}</span>
+                  </div>
+                ))}
+              </div>
+
+              {/* Matching KPI Strip */}
+              <div className="grid grid-cols-3 gap-2 pt-4 border-t border-slate-200/80 dark:border-slate-800 text-center">
+                <div className="bg-white/90 dark:bg-slate-800/70 border border-slate-200/70 dark:border-slate-700/60 rounded-xl py-2.5 px-2">
+                  <p className="text-sm font-extrabold text-slate-900 dark:text-white">98.4%</p>
+                  <p className="text-[10px] font-semibold text-slate-500 dark:text-slate-400">AI Resolution</p>
+                </div>
+                <div className="bg-blue-50/80 dark:bg-blue-500/10 border border-blue-200/70 dark:border-blue-500/25 rounded-xl py-2.5 px-2">
+                  <p className="text-sm font-extrabold text-blue-600 dark:text-blue-400">1.2s</p>
+                  <p className="text-[10px] font-semibold text-slate-500 dark:text-slate-400">Avg. Reply</p>
+                </div>
+                <div className="bg-emerald-50/80 dark:bg-emerald-500/10 border border-emerald-200/70 dark:border-emerald-500/25 rounded-xl py-2.5 px-2">
+                  <p className="text-sm font-extrabold text-emerald-600 dark:text-emerald-400">24/7</p>
+                  <p className="text-[10px] font-semibold text-slate-500 dark:text-slate-400">Coverage</p>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2 text-xs font-semibold text-slate-500 dark:text-slate-400">
+                <MetaLogo className="w-5 h-3.5" />
+                <span>Official Meta Cloud API Partner</span>
+              </div>
+            </div>
+          </aside>
+
+          {/* Right Panel: Form */}
+          <section className="lg:col-span-7 p-6 sm:p-9 lg:p-11 flex flex-col justify-center">
+            <div className="inline-flex items-center gap-1.5 text-xs font-bold text-blue-600 dark:text-blue-400 uppercase tracking-wider">
+              <ShieldCheck className="w-4 h-4" />
+              Secure Access
+            </div>
+            <h1 className="mt-2.5 text-2xl sm:text-3xl font-extrabold text-slate-900 dark:text-white tracking-tight">
+              {title}
+            </h1>
+            <p className="mt-1.5 text-sm text-slate-600 dark:text-slate-400 font-medium">{subtitle}</p>
+
+            {/* Mobile Channel Logos Strip */}
+            <div className="flex lg:hidden items-center gap-2 mt-4">
+              <WhatsAppLogo className="w-6 h-6 rounded-[6px]" />
+              <InstagramLogo className="w-6 h-6 rounded-[6px]" />
+              <FacebookLogo className="w-6 h-6 rounded-[6px]" />
+              <TelegramLogo className="w-6 h-6 rounded-[6px]" />
+              <YouTubeLogo className="w-6 h-6 rounded-[6px]" />
+              <LinkedInLogo className="w-6 h-6 rounded-[6px]" />
+            </div>
+
+            <div className="mt-6">{children}</div>
+
+            <div className="mt-7 pt-5 border-t border-slate-100 dark:border-slate-800 flex flex-wrap items-center justify-center gap-x-4 gap-y-1 text-xs font-medium text-slate-400 dark:text-slate-500">
+              <Link to="/privacy-policy" className="hover:text-slate-700 dark:hover:text-slate-300 transition-colors">
+                Privacy Policy
+              </Link>
+              <span>·</span>
+              <Link to="/terms-of-service" className="hover:text-slate-700 dark:hover:text-slate-300 transition-colors">
+                Terms of Service
+              </Link>
+              <span>·</span>
+              <Link to="/security" className="hover:text-slate-700 dark:hover:text-slate-300 transition-colors">
+                Security
+              </Link>
+            </div>
+          </section>
+        </div>
+      </main>
     </div>
   );
 }
 
-const inputClass = "w-full px-4 py-3 bg-white/[0.03] border border-white/[0.08] rounded-xl text-slate-100 placeholder:text-gray-600 focus:outline-none focus:ring-2 focus:ring-brand-500/30 focus:border-brand-500/40 transition-all";
+const inputClass =
+  'w-full px-4 py-3 bg-slate-50/90 dark:bg-slate-950/70 border border-slate-200 dark:border-slate-700/80 rounded-xl text-sm text-slate-900 dark:text-white placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-blue-500/25 focus:border-blue-500 dark:focus:border-blue-400 transition-all';
 
 export function LoginPage() {
   const [showPass, setShowPass] = useState(false);
   const { login, isLoading } = useAuthStore();
+  const { branding } = useBrandingStore();
   const navigate = useNavigate();
+  const logoUrl =
+    branding?.branding_logo_url ||
+    'https://res.cloudinary.com/dh6uiegxw/image/upload/v1784957805/social_hub/qth6s6bzkoawy0q1qprl.png';
+
   const {
     register,
     handleSubmit,
@@ -188,25 +342,30 @@ export function LoginPage() {
 
   return (
     <AuthShell title="Welcome Back" subtitle="Sign in to continue managing conversations and growth.">
-      <form onSubmit={handleSubmit(onSubmit)} className="space-y-5">
-        
-        {/* SSO Button */}
+      <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
+        {/* SSO Button with real Graxion logo */}
         <button
           type="button"
-          onClick={() => window.location.href = `https://accounts.graxion.in/login?redirect_to=${encodeURIComponent(`${window.location.origin}/sso-callback`)}&product=flow`}
-          className="w-full bg-white/5 hover:bg-white/10 border border-white/10 text-white font-medium py-3 rounded-xl transition-all duration-300 flex items-center justify-center gap-3 mb-6"
+          onClick={() =>
+            (window.location.href = `https://accounts.graxion.in/login?redirect_to=${encodeURIComponent(
+              `${window.location.origin}/sso-callback`,
+            )}&product=flow`)
+          }
+          className="w-full bg-slate-50 hover:bg-slate-100 dark:bg-slate-800/80 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-white font-bold text-sm py-3 rounded-xl transition-all flex items-center justify-center gap-2.5 shadow-xs"
         >
-          <div className="h-6 w-6 rounded bg-gradient-to-br from-brand-500 to-brand-400 text-white flex items-center justify-center text-xs font-bold">G</div>
+          <img src={logoUrl} alt="" aria-hidden="true" className="h-5 w-5 object-contain shrink-0" />
           Continue with Graxion Account
         </button>
 
         <div className="relative flex items-center py-2">
-          <div className="flex-grow border-t border-white/10"></div>
-          <span className="flex-shrink-0 mx-4 text-xs text-gray-500 uppercase tracking-widest">Or sign in with email</span>
-          <div className="flex-grow border-t border-white/10"></div>
+          <div className="flex-grow border-t border-slate-200 dark:border-slate-800" />
+          <span className="flex-shrink-0 mx-3 text-[11px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-wider">
+            Or sign in with email
+          </span>
+          <div className="flex-grow border-t border-slate-200 dark:border-slate-800" />
         </div>
 
-        <AuthInput label="Email" error={errors.email?.message}>
+        <AuthInput label="Email Address" error={errors.email?.message}>
           <input
             {...register('email')}
             type="email"
@@ -215,18 +374,31 @@ export function LoginPage() {
           />
         </AuthInput>
 
-        <AuthInput label="Password" error={errors.password?.message}>
-          <div className="flex items-center justify-end mb-0 -mt-6">
-            <Link to="/forgot-password" className="text-xs text-brand-400 hover:text-brand-300 transition-colors font-medium">Forgot password?</Link>
-          </div>
-          <div className="relative mt-2">
+        <AuthInput
+          label="Password"
+          rightElement={
+            <Link
+              to="/forgot-password"
+              className="text-xs text-blue-600 dark:text-blue-400 hover:text-blue-700 dark:hover:text-blue-300 transition-colors font-bold"
+            >
+              Forgot password?
+            </Link>
+          }
+          error={errors.password?.message}
+        >
+          <div className="relative">
             <input
               {...register('password')}
               type={showPass ? 'text' : 'password'}
-              placeholder="********"
+              placeholder="Enter your password"
               className={`${inputClass} pr-12`}
             />
-            <button type="button" onClick={() => setShowPass(!showPass)} className="absolute right-4 top-3.5 text-gray-500 hover:text-slate-200 transition-colors">
+            <button
+              type="button"
+              onClick={() => setShowPass(!showPass)}
+              aria-label={showPass ? 'Hide password' : 'Show password'}
+              className="absolute right-3.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 transition-colors p-1"
+            >
               {showPass ? <EyeOff size={18} /> : <Eye size={18} />}
             </button>
           </div>
@@ -235,7 +407,7 @@ export function LoginPage() {
         <button
           type="submit"
           disabled={isLoading}
-          className="w-full bg-brand-500 hover:bg-brand-400 text-white font-bold tracking-wide py-3.5 rounded-xl transition-all duration-300 shadow-[0_10px_24px_rgba(34,197,94,0.2)] hover:shadow-[0_14px_34px_rgba(34,197,94,0.3)] hover:-translate-y-0.5 disabled:opacity-70 disabled:hover:translate-y-0 flex items-center justify-center gap-2"
+          className="w-full bg-blue-600 hover:bg-blue-700 text-white font-bold py-3.5 rounded-full shadow-lg shadow-blue-600/25 transition-all active:scale-[0.99] disabled:opacity-70 flex items-center justify-center gap-2 mt-2"
         >
           {isLoading ? (
             <>
@@ -249,9 +421,14 @@ export function LoginPage() {
         </button>
       </form>
 
-      <p className="text-center text-sm text-gray-400 mt-8">
-        Don't have an account?{' '}
-        <Link to="/register" className="text-brand-400 font-semibold hover:text-brand-300 transition-colors">Sign up free</Link>
+      <p className="text-center text-sm text-slate-600 dark:text-slate-400 font-medium mt-6">
+        Don&apos;t have an account?{' '}
+        <Link
+          to="/register"
+          className="text-blue-600 dark:text-blue-400 font-bold hover:text-blue-700 dark:hover:text-blue-300 transition-colors"
+        >
+          Sign up free
+        </Link>
       </p>
 
       <SecurityChallengeModal
@@ -268,8 +445,12 @@ export function LoginPage() {
 export function RegisterPage() {
   const [showPass, setShowPass] = useState(false);
   const { register: registerUser, isLoading } = useAuthStore();
+  const { branding } = useBrandingStore();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
+  const logoUrl =
+    branding?.branding_logo_url ||
+    'https://res.cloudinary.com/dh6uiegxw/image/upload/v1784957805/social_hub/qth6s6bzkoawy0q1qprl.png';
 
   useEffect(() => {
     const refCode = searchParams.get('ref') || searchParams.get('partnerCode') || searchParams.get('ref_code');
@@ -288,7 +469,11 @@ export function RegisterPage() {
   const [formData, setFormData] = useState(null);
 
   const onSubmit = async (data) => {
-    const refCode = searchParams.get('ref') || searchParams.get('partnerCode') || searchParams.get('ref_code') || localStorage.getItem('referralCode');
+    const refCode =
+      searchParams.get('ref') ||
+      searchParams.get('partnerCode') ||
+      searchParams.get('ref_code') ||
+      localStorage.getItem('referralCode');
     const payload = { ...data, ref: refCode || undefined };
     setFormData(payload);
     const result = await registerUser(payload);
@@ -320,30 +505,46 @@ export function RegisterPage() {
   };
 
   return (
-    <AuthShell title="Create Account" subtitle="Start with a premium onboarding flow and launch quickly.">
+    <AuthShell title="Create Account" subtitle="Go live in under 10 minutes — no credit card required.">
       <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
-        
-        {/* SSO Button */}
+        {/* SSO Button with real Graxion logo */}
         <button
           type="button"
-          onClick={() => window.location.href = `https://accounts.graxion.in/register?redirect_to=${encodeURIComponent(`${window.location.origin}/sso-callback`)}&product=flow`}
-          className="w-full bg-white/5 hover:bg-white/10 border border-white/10 text-white font-medium py-3 rounded-xl transition-all duration-300 flex items-center justify-center gap-3 mb-6"
+          onClick={() =>
+            (window.location.href = `https://accounts.graxion.in/register?redirect_to=${encodeURIComponent(
+              `${window.location.origin}/sso-callback`,
+            )}&product=flow`)
+          }
+          className="w-full bg-slate-50 hover:bg-slate-100 dark:bg-slate-800/80 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-white font-bold text-sm py-3 rounded-xl transition-all flex items-center justify-center gap-2.5 shadow-xs"
         >
-          <div className="h-6 w-6 rounded bg-gradient-to-br from-brand-500 to-brand-400 text-white flex items-center justify-center text-xs font-bold">G</div>
+          <img src={logoUrl} alt="" aria-hidden="true" className="h-5 w-5 object-contain shrink-0" />
           Sign up with Graxion Account
         </button>
 
-        <div className="relative flex items-center py-2 mb-2">
-          <div className="flex-grow border-t border-white/10"></div>
-          <span className="flex-shrink-0 mx-4 text-xs text-gray-500 uppercase tracking-widest">Or create with email</span>
-          <div className="flex-grow border-t border-white/10"></div>
+        <div className="relative flex items-center py-1.5">
+          <div className="flex-grow border-t border-slate-200 dark:border-slate-800" />
+          <span className="flex-shrink-0 mx-3 text-[11px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-wider">
+            Or create with email
+          </span>
+          <div className="flex-grow border-t border-slate-200 dark:border-slate-800" />
         </div>
 
         {[
-          { name: 'name', label: 'Full Name', type: 'text', placeholder: 'John Doe' },
+          { name: 'name', label: 'Full Name', type: 'text', placeholder: 'Priya Sharma' },
           { name: 'email', label: 'Email Address', type: 'email', placeholder: 'you@example.com' },
-          { name: 'password', label: 'Password', type: showPass ? 'text' : 'password', placeholder: 'Minimum 8 characters', hasToggle: true },
-          { name: 'confirmPassword', label: 'Confirm Password', type: showPass ? 'text' : 'password', placeholder: 'Re-enter password' },
+          {
+            name: 'password',
+            label: 'Password',
+            type: showPass ? 'text' : 'password',
+            placeholder: 'Minimum 8 characters',
+            hasToggle: true,
+          },
+          {
+            name: 'confirmPassword',
+            label: 'Confirm Password',
+            type: showPass ? 'text' : 'password',
+            placeholder: 'Re-enter password',
+          },
         ].map((field) => (
           <AuthInput key={field.name} label={field.label} error={errors[field.name]?.message}>
             <div className="relative">
@@ -354,7 +555,12 @@ export function RegisterPage() {
                 className={`${inputClass} ${field.hasToggle ? 'pr-12' : ''}`}
               />
               {field.hasToggle && (
-                <button type="button" onClick={() => setShowPass(!showPass)} className="absolute right-4 top-3.5 text-gray-500 hover:text-slate-200 transition-colors">
+                <button
+                  type="button"
+                  onClick={() => setShowPass(!showPass)}
+                  aria-label={showPass ? 'Hide password' : 'Show password'}
+                  className="absolute right-3.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 transition-colors p-1"
+                >
                   {showPass ? <EyeOff size={18} /> : <Eye size={18} />}
                 </button>
               )}
@@ -365,7 +571,7 @@ export function RegisterPage() {
         <button
           type="submit"
           disabled={isLoading}
-          className="w-full bg-brand-500 hover:bg-brand-400 text-white font-bold tracking-wide py-3.5 rounded-xl transition-all duration-300 shadow-[0_10px_24px_rgba(34,197,94,0.2)] hover:shadow-[0_14px_34px_rgba(34,197,94,0.3)] hover:-translate-y-0.5 disabled:opacity-70 disabled:hover:translate-y-0 flex items-center justify-center gap-2 mt-6"
+          className="w-full bg-blue-600 hover:bg-blue-700 text-white font-bold py-3.5 rounded-full shadow-lg shadow-blue-600/25 transition-all active:scale-[0.99] disabled:opacity-70 flex items-center justify-center gap-2 mt-2"
         >
           {isLoading ? (
             <>
@@ -379,9 +585,14 @@ export function RegisterPage() {
         </button>
       </form>
 
-      <p className="text-center text-sm text-gray-400 mt-8">
+      <p className="text-center text-sm text-slate-600 dark:text-slate-400 font-medium mt-6">
         Already have an account?{' '}
-        <Link to="/login" className="text-brand-400 font-semibold hover:text-brand-300 transition-colors">Sign in</Link>
+        <Link
+          to="/login"
+          className="text-blue-600 dark:text-blue-400 font-bold hover:text-blue-700 dark:hover:text-blue-300 transition-colors"
+        >
+          Sign in
+        </Link>
       </p>
 
       <SecurityChallengeModal

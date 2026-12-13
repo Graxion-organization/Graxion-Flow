@@ -1,5 +1,5 @@
 /* Graxion Flow Service Worker — App Shell Caching & Offline Resilience */
-const CACHE_NAME = 'graxion-flow-shell-v1';
+const CACHE_NAME = 'graxion-flow-shell-v2';
 const STATIC_ASSETS = [
   '/',
   '/index.html',
@@ -32,11 +32,13 @@ self.addEventListener('fetch', (event) => {
 
   const url = new URL(request.url);
 
-  // Always bypass Service Worker for API requests, Socket.IO, and cross-origin calls
+  // Always bypass Service Worker for API requests, Socket.IO, dev bundles, and cross-origin calls
   if (
     url.origin !== self.location.origin ||
     url.pathname.startsWith('/api/') ||
-    url.pathname.startsWith('/socket.io/')
+    url.pathname.startsWith('/socket.io/') ||
+    url.pathname.includes('hot-update') ||
+    url.pathname === '/static/js/bundle.js'
   ) {
     return;
   }
@@ -57,8 +59,24 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Static assets (JS/CSS/icons/fonts): Stale-while-revalidate
-  if (/\.(?:js|css|png|jpg|jpeg|svg|webp|ico|woff|woff2)$/i.test(url.pathname)) {
+  // Scripts & styles: Network-first so fresh deployments and UI updates appear immediately
+  if (/\.(?:js|css)$/i.test(url.pathname)) {
+    event.respondWith(
+      fetch(request)
+        .then((response) => {
+          if (response && response.ok && response.type === 'basic') {
+            const copy = response.clone();
+            caches.open(CACHE_NAME).then((cache) => cache.put(request, copy)).catch(() => {});
+          }
+          return response;
+        })
+        .catch(() => caches.match(request))
+    );
+    return;
+  }
+
+  // Media & fonts: Stale-while-revalidate
+  if (/\.(?:png|jpg|jpeg|svg|webp|ico|woff|woff2)$/i.test(url.pathname)) {
     event.respondWith(
       caches.match(request).then((cached) => {
         const networkFetch = fetch(request)

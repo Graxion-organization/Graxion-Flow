@@ -1,5 +1,5 @@
 import React, { useEffect, lazy, Suspense } from "react";
-import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
+import { BrowserRouter, Routes, Route, Navigate, useLocation } from "react-router-dom";
 import { Toaster, toast } from "react-hot-toast";
 import { useAuthStore, useBrandingStore, useFeatureFlagStore } from "./store";
 import { fetchCsrfToken } from "./services/api";
@@ -12,6 +12,34 @@ import OfflineIndicator from "./components/common/OfflineIndicator";
 // Traffic Tracker Component
 const TrafficTracker = () => {
   useCentralTracker('flow');
+  return null;
+};
+
+// Global Scroll-to-Top on route navigation (handles window, document, and #root)
+const ScrollToTop = () => {
+  const { pathname, hash } = useLocation();
+
+  useEffect(() => {
+    const resetScroll = () => {
+      if (hash) {
+        const target = document.getElementById(hash.slice(1));
+        if (target) {
+          target.scrollIntoView({ behavior: "smooth" });
+          return;
+        }
+      }
+      window.scrollTo({ top: 0, left: 0, behavior: "instant" });
+      document.documentElement.scrollTop = 0;
+      document.body.scrollTop = 0;
+      const rootEl = document.getElementById("root");
+      if (rootEl) rootEl.scrollTop = 0;
+    };
+
+    resetScroll();
+    const rafId = window.requestAnimationFrame(resetScroll);
+    return () => window.cancelAnimationFrame(rafId);
+  }, [pathname, hash]);
+
   return null;
 };
 
@@ -189,6 +217,7 @@ export default function App() {
         }}
       />
       <CookieConsentModal />
+      <ScrollToTop />
       <TrafficTracker />
       <OfflineIndicator />
 

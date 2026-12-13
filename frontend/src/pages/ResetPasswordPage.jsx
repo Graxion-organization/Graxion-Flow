@@ -1,13 +1,17 @@
 import React, { useState } from "react";
 import { useNavigate, useSearchParams, Link } from "react-router-dom";
-import { MessageSquare, Loader2 } from "lucide-react";
+import { Loader2, ArrowRight, Eye, EyeOff } from "lucide-react";
 import { authAPI } from "../services/api";
 import toast from "react-hot-toast";
-import { BackgroundElements } from "./AuthPages";
+import { AuthShell, AuthInput } from "./AuthPages";
+
+const inputClass =
+  "w-full px-4 py-3 bg-slate-50/90 dark:bg-slate-950/70 border border-slate-200 dark:border-slate-700/80 rounded-xl text-sm text-slate-900 dark:text-white placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-blue-500/25 focus:border-blue-500 dark:focus:border-blue-400 transition-all";
 
 export default function ResetPasswordPage() {
   const [password, setPassword] = useState("");
   const [confirm, setConfirm] = useState("");
+  const [showPass, setShowPass] = useState(false);
   const [loading, setLoading] = useState(false);
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
@@ -35,60 +39,70 @@ export default function ResetPasswordPage() {
   };
 
   return (
-    <div className="min-h-screen bg-[#060a0f] flex items-center justify-center p-4 relative overflow-hidden font-sans">
-      <BackgroundElements />
-
-      <div className="w-full max-w-md relative z-10 animate-slide-up">
-        <div className="bg-[rgba(255,255,255,0.04)] backdrop-blur-xl border border-[rgba(37,211,102,0.18)] rounded-3xl p-8 shadow-[0_8px_32px_rgba(0,0,0,0.5)] hover:border-[rgba(37,211,102,0.35)] hover:shadow-[0_0_40px_rgba(37,211,102,0.15)] transition-all duration-500">
-          <div className="text-center mb-8">
-            <div className="inline-flex items-center justify-center w-14 h-14 rounded-2xl mb-4 bg-gradient-to-br from-[#25D366] to-[#1aab52] shadow-[0_0_20px_rgba(37,211,102,0.4)] animate-pulse-slow hover:scale-110 transition-transform cursor-pointer">
-              <MessageSquare size={24} className="text-[#060a0f]" />
-            </div>
-            <h1 className="text-3xl font-[800] text-[#e8f5ee] tracking-tight">Set New Password</h1>
-            <p className="text-[#7a9b8a] mt-2 text-sm font-medium">Create a new secure password</p>
-          </div>
-
-          <form onSubmit={onSubmit} className="space-y-5">
-            {[
-              { label: "New Password", val: password, set: setPassword },
-              { label: "Confirm Password", val: confirm, set: setConfirm },
-            ].map((f) => (
-              <div key={f.label} className="group">
-                <label className="block text-xs font-semibold text-[#7a9b8a] uppercase tracking-wider mb-2 group-focus-within:text-[#25D366] transition-colors">
-                  {f.label}
-                </label>
-                <input
-                  type="password"
-                  value={f.val}
-                  onChange={(e) => f.set(e.target.value)}
-                  required
-                  minLength={8}
-                  placeholder="••••••••"
-                  className="w-full px-4 py-3 bg-[#060a0f]/50 border border-[rgba(37,211,102,0.18)] rounded-xl text-[#e8f5ee] placeholder-[#7a9b8a]/50 focus:outline-none focus:ring-2 focus:ring-[#25D366]/40 focus:border-[#25D366] hover:border-[#25D366]/60 transition-all focus:scale-[1.01]"
-                />
-              </div>
-            ))}
+    <AuthShell
+      title="Set New Password"
+      subtitle="Create a strong new password to secure your Graxion Flow workspace."
+    >
+      <form onSubmit={onSubmit} className="space-y-4">
+        <AuthInput label="New Password">
+          <div className="relative">
+            <input
+              type={showPass ? "text" : "password"}
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              required
+              minLength={8}
+              placeholder="Minimum 8 characters"
+              className={`${inputClass} pr-12`}
+            />
             <button
-              type="submit"
-              disabled={loading}
-              className="w-full bg-gradient-to-r from-[#25D366] to-[#1aab52] text-[#060a0f] font-bold tracking-wide py-3.5 rounded-xl transition-all duration-300 shadow-[0_0_20px_rgba(37,211,102,0.3)] hover:shadow-[0_0_35px_rgba(37,211,102,0.6)] hover:-translate-y-1 disabled:opacity-70 disabled:hover:translate-y-0 flex items-center justify-center gap-2 mt-4"
+              type="button"
+              onClick={() => setShowPass(!showPass)}
+              aria-label={showPass ? "Hide password" : "Show password"}
+              className="absolute right-3.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 transition-colors p-1"
             >
-              {loading ? (
-                <>
-                  <Loader2 size={18} className="animate-spin" /> Resetting...
-                </>
-              ) : (
-                "Reset Password →"
-              )}
+              {showPass ? <EyeOff size={18} /> : <Eye size={18} />}
             </button>
-            <p className="text-center text-sm text-[#7a9b8a] mt-8">
-              <Link to="/login" className="text-[#25D366] font-semibold hover:text-[#e8f5ee] hover:drop-shadow-[0_0_8px_rgba(37,211,102,0.8)] transition-all">
-                Back to login
-              </Link>
-            </p>
-          </form>
-        </div>
-      </div>
-    </div>
+          </div>
+        </AuthInput>
+
+        <AuthInput label="Confirm Password">
+          <input
+            type={showPass ? "text" : "password"}
+            value={confirm}
+            onChange={(e) => setConfirm(e.target.value)}
+            required
+            minLength={8}
+            placeholder="Re-enter password"
+            className={inputClass}
+          />
+        </AuthInput>
+
+        <button
+          type="submit"
+          disabled={loading}
+          className="w-full bg-blue-600 hover:bg-blue-700 text-white font-bold py-3.5 rounded-full shadow-lg shadow-blue-600/25 transition-all active:scale-[0.99] disabled:opacity-70 flex items-center justify-center gap-2 mt-2"
+        >
+          {loading ? (
+            <>
+              <Loader2 size={18} className="animate-spin" /> Resetting...
+            </>
+          ) : (
+            <>
+              Reset Password <ArrowRight size={16} />
+            </>
+          )}
+        </button>
+
+        <p className="text-center text-sm text-slate-600 dark:text-slate-400 font-medium pt-2">
+          <Link
+            to="/login"
+            className="text-blue-600 dark:text-blue-400 font-bold hover:text-blue-700 dark:hover:text-blue-300 transition-colors"
+          >
+            Back to Sign In
+          </Link>
+        </p>
+      </form>
+    </AuthShell>
   );
 }

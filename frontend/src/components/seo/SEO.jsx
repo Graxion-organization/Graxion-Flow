@@ -22,8 +22,12 @@ export default function SEO({
     "url": "https://flow.graxion.in",
     "logo": "https://flow.graxion.in/favicon.ico",
     "sameAs": [
-      "https://www.linkedin.com/company/graxion",
-      "https://twitter.com/graxion"
+      "https://instagram.com/Graxionindia",
+      "https://youtube.com/@Graxionindia",
+      "https://facebook.com/Graxionindia",
+      "https://x.com/Graxionindia",
+      "https://linkedin.com/company/Graxionindia",
+      "https://t.me/Graxionindia"
     ]
   };
 
