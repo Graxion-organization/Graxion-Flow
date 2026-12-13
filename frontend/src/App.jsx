@@ -55,7 +55,6 @@ const SocialPublishingPage = lazyWithRetry(() => import("./pages/SocialPublishin
 const LeadsDashboardPage = lazyWithRetry(() => import("./pages/LeadsDashboardPage"));
 const CallbackPage = lazyWithRetry(() => import("./pages/CallbackPage"));
 const SsoCallbackPage = lazyWithRetry(() => import("./pages/SsoCallbackPage"));
-const WhatsAppSignup = lazyWithRetry(() => import("./pages/watsapphd"));
 const AIPresenterPage = lazyWithRetry(() => import("./pages/AIPresenterPage"));
 const YoutubeCallbackPage = lazyWithRetry(() => import("./pages/YoutubeCallbackPage"));
 const LinkedinCallbackPage = lazyWithRetry(() => import("./pages/LinkedinCallbackPage"));

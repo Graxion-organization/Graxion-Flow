@@ -14,12 +14,14 @@ const runtimeSecretRotationState = {
   rotatedAt: null
 };
 
+const EPHEMERAL_DEV_JWT_SECRET = crypto.randomBytes(32).toString('hex');
+
 function getSigningSecret() {
   return (
     process.env.DEVELOPER_JWT_SECRET ||
     process.env.DEVELOPER_MGMT_CLIENT_SECRET ||
     process.env.JWT_SECRET ||
-    'dev_s2s_fallback_signing_secret_do_not_use_in_prod'
+    EPHEMERAL_DEV_JWT_SECRET
   );
 }
 

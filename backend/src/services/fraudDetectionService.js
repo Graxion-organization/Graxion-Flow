@@ -9,6 +9,9 @@ const DISPOSABLE_DOMAINS = new Set([
   'mailinator.com', '10minutemail.com', 'guerrillamail.com', 'tempmail.com', 'yopmail.com'
 ]);
 
+const EPHEMERAL_OTP_SECRET = crypto.randomBytes(32).toString('hex');
+const getOtpSigningSecret = () => process.env.JWT_SECRET || EPHEMERAL_OTP_SECRET;
+
 class FraudDetectionService {
   constructor() {
     this.SCORE_THRESHOLDS = {
@@ -40,7 +43,7 @@ class FraudDetectionService {
     }
 
     // Sign a token to return to the user to provide with the OTP
-    const signedToken = jwt.sign({ email, ip, purpose: 'otp_verification' }, process.env.JWT_SECRET || 'fallback_secret', { expiresIn: '5m' });
+    const signedToken = jwt.sign({ email, ip, purpose: 'otp_verification' }, getOtpSigningSecret(), { expiresIn: '5m' });
 
     return { otp, signedToken };
   }
@@ -50,7 +53,7 @@ class FraudDetectionService {
    */
   async verifyOTP(signedToken, providedOtp) {
     try {
-      const decoded = jwt.verify(signedToken, process.env.JWT_SECRET || 'fallback_secret');
+      const decoded = jwt.verify(signedToken, getOtpSigningSecret());
       if (decoded.purpose !== 'otp_verification') return false;
 
       const { email, ip } = decoded;

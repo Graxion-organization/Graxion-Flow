@@ -1,8 +1,9 @@
 const crypto = require('crypto');
 const AppError = require('../utils/AppError');
 
-// CSRF secret key - ideally in env, but can use ENCRYPTION_KEY or JWT_SECRET
-const getSecret = () => process.env.ENCRYPTION_KEY || process.env.JWT_SECRET || 'default_csrf_secret';
+// CSRF secret key - reads ENCRYPTION_KEY / JWT_SECRET with an ephemeral per-boot random fallback
+const EPHEMERAL_CSRF_SECRET = crypto.randomBytes(32).toString('hex');
+const getSecret = () => process.env.ENCRYPTION_KEY || process.env.JWT_SECRET || EPHEMERAL_CSRF_SECRET;
 
 /**
  * Generate CSRF token and set secure cookie
