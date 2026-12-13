@@ -7,6 +7,7 @@ import { HelmetProvider } from "react-helmet-async";
 import CookieConsentModal from "./components/ui/CookieConsentModal";
 import SEO from "./components/seo/SEO";
 import useCentralTracker from "./hooks/useCentralTracker";
+import OfflineIndicator from "./components/common/OfflineIndicator";
 
 // Traffic Tracker Component
 const TrafficTracker = () => {
@@ -189,6 +190,7 @@ export default function App() {
       />
       <CookieConsentModal />
       <TrafficTracker />
+      <OfflineIndicator />
 
       <ErrorBoundary>
         <Suspense fallback={<LoadingFallback />}>

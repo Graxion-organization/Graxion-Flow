@@ -46,6 +46,7 @@ import {
   Twitter,
 } from "lucide-react";
 import { useAuthStore, useBrandingStore } from "../store";
+import PWAInstallButton from "../components/common/PWAInstallButton";
 
 /* ─────────────────────────────────────────────────────────
    Premium Light Theme Tokens (Self-contained)
@@ -573,6 +574,7 @@ export default function Home() {
 
           {/* Desktop Right Controls */}
           <div className="hidden md:flex items-center gap-3">
+            <PWAInstallButton variant="pill" />
             <button
               onClick={toggleTheme}
               type="button"
@@ -605,6 +607,7 @@ export default function Home() {
 
           {/* Mobile Controls */}
           <div className="flex md:hidden items-center gap-2">
+            <PWAInstallButton variant="mobile-icon" isDark={theme === "dark"} />
             <button
               onClick={toggleTheme}
               type="button"

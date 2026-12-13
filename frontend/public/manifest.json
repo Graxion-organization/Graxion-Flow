@@ -1,16 +1,47 @@
 {
-  "short_name": "Graxion Flow",
-  "name": "Graxion Flow - AI Automation Hub",
-  "description": "Enterprise WhatsApp & Social Media AI Automation SaaS",
+  "id": "/",
+  "name": "Graxion Flow",
+  "short_name": "Graxion",
+  "description": "AI-powered workspace for WhatsApp, Instagram, Facebook, YouTube, LinkedIn and Telegram automation.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "theme_color": "#020617",
+  "background_color": "#020617",
+  "categories": ["business", "productivity", "social"],
   "icons": [
     {
-      "src": "/favicon.ico",
-      "sizes": "64x64 32x32 24x24 16x16",
-      "type": "image/x-icon"
+      "src": "/pwa-192x192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/pwa-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/pwa-maskable-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
     }
   ],
-  "start_url": "/",
-  "display": "standalone",
-  "theme_color": "#020617",
-  "background_color": "#ffffff"
+  "shortcuts": [
+    {
+      "name": "Inbox",
+      "short_name": "Inbox",
+      "url": "/app/conversations",
+      "icons": [{ "src": "/pwa-192x192.png", "sizes": "192x192", "type": "image/png" }]
+    },
+    {
+      "name": "Instagram Auto-DM",
+      "short_name": "Instagram",
+      "url": "/app/instagram",
+      "icons": [{ "src": "/pwa-192x192.png", "sizes": "192x192", "type": "image/png" }]
+    }
+  ]
 }

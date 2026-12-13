@@ -47,6 +47,7 @@ import toast from "react-hot-toast";
 import { formatDistanceToNow } from "date-fns";
 import OrganizationSwitcher from "./OrganizationSwitcher";
 import OnboardingGateway from "./OnboardingGateway";
+import PWAInstallButton from "../common/PWAInstallButton";
 import { useTranslation } from "react-i18next";
 import { motion, AnimatePresence } from "framer-motion";
 
@@ -732,8 +733,9 @@ export default function DashboardLayout() {
             </div>
           </div>
 
-          {/* Right: Theme Toggle + Notifications + User Avatar */}
+          {/* Right: Install App + Theme Toggle + Notifications + User Avatar */}
           <div className="flex items-center gap-1.5 shrink-0">
+            <PWAInstallButton variant="mobile-icon" isDark={isDark} />
             {/* Theme Toggle Button */}
             <button
               onClick={() => setTheme((t) => (t === "dark" ? "light" : "dark"))}
@@ -799,6 +801,7 @@ export default function DashboardLayout() {
             </div>
 
             <div className="flex items-center gap-2 lg:gap-3">
+              <PWAInstallButton variant="header" isDark={isDark} />
               <div className="relative" ref={quickActionRef}>
                 <button
                   onClick={() => setQuickActionOpen(!quickActionOpen)}
