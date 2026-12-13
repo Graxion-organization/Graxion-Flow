@@ -3,6 +3,7 @@ const PostAutomation = require('../models/PostAutomation');
 const CommentDmLog = require('../models/CommentDmLog');
 const InstagramAccount = require('../models/InstagramAccount');
 const InstagramService = require('../services/instagramService');
+const { resolveAccountCredentials } = require('../services/instagramLoginAuthService');
 const AppError = require('../utils/AppError');
 const logger = require('../utils/logger');
 const { emitToUser } = require('../utils/socket');
@@ -268,7 +269,7 @@ exports.saveAutomation = async (req, res, next) => {
           const igAcc = await InstagramAccount.findOne({
             _id: automation.accountId,
             organization: req.organization._id,
-          }).select('+pageAccessToken');
+          }).select('+pageAccessToken +instagramAccessToken');
           if (igAcc) await ensurePageWebhookSubscribed(igAcc);
           await syncAutomationComments(autoPlain, { lookbackHours: 48, retryNotStarted: true });
         } catch (bgErr) {
@@ -308,7 +309,7 @@ exports.toggleAutomation = async (req, res, next) => {
         const igAcc = await InstagramAccount.findOne({
           _id: automation.accountId,
           organization: req.organization._id,
-        }).select('+pageAccessToken');
+        }).select('+pageAccessToken +instagramAccessToken');
         if (igAcc) await ensurePageWebhookSubscribed(igAcc);
         syncSummary = await syncAutomationComments(automation.toObject(), {
           lookbackHours: 168,
@@ -347,7 +348,7 @@ exports.startAllAndSync = async (req, res, next) => {
       const igAcc = await InstagramAccount.findOne({
         _id: accountId,
         organization: orgId,
-      }).select('+pageAccessToken');
+      }).select('+pageAccessToken +instagramAccessToken');
       if (!igAcc) {
         return next(new AppError('Instagram account not found in this organization', 404));
       }
@@ -427,9 +428,10 @@ exports.retryLog = async (req, res, next) => {
     const igAccount = await InstagramAccount.findOne({
       _id: logDoc.accountId,
       organization: req.organization._id,
-    }).select('+pageAccessToken');
+    }).select('+pageAccessToken +instagramAccessToken');
 
-    if (!igAccount || !igAccount.pageAccessToken) {
+    const igCreds = resolveAccountCredentials(igAccount);
+    if (!igAccount || !igCreds.accessToken) {
       return next(new AppError('Connected Instagram account or access token not found', 404));
     }
 
@@ -446,7 +448,7 @@ exports.retryLog = async (req, res, next) => {
       return next(new AppError('No Comment-to-DM rule found for this post. Configure Auto-DM first.', 400));
     }
 
-    const igService = new InstagramService(igAccount.pageAccessToken, igAccount.pageId, igAccount.igAccountId);
+    const igService = InstagramService.fromAccount(igAccount);
     const dmBody = composeDmBody(automation);
 
     logDoc.attempts = (logDoc.attempts || 0) + 1;

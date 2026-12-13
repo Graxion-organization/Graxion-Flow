@@ -11,9 +11,23 @@ const instagramAccountSchema = new mongoose.Schema({
     ref: 'Organization',
     required: true,
   },
+  authMethod: {
+    type: String,
+    enum: ['facebook_page', 'instagram_login'],
+    default: 'facebook_page',
+  },
   igAccountId: {
     type: String,
     required: true,
+  },
+  instagramUserId: {
+    type: String,
+  },
+  instagramAppScopedId: {
+    type: String,
+  },
+  accountType: {
+    type: String,
   },
   igUsername: {
     type: String,
@@ -26,7 +40,10 @@ const instagramAccountSchema = new mongoose.Schema({
   },
   pageId: {
     type: String,
-    required: true,
+    required: function () {
+      return this.authMethod !== 'instagram_login';
+    },
+    default: null,
   },
   pageName: {
     type: String,
@@ -36,8 +53,18 @@ const instagramAccountSchema = new mongoose.Schema({
   },
   pageAccessToken: {
     type: String,
-    required: true,
-    select: false, 
+    required: function () {
+      return this.authMethod !== 'instagram_login';
+    },
+    select: false,
+  },
+  instagramAccessToken: {
+    type: String,
+    select: false,
+  },
+  grantedScopes: {
+    type: [String],
+    default: [],
   },
   status: {
     type: String,
@@ -46,6 +73,7 @@ const instagramAccountSchema = new mongoose.Schema({
   },
   errorMessage: String,
   tokenExpiry: Date,
+  tokenRefreshedAt: Date,
   lastValidatedAt: Date,
   isActive: { type: Boolean, default: true },
   commentBotEnabled: { type: Boolean, default: false },
@@ -63,5 +91,7 @@ const instagramAccountSchema = new mongoose.Schema({
 instagramAccountSchema.index({ user: 1 });
 instagramAccountSchema.index({ organization: 1 });
 instagramAccountSchema.index({ igAccountId: 1 }, { unique: true });
+instagramAccountSchema.index({ instagramAppScopedId: 1 }, { sparse: true });
+instagramAccountSchema.index({ instagramUserId: 1 }, { sparse: true });
 
 module.exports = mongoose.model('InstagramAccount', instagramAccountSchema);

@@ -2,6 +2,7 @@ const AppError = require('../utils/AppError');
 const axios = require('axios');
 const logger = require('../utils/logger');
 const { getMetaApiVersion } = require('../utils/metaApi');
+const { resolveAccountCredentials } = require('./instagramLoginAuthService');
 
 class InstagramService {
 
@@ -11,18 +12,38 @@ class InstagramService {
     logger.error(`Instagram ${context} error: ${errString}`);
 
     if (error.response?.data?.error?.code === 190 || error.response?.data?.error?.code === 104) {
-      throw new AppError('Instagram token expired or invalid. Please delete this account and reconnect via Facebook.', 401);
+      const reconnectHint =
+        this.authMethod === 'instagram_login'
+          ? 'Please reconnect your account with Instagram.'
+          : 'Please delete this account and reconnect via Facebook.';
+      throw new AppError(`Instagram token expired or invalid. ${reconnectHint}`, 401);
     }
     
     throw new AppError(`Instagram API error: ${errString}`, 500);
   }
 
-  constructor(pageAccessToken, pageId, igAccountId) {
-    this.accessToken = pageAccessToken;
-    this.pageId = pageId;
-    this.igAccountId = igAccountId;
+  constructor(accessToken, pageId, igAccountId, options = {}) {
+    this.accessToken = accessToken;
+    this.pageId = pageId || null;
+    this.igAccountId = igAccountId || null;
+    this.authMethod = options?.authMethod === 'instagram_login' ? 'instagram_login' : 'facebook_page';
     this.apiVersion = getMetaApiVersion();
-    this.baseUrl = `https://graph.facebook.com/${this.apiVersion}`;
+    this.baseUrl =
+      this.authMethod === 'instagram_login'
+        ? `https://graph.instagram.com/${this.apiVersion}`
+        : `https://graph.facebook.com/${this.apiVersion}`;
+  }
+
+  /**
+   * Build an InstagramService directly from a Mongoose/lean InstagramAccount document.
+   * Automatically decrypts instagramAccessToken for instagram_login accounts and routes
+   * API calls to graph.instagram.com vs graph.facebook.com.
+   */
+  static fromAccount(account) {
+    const creds = resolveAccountCredentials(account);
+    return new InstagramService(creds.accessToken, creds.pageId, creds.igAccountId, {
+      authMethod: creds.authMethod,
+    });
   }
 
   /**
@@ -367,7 +388,7 @@ class InstagramService {
 
   async sendPrivateReply(commentId, text) {
     try {
-      const endpointId = this.pageId || 'me';
+      const endpointId = this.authMethod === 'instagram_login' ? 'me' : (this.pageId || 'me');
       const cleanText = String(text || '').trim().slice(0, 990);
       if (!cleanText) {
         throw new Error('Private reply message cannot be empty');
@@ -559,8 +580,9 @@ class InstagramService {
 
   async getConversations() {
     try {
+      const endpointId = this.authMethod === 'instagram_login' ? 'me' : (this.pageId || 'me');
       const response = await axios.get(
-        `${this.baseUrl}/${this.pageId}/conversations`,
+        `${this.baseUrl}/${endpointId}/conversations`,
         {
           params: {
             platform: 'instagram',
@@ -692,7 +714,8 @@ class InstagramService {
    */
   async getMedia() {
     try {
-      const response = await axios.get(`${this.baseUrl}/${this.igAccountId}/media`, {
+      const mediaOwner = this.igAccountId || 'me';
+      const response = await axios.get(`${this.baseUrl}/${mediaOwner}/media`, {
         params: {
           fields: 'id,caption,media_type,media_url,permalink,thumbnail_url,timestamp',
           access_token: this.accessToken

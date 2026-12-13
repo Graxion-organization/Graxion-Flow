@@ -148,7 +148,10 @@ async function handleInstagramDM(event, igAccount, agent) {
 
   if (!senderId || !messageId || (!text && !audioUrl)) return;
 
-  if (senderId === igAccount.igAccountId) {
+  const ownAccountIds = new Set(
+    [igAccount.igAccountId, igAccount.instagramUserId, igAccount.instagramAppScopedId].filter(Boolean).map(String)
+  );
+  if (ownAccountIds.has(String(senderId))) {
     logger.info(`Ignored self-DM by the connected account.`);
     return;
   }
@@ -159,7 +162,7 @@ async function handleInstagramDM(event, igAccount, agent) {
     customerIgId: senderId,
   }).sort({ createdAt: -1 });
 
-  const igService = new InstagramService(igAccount.pageAccessToken, igAccount.pageId);
+  const igService = InstagramService.fromAccount(igAccount);
 
   if (!conversation) {
     // Profile lookup is best-effort. A Meta/profile failure must not prevent
@@ -510,10 +513,13 @@ async function handleInstagramComment(event, igAccount, agent) {
   const commenterUsername = payload?.from?.username || payload?.from?.name || commenterId || 'Unknown';
 
   if (!text || !commentId) return;
-  if (commenterId === igAccount.igAccountId) return;
+  const ownAccountIds = new Set(
+    [igAccount.igAccountId, igAccount.instagramUserId, igAccount.instagramAppScopedId].filter(Boolean).map(String)
+  );
+  if (ownAccountIds.has(String(commenterId))) return;
 
   let mediaId = payload?.media?.id;
-  const igService = new InstagramService(igAccount.pageAccessToken, igAccount.pageId, igAccount.igAccountId);
+  const igService = InstagramService.fromAccount(igAccount);
 
   if (!mediaId && commentId) {
     const commentDetails = await igService.getCommentDetails(commentId);
@@ -583,7 +589,7 @@ async function handleInstagramComment(event, igAccount, agent) {
 async function handleInstagramMessageEdit(event, igAccount, agent) {
   const payload = event.payload;
   const editedMid = payload?.message_edit?.mid;
-  const igService = new InstagramService(igAccount.pageAccessToken, igAccount.pageId);
+  const igService = InstagramService.fromAccount(igAccount);
 
   if (!editedMid) return;
 
@@ -593,7 +599,10 @@ async function handleInstagramMessageEdit(event, igAccount, agent) {
   const metaSenderId = messageMeta?.from?.id;
 
   if ((!text && !attachments) || !metaSenderId) return;
-  if (metaSenderId === igAccount.igAccountId) return;
+  const ownAccountIds = new Set(
+    [igAccount.igAccountId, igAccount.instagramUserId, igAccount.instagramAppScopedId].filter(Boolean).map(String)
+  );
+  if (ownAccountIds.has(String(metaSenderId))) return;
 
   let formattedAttachments = [];
   if (attachments && attachments.length > 0) {
@@ -682,7 +691,7 @@ const instagramWebhookWorker = new Worker(IG_WEBHOOK_QUEUE_NAME, async (job) => 
         instagramAccountId,
         senderId: triggerEvent.senderId, // Matches either the DM sender or the commenter
         status: { $in: ['queued', 'processing', 'retrying'] }
-      }).sort({ providerTimestamp: 1 }).populate({ path: 'instagramAccountId', select: '+pageAccessToken' });
+      }).sort({ providerTimestamp: 1 }).populate({ path: 'instagramAccountId', select: '+pageAccessToken +instagramAccessToken' });
       
       if (pendingEvents.length === 0) return;
 

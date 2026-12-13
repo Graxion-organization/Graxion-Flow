@@ -6,6 +6,7 @@ const FacebookAccount = require('../models/FacebookAccount');
 const LinkedInAccount = require('../models/LinkedInAccount');
 const LinkedInService = require('../services/linkedinService');
 const SocialMediaHubService = require('../services/socialMediaHubService');
+const { resolveAccountCredentials } = require('../services/instagramLoginAuthService');
 const SocialPostOrchestratorService = require('../services/socialPostOrchestratorService');
 const SocialPostJob = require('../models/SocialPostJob');
 const PostAIToggle = require('../models/PostAIToggle');
@@ -44,16 +45,23 @@ exports.getConnectedAccounts = async (req, res, next) => {
 
     igAccounts.forEach(acc => {
       const accId = acc._id.toString();
+      const authMethod = acc.authMethod || 'facebook_page';
+      const isExpired =
+        authMethod === 'instagram_login' &&
+        acc.tokenExpiry &&
+        new Date(acc.tokenExpiry).getTime() <= Date.now();
       accounts.push({
         id: accId,
         platform: 'instagram',
         name: acc.igName || acc.igUsername || acc.pageName || 'Instagram Account',
         username: acc.igUsername,
         avatar: acc.profilePictureUrl || acc.fbPagePictureUrl || null,
-        type: 'Business Account',
+        type: acc.accountType === 'MEDIA_CREATOR' ? 'Creator Account' : 'Business Account',
+        authMethod,
+        tokenExpiry: acc.tokenExpiry || null,
         status: acc.status,
         modelId: acc._id,
-        tokenValidity: acc.status === 'error' ? 'expired' : 'valid',
+        tokenValidity: acc.status === 'error' || isExpired ? 'expired' : 'valid',
         reconnectPath: '/instagram',
         errorMessage: acc.errorMessage || '',
       });
@@ -431,16 +439,18 @@ exports.updateProfile = async (req, res, next) => {
 
       if (p.platform === 'instagram' || p.platform === 'facebook') {
         const acc = await InstagramAccount.findOne({ _id: targetModelId, organization: req.organization._id })
-          .select('+pageAccessToken +pageId +igAccountId');
+          .select('+pageAccessToken +instagramAccessToken +pageId +igAccountId');
 
         if (acc) {
+          const creds = resolveAccountCredentials(acc);
           platformConfigs.push({
             id: p.id,
             platform: p.platform,
             name: p.name,
-            accessToken: acc.pageAccessToken,
-            pageId: acc.pageId,
-            igAccountId: acc.igAccountId
+            accessToken: creds.accessToken,
+            authMethod: creds.authMethod,
+            pageId: creds.pageId,
+            igAccountId: creds.igAccountId
           });
         }
       } else {
@@ -492,7 +502,7 @@ exports.uploadMedia = async (req, res, next) => {
 exports.getFeed = async (req, res, next) => {
   try {
     const igAccounts = await InstagramAccount.find({ organization: req.organization._id })
-      .select('+pageAccessToken +pageId +igAccountId');
+      .select('+pageAccessToken +instagramAccessToken +pageId +igAccountId');
     const fbAccounts = require('../models/FacebookAccount').find({ organization: req.organization._id })
       .select('+pageAccessToken +pageId');
 
@@ -503,12 +513,14 @@ exports.getFeed = async (req, res, next) => {
     const platformConfigs = [];
     ig.forEach(acc => {
       if (acc.status === 'connected') {
+        const creds = resolveAccountCredentials(acc);
         platformConfigs.push({
           id: acc._id,
           platform: 'instagram',
-          accessToken: acc.pageAccessToken,
-          pageId: acc.pageId,
-          igAccountId: acc.igAccountId
+          accessToken: creds.accessToken,
+          authMethod: creds.authMethod,
+          pageId: creds.pageId,
+          igAccountId: creds.igAccountId
         });
       }
     });
@@ -629,16 +641,18 @@ exports.deletePost = async (req, res, next) => {
       : accountId;
 
     const acc = await InstagramAccount.findOne({ _id: targetModelId, organization: req.organization._id })
-      .select('+pageAccessToken +pageId +igAccountId');
+      .select('+pageAccessToken +instagramAccessToken +pageId +igAccountId');
 
     if (!acc) return next(new AppError('Account not found', 404));
 
+    const creds = resolveAccountCredentials(acc);
     await SocialMediaHubService.deletePost({
       platform,
       postId,
-      accessToken: acc.pageAccessToken,
-      pageId: acc.pageId,
-      igAccountId: acc.igAccountId
+      accessToken: creds.accessToken,
+      authMethod: creds.authMethod,
+      pageId: creds.pageId,
+      igAccountId: creds.igAccountId
     });
 
     res.status(200).json({
@@ -794,13 +808,12 @@ exports.getInsights = async (req, res, next) => {
       return res.status(200).json({ status: 'success', data });
       
     } else if (platform === 'instagram') {
-      const acc = await InstagramAccount.findById(accountId).select('+pageAccessToken +pageId +igAccountId');
-      if (!acc || !acc.pageAccessToken) throw new Error('Account or Access Token not found');
-      accessToken = acc.pageAccessToken;
-      pageId = acc.pageId;
-      igAccountId = acc.igAccountId;
-      
-      const igService = new (require('../services/instagramService'))(accessToken, pageId, igAccountId);
+      const acc = await InstagramAccount.findById(accountId).select('+pageAccessToken +instagramAccessToken +pageId +igAccountId');
+      const creds = resolveAccountCredentials(acc);
+      if (!acc || !creds.accessToken) throw new Error('Account or Access Token not found');
+
+      const InstagramService = require('../services/instagramService');
+      const igService = InstagramService.fromAccount(acc);
       const data = await igService.getInsights(postId);
       return res.status(200).json({ status: 'success', data });
     } else {

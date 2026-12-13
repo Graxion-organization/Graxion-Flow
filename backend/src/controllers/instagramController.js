@@ -3,6 +3,11 @@ const AppError = require('../utils/AppError');
 const logger = require('../utils/logger');
 const axios = require('axios');
 const { getMetaApiVersion } = require('../utils/metaApi');
+const {
+  resolveAccountCredentials,
+  subscribeInstagramWebhooks,
+  sanitizeAccountForClient,
+} = require('../services/instagramLoginAuthService');
 
 exports.connectAccount = async (req, res, next) => {
   try {
@@ -229,25 +234,34 @@ exports.getDiagnostics = async (req, res, next) => {
 
     const accountMap = new Map();
     if (userId) {
-      const owned = await InstagramAccount.find({ user: userId }).select('+pageAccessToken').lean();
+      const owned = await InstagramAccount.find({ user: userId }).select('+pageAccessToken +instagramAccessToken').lean();
       for (const acc of owned) accountMap.set(String(acc._id), acc);
     }
     if (orgId) {
-      const scoped = await InstagramAccount.find({ organization: orgId }).select('+pageAccessToken').lean();
+      const scoped = await InstagramAccount.find({ organization: orgId }).select('+pageAccessToken +instagramAccessToken').lean();
       for (const acc of scoped) accountMap.set(String(acc._id), acc);
     }
     const accounts = Array.from(accountMap.values());
 
     const diagnostics = [];
     for (const account of accounts) {
-      let tokenStatus = account.pageAccessToken ? 'present' : 'missing';
+      const creds = resolveAccountCredentials(account);
+      let tokenStatus = creds.accessToken ? 'present' : 'missing';
       let tokenError = null;
       let profile = null;
 
-      if (account.pageAccessToken) {
+      if (creds.accessToken) {
         try {
-          const r = await axios.get(`https://graph.facebook.com/${apiVersion}/${account.igAccountId}`, {
-            params: { fields: 'username,name', access_token: account.pageAccessToken },
+          const profileEndpoint =
+            creds.authMethod === 'instagram_login'
+              ? `${creds.baseUrl}/me`
+              : `https://graph.facebook.com/${apiVersion}/${account.igAccountId}`;
+          const profileFields =
+            creds.authMethod === 'instagram_login'
+              ? 'user_id,id,username,name,account_type'
+              : 'username,name';
+          const r = await axios.get(profileEndpoint, {
+            params: { fields: profileFields, access_token: creds.accessToken },
             timeout: 15000,
           });
           profile = r.data;
@@ -260,6 +274,9 @@ exports.getDiagnostics = async (req, res, next) => {
 
       diagnostics.push({
         accountId: account._id,
+        authMethod: creds.authMethod,
+        accountType: account.accountType || null,
+        tokenExpiry: account.tokenExpiry || null,
         igAccountId: account.igAccountId,
         igUsername: account.igUsername,
         pageId: account.pageId,
@@ -334,28 +351,32 @@ exports.updateBotSettings = async (req, res, next) => {
         ...(messengerBotPrompt !== undefined && { messengerBotPrompt })
       },
       { new: true, runValidators: true }
-    ).select('+pageAccessToken');
+    ).select('+pageAccessToken +instagramAccessToken');
 
     if (!account) return next(new AppError('Account not found', 404));
 
     // Force refresh Meta Webhook subscription to ensure 'comments' field is active
     if (commentBotEnabled) {
       try {
-        const apiVersion = getMetaApiVersion();
-        await axios.post(`https://graph.facebook.com/${apiVersion}/${account.pageId}/subscribed_apps`, null, {
-          params: {
-            subscribed_fields: 'messages,messaging_postbacks,feed',
-            access_token: account.pageAccessToken
-          }
-        });
-        logger.info(`Force-refreshed webhook subscription for page ${account.pageId}`);
+        const creds = resolveAccountCredentials(account);
+        if (creds.authMethod === 'instagram_login') {
+          await subscribeInstagramWebhooks(creds.igAccountId, creds.accessToken);
+        } else if (account.pageId && creds.accessToken) {
+          const apiVersion = getMetaApiVersion();
+          await axios.post(`https://graph.facebook.com/${apiVersion}/${account.pageId}/subscribed_apps`, null, {
+            params: {
+              subscribed_fields: 'messages,messaging_postbacks,feed',
+              access_token: creds.accessToken
+            }
+          });
+          logger.info(`Force-refreshed webhook subscription for page ${account.pageId}`);
+        }
       } catch (err) {
         logger.warn(`Failed to refresh Meta subscription: ${err.response?.data?.error?.message || err.message}`);
       }
     }
 
-    const accountObj = account.toObject();
-    delete accountObj.pageAccessToken;
+    const accountObj = sanitizeAccountForClient(account);
 
     res.status(200).json({
       status: 'success',
@@ -387,10 +408,10 @@ exports.getUserInstagramMedia = async (req, res, next) => {
     const account = await InstagramAccount.findOne({
       _id: req.params.accountId,
       organization: req.organization._id
-    }).select('+pageAccessToken');
+    }).select('+pageAccessToken +instagramAccessToken');
     if (!account) return res.status(404).json({status:'fail', message:'Account not found'});
     
-    const igService = new InstagramService(account.pageAccessToken, account.pageId, account.igAccountId);
+    const igService = InstagramService.fromAccount(account);
     const media = await igService.getMedia();
     res.status(200).json({ status: 'success', data: { media } });
   } catch (err) {
@@ -404,10 +425,10 @@ exports.getUserInstagramComments = async (req, res, next) => {
     const account = await InstagramAccount.findOne({
       _id: req.params.accountId,
       organization: req.organization._id
-    }).select('+pageAccessToken');
+    }).select('+pageAccessToken +instagramAccessToken');
     if (!account) return res.status(404).json({status:'fail', message:'Account not found'});
     
-    const igService = new InstagramService(account.pageAccessToken, account.pageId, account.igAccountId);
+    const igService = InstagramService.fromAccount(account);
     const comments = await igService.getMediaComments(req.params.mediaId);
     res.status(200).json({ status: 'success', data: { comments } });
   } catch (err) {
@@ -421,10 +442,10 @@ exports.getUserInstagramStats = async (req, res, next) => {
     const account = await InstagramAccount.findOne({
       _id: req.params.accountId,
       organization: req.organization._id
-    }).select('+pageAccessToken');
+    }).select('+pageAccessToken +instagramAccessToken');
     if (!account) return res.status(404).json({status:'fail', message:'Account not found'});
 
-    const igService = new InstagramService(account.pageAccessToken, account.pageId, account.igAccountId);
+    const igService = InstagramService.fromAccount(account);
     const mediaList = await igService.getMedia();
     let totalPosts = mediaList.length;
     let totalComments = 0;
@@ -460,10 +481,10 @@ exports.sendUserInstagramComment = async (req, res, next) => {
     const account = await InstagramAccount.findOne({
       _id: accountId,
       organization: req.organization._id
-    }).select('+pageAccessToken');
+    }).select('+pageAccessToken +instagramAccessToken');
     if (!account) return res.status(404).json({status:'fail', message:'Account not found'});
     
-    const igService = new InstagramService(account.pageAccessToken, account.pageId, account.igAccountId);
+    const igService = InstagramService.fromAccount(account);
     let result;
     if (type === 'media') {
       result = await igService.postComment(targetId, text);
@@ -497,13 +518,13 @@ exports.aiUserAutoReplyPost = async (req, res, next) => {
     const account = await InstagramAccount.findOne({
       _id: accountId,
       organization: req.organization._id
-    }).select('+pageAccessToken');
+    }).select('+pageAccessToken +instagramAccessToken');
     if (!account) return res.status(404).json({status:'fail', message:'Account not found'});
 
     const user = await User.findById(account.user);
     if (!user || user.subscription.credits <= 0) return res.status(400).json({status:'fail', message:'Insufficient credits'});
 
-    const igService = new InstagramService(account.pageAccessToken, account.pageId, account.igAccountId);
+    const igService = InstagramService.fromAccount(account);
     const comments = await igService.getMediaComments(mediaId);
 
     const pendingComments = comments.filter(c => 

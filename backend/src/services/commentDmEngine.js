@@ -3,6 +3,10 @@ const PostAutomation = require('../models/PostAutomation');
 const CommentDmLog = require('../models/CommentDmLog');
 const InstagramAccount = require('../models/InstagramAccount');
 const InstagramService = require('./instagramService');
+const {
+  resolveAccountCredentials,
+  subscribeInstagramWebhooks,
+} = require('./instagramLoginAuthService');
 const logger = require('../utils/logger');
 const { emitToUser } = require('../utils/socket');
 const { getMetaApiVersion } = require('../utils/metaApi');
@@ -60,13 +64,22 @@ const doesCommentMatchAutomation = (automation, commentText) => {
 };
 
 const ensurePageWebhookSubscribed = async (igAccount) => {
-  if (!igAccount?.pageId || !igAccount?.pageAccessToken) return;
+  if (!igAccount) return;
+  const creds = resolveAccountCredentials(igAccount);
+  if (!creds.accessToken) return;
+
+  if (creds.authMethod === 'instagram_login') {
+    await subscribeInstagramWebhooks(creds.igAccountId, creds.accessToken);
+    return;
+  }
+
+  if (!igAccount.pageId) return;
   try {
     const apiVersion = getMetaApiVersion();
     await axios.post(`https://graph.facebook.com/${apiVersion}/${igAccount.pageId}/subscribed_apps`, null, {
       params: {
         subscribed_fields: 'messages,messaging_postbacks,feed',
-        access_token: igAccount.pageAccessToken,
+        access_token: creds.accessToken,
       },
       timeout: 10000,
     });
@@ -185,7 +198,7 @@ async function processCommentForAutomation({
     }
 
     const dmBody = composeDmBody(postAutomation);
-    const igService = new InstagramService(igAccount.pageAccessToken, igAccount.pageId, igAccount.igAccountId);
+    const igService = InstagramService.fromAccount(igAccount);
 
     let dmStatus = 'failed';
     let dmReason = 'No DM message configured';
@@ -254,13 +267,14 @@ async function syncAutomationComments(automation, { lookbackHours = 24, retryNot
     _id: automation.accountId,
     organization: automation.organization,
     isActive: true,
-  }).select('+pageAccessToken');
+  }).select('+pageAccessToken +instagramAccessToken');
 
-  if (!igAccount || !igAccount.pageAccessToken) {
+  const creds = resolveAccountCredentials(igAccount);
+  if (!igAccount || !creds.accessToken) {
     return result;
   }
 
-  const igService = new InstagramService(igAccount.pageAccessToken, igAccount.pageId, igAccount.igAccountId);
+  const igService = InstagramService.fromAccount(igAccount);
 
   let comments = [];
   try {

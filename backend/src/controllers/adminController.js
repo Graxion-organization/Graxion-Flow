@@ -1382,9 +1382,9 @@ exports.getInstagramMedia = async (req, res, next) => {
   try {
     const InstagramAccount = require('../models/InstagramAccount');
     const InstagramService = require('../services/instagramService');
-    const account = await InstagramAccount.findById(req.params.accountId).select('+pageAccessToken');
+    const account = await InstagramAccount.findById(req.params.accountId).select('+pageAccessToken +instagramAccessToken');
     if (!account) return res.status(404).json({status:'fail', message:'Account not found'});
-    const igService = new InstagramService(account.pageAccessToken, account.pageId, account.igAccountId);
+    const igService = InstagramService.fromAccount(account);
     const media = await igService.getMedia();
     res.status(200).json({ status: 'success', data: { media } });
   } catch (err) {
@@ -1396,9 +1396,9 @@ exports.getInstagramComments = async (req, res, next) => {
   try {
     const InstagramAccount = require('../models/InstagramAccount');
     const InstagramService = require('../services/instagramService');
-    const account = await InstagramAccount.findById(req.params.accountId).select('+pageAccessToken');
+    const account = await InstagramAccount.findById(req.params.accountId).select('+pageAccessToken +instagramAccessToken');
     if (!account) return res.status(404).json({status:'fail', message:'Account not found'});
-    const igService = new InstagramService(account.pageAccessToken, account.pageId, account.igAccountId);
+    const igService = InstagramService.fromAccount(account);
     const comments = await igService.getMediaComments(req.params.mediaId);
     res.status(200).json({ status: 'success', data: { comments } });
   } catch (err) {
@@ -1411,9 +1411,9 @@ exports.sendInstagramComment = async (req, res, next) => {
     const { accountId, targetId, text, type } = req.body;
     const InstagramAccount = require('../models/InstagramAccount');
     const InstagramService = require('../services/instagramService');
-    const account = await InstagramAccount.findById(accountId).select('+pageAccessToken');
+    const account = await InstagramAccount.findById(accountId).select('+pageAccessToken +instagramAccessToken');
     if (!account) return res.status(404).json({status:'fail', message:'Account not found'});
-    const igService = new InstagramService(account.pageAccessToken, account.pageId, account.igAccountId);
+    const igService = InstagramService.fromAccount(account);
     let result;
     if (type === 'media') {
       result = await igService.postComment(targetId, text);
@@ -1446,13 +1446,13 @@ exports.aiAutoReplyPost = async (req, res, next) => {
     const User = require('../models/User');
     const { getIo } = require('../utils/socket');
     
-    const account = await InstagramAccount.findById(accountId).select('+pageAccessToken');
+    const account = await InstagramAccount.findById(accountId).select('+pageAccessToken +instagramAccessToken');
     if (!account) return res.status(404).json({status:'fail', message:'Account not found'});
 
     const user = await User.findById(account.user);
     if (!user || user.subscription.credits <= 0) return res.status(400).json({status:'fail', message:'Insufficient credits'});
 
-    const igService = new InstagramService(account.pageAccessToken, account.pageId, account.igAccountId);
+    const igService = InstagramService.fromAccount(account);
     const comments = await igService.getMediaComments(mediaId);
 
     // Filter comments that need reply
@@ -1505,10 +1505,10 @@ exports.getInstagramStats = async (req, res, next) => {
     const InstagramAccount = require('../models/InstagramAccount');
     const InstagramService = require('../services/instagramService');
     
-    const account = await InstagramAccount.findById(req.params.accountId).select('+pageAccessToken');
+    const account = await InstagramAccount.findById(req.params.accountId).select('+pageAccessToken +instagramAccessToken');
     if (!account) return res.status(404).json({status:'fail', message:'Account not found'});
 
-    const igService = new InstagramService(account.pageAccessToken, account.pageId, account.igAccountId);
+    const igService = InstagramService.fromAccount(account);
     
     // Fetch up to 50 recent media
     const mediaList = await igService.getMedia(); // By default fetches a page (usually 25-50 items)

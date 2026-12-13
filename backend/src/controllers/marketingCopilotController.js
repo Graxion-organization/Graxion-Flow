@@ -21,7 +21,7 @@ const getTargetPlatformsForCampaign = async (organizationId, selectedPlatforms) 
         if (selectedPlatforms.includes('instagram')) {
           targets.push({ platform: 'instagram', id: acc._id.toString(), name: acc.igUsername || 'Instagram' });
         }
-        if (selectedPlatforms.includes('facebook')) {
+        if (selectedPlatforms.includes('facebook') && acc.authMethod !== 'instagram_login' && acc.pageId) {
           targets.push({ platform: 'facebook', id: `fb_${acc._id.toString()}`, name: acc.pageName || 'Facebook' });
         }
       }

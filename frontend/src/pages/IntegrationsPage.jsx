@@ -6,12 +6,13 @@ import {
   Database, Table, MessageSquare, Facebook, Instagram, Youtube, 
   Linkedin, Send, Loader2, ArrowRight, HelpCircle, Workflow, 
   Plus, MoreVertical, LayoutGrid, List, Activity, Key, Book,
-  Code
+  Code, RefreshCw
 } from 'lucide-react';
 import { 
   integrationsAPI, socialHubAPI, whatsappAPI, facebookAPI, 
   instagramAPI, telegramAPI, youtubeAPI, organizationAPI 
 } from '../services/api';
+import { launchInstagramLoginPopup } from '../utils/instagramOAuth';
 import { useAuthStore } from '../store';
 import toast from 'react-hot-toast';
 import { PieChart, Pie, Cell, ResponsiveContainer } from 'recharts';
@@ -423,6 +424,36 @@ export default function IntegrationsPage() {
       toast.error(err.response?.data?.message || 'Failed to connect automatically.');
     } finally {
       setIsSubmitting(false);
+    }
+  };
+
+  const [igDirectConnecting, setIgDirectConnecting] = useState(false);
+
+  const handleDirectInstagramLogin = async () => {
+    if (igDirectConnecting) return;
+    setIgDirectConnecting(true);
+    await launchInstagramLoginPopup({
+      onSuccess: (payload) => {
+        toast.success(payload?.message || 'Instagram Account connected via Instagram Login!');
+        closeModal();
+        loadData();
+      },
+      onError: (errMsg) => {
+        if (errMsg) toast.error(errMsg);
+      },
+      onFinally: () => {
+        setIgDirectConnecting(false);
+      },
+    });
+  };
+
+  const handleRefreshInstagramToken = async (accountId) => {
+    try {
+      const res = await instagramAPI.refreshToken(accountId);
+      toast.success(res.data?.message || 'Instagram token refreshed for 60 days!');
+      loadData();
+    } catch (err) {
+      toast.error(err.response?.data?.message || 'Failed to refresh Instagram token.');
     }
   };
 
@@ -1182,12 +1213,44 @@ export default function IntegrationsPage() {
                 </div>
 
                 {instagramSetupMethod === 'oauth' ? (
-                  <div className="space-y-4 text-center py-4">
-                    <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">Connect your Instagram Business accounts linked to your Facebook Pages. We will automatically discover and link them.</p>
-                    <button onClick={handleInstagramLogin} disabled={isSubmitting} className="w-full flex items-center justify-center gap-3 bg-gradient-to-r from-purple-600 to-pink-600 hover:from-purple-700 hover:to-pink-700 text-white py-2.5 rounded-xl font-medium text-sm transition-all shadow-lg">
-                      {isSubmitting ? <Loader2 className="h-4 w-4 animate-spin" /> : <Instagram size={16} />}
-                      <span>Connect with Instagram</span>
-                    </button>
+                  <div className="space-y-4 py-2">
+                    <div className="p-3.5 rounded-xl border border-pink-200/70 dark:border-pink-500/20 bg-pink-50/50 dark:bg-pink-500/5 space-y-2.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-bold text-slate-900 dark:text-white">Direct Instagram Login</span>
+                        <span className="text-[10px] font-semibold px-2 py-0.5 rounded-md bg-pink-100 dark:bg-pink-500/20 text-pink-700 dark:text-pink-300">No Facebook Page needed</span>
+                      </div>
+                      <p className="text-[11px] text-slate-600 dark:text-slate-400 leading-relaxed">
+                        Connect Instagram Business or Creator accounts directly using Instagram Login for DMs, comments, AI replies, and publishing.
+                      </p>
+                      <button
+                        onClick={handleDirectInstagramLogin}
+                        disabled={isSubmitting || igDirectConnecting}
+                        className="w-full flex items-center justify-center gap-2.5 bg-gradient-to-r from-orange-500 via-pink-600 to-purple-600 hover:opacity-95 text-white py-2.5 rounded-xl font-medium text-sm transition-all shadow-md disabled:opacity-60"
+                      >
+                        {igDirectConnecting ? <Loader2 className="h-4 w-4 animate-spin" /> : <Instagram size={16} />}
+                        <span>{igDirectConnecting ? 'Waiting for Instagram...' : 'Connect with Instagram'}</span>
+                      </button>
+                    </div>
+
+                    <div className="relative flex items-center">
+                      <div className="flex-grow border-t border-slate-200 dark:border-white/10" />
+                      <span className="mx-3 text-[10px] font-bold uppercase tracking-wider text-slate-400">Or via Facebook Page</span>
+                      <div className="flex-grow border-t border-slate-200 dark:border-white/10" />
+                    </div>
+
+                    <div className="space-y-2.5 text-center">
+                      <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
+                        Connect Instagram Business accounts linked to your Facebook Pages.
+                      </p>
+                      <button
+                        onClick={handleInstagramLogin}
+                        disabled={isSubmitting || igDirectConnecting}
+                        className="w-full flex items-center justify-center gap-2.5 bg-[#1877F2] hover:bg-[#166fe5] text-white py-2.5 rounded-xl font-medium text-sm transition-all shadow-md disabled:opacity-60"
+                      >
+                        {isSubmitting ? <Loader2 className="h-4 w-4 animate-spin" /> : <Facebook size={16} />}
+                        <span>Connect via Facebook Page</span>
+                      </button>
+                    </div>
                   </div>
                 ) : (
                   <form onSubmit={handleConnectSubmit} className="space-y-4">
@@ -1314,23 +1377,41 @@ export default function IntegrationsPage() {
                   {activeManageModal.connectedAccounts && activeManageModal.connectedAccounts.length > 0 ? (
                     activeManageModal.connectedAccounts.map((acc, i) => (
                       <div key={acc._id || i} className="flex items-center justify-between p-3 rounded-xl border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-[#0b0c10]">
-                        <div className="flex items-center gap-3">
+                        <div className="flex items-center gap-3 min-w-0">
                           <img src={acc.avatar || activeManageModal.logo} className="w-8 h-8 rounded-full object-cover bg-white shrink-0" onError={(e) => { e.target.src = activeManageModal.logo || 'https://via.placeholder.com/150'; }} />
                           <div className="min-w-0">
-                            <p className="text-sm font-semibold text-slate-800 dark:text-white truncate">{acc.name || 'Account'}</p>
+                            <div className="flex items-center gap-1.5">
+                              <p className="text-sm font-semibold text-slate-800 dark:text-white truncate">{acc.name || 'Account'}</p>
+                              {acc.platform === 'instagram' && (
+                                <span className={`text-[9px] font-semibold px-1.5 py-0.5 rounded shrink-0 ${acc.authMethod === 'instagram_login' ? 'bg-pink-100 text-pink-700 dark:bg-pink-500/20 dark:text-pink-300' : 'bg-blue-100 text-blue-700 dark:bg-blue-500/20 dark:text-blue-300'}`}>
+                                  {acc.authMethod === 'instagram_login' ? 'IG Login' : 'FB Page'}
+                                </span>
+                              )}
+                            </div>
                             <p className="text-[10px] text-slate-500 truncate">{acc.username || acc.platform || 'Connected'}</p>
                           </div>
                         </div>
-                        <button 
-                          onClick={() => {
-                            setActiveManageModal(null);
-                            activeManageModal.type === 'channel' ? handleDisconnectChannel(acc) : handleDisconnectTool(activeManageModal.id, activeManageModal.name);
-                          }}
-                          className="p-2 text-red-500 hover:bg-red-50 dark:hover:bg-red-500/10 rounded-lg transition-colors shrink-0"
-                          title="Disconnect"
-                        >
-                          <Trash2 size={14} />
-                        </button>
+                        <div className="flex items-center gap-1 shrink-0">
+                          {acc.platform === 'instagram' && acc.authMethod === 'instagram_login' && (
+                            <button
+                              onClick={() => handleRefreshInstagramToken(acc.modelId)}
+                              className="p-2 text-slate-500 hover:text-violet-600 hover:bg-violet-50 dark:hover:bg-violet-500/10 rounded-lg transition-colors"
+                              title="Refresh 60-day token"
+                            >
+                              <RefreshCw size={13} />
+                            </button>
+                          )}
+                          <button 
+                            onClick={() => {
+                              setActiveManageModal(null);
+                              activeManageModal.type === 'channel' ? handleDisconnectChannel(acc) : handleDisconnectTool(activeManageModal.id, activeManageModal.name);
+                            }}
+                            className="p-2 text-red-500 hover:bg-red-50 dark:hover:bg-red-500/10 rounded-lg transition-colors shrink-0"
+                            title="Disconnect"
+                          >
+                            <Trash2 size={14} />
+                          </button>
+                        </div>
                       </div>
                     ))
                   ) : (

@@ -26,7 +26,7 @@ class SocialMediaHubService {
         let result;
         switch (p.platform) {
           case 'instagram':
-            const igService = new InstagramService(p.accessToken, p.pageId, p.igAccountId);
+            const igService = new InstagramService(p.accessToken, p.pageId, p.igAccountId, { authMethod: p.authMethod });
             result = await igService.publishPost({ caption, mediaUrls, type });
             break;
           case 'facebook':
@@ -67,7 +67,7 @@ class SocialMediaHubService {
         switch (p.platform) {
           case 'instagram':
             // IG Business profile update via API is limited, but we can try updating the linked FB page
-            const igService = new InstagramService(p.accessToken, p.pageId, p.igAccountId);
+            const igService = new InstagramService(p.accessToken, p.pageId, p.igAccountId, { authMethod: p.authMethod });
             // result = await igService.updateProfile(name, description);
             result = { success: true, message: 'Instagram profile sync simulated', platform: 'instagram' };
             break;
@@ -98,7 +98,7 @@ class SocialMediaHubService {
         let posts = [];
         switch (p.platform) {
           case 'instagram':
-            const igService = new InstagramService(p.accessToken, p.pageId, p.igAccountId);
+            const igService = new InstagramService(p.accessToken, p.pageId, p.igAccountId, { authMethod: p.authMethod });
             posts = await igService.getMedia();
             return posts.map(post => ({
               id: post.id,
@@ -186,11 +186,11 @@ class SocialMediaHubService {
    * Delete a post from a platform
    */
   static async deletePost(params) {
-    const { platform, postId, accessToken, pageId, igAccountId } = params;
+    const { platform, postId, accessToken, pageId, igAccountId, authMethod } = params;
     try {
       switch (platform) {
         case 'instagram':
-          const igService = new InstagramService(accessToken, pageId, igAccountId);
+          const igService = new InstagramService(accessToken, pageId, igAccountId, { authMethod });
           return await igService.deleteMedia(postId);
         case 'facebook':
           const fbService = new FacebookService(accessToken, pageId);

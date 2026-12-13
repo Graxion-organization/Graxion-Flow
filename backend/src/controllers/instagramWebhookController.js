@@ -150,21 +150,28 @@ exports.processWebhookPayload = async (body) => {
 
     if (!igAccountId || igAccountId === '0') continue;
 
-    // Match by igAccountId OR connected Facebook Page ID
+    // Match by igAccountId, Instagram Login user/app-scoped ID, OR connected Facebook Page ID
+    const accountLookupQuery = {
+      $or: [
+        { igAccountId },
+        { instagramUserId: igAccountId },
+        { instagramAppScopedId: igAccountId },
+        { pageId: igAccountId },
+      ],
+    };
+
     let igAccount = await InstagramAccount.findOne({
-      $or: [{ igAccountId }, { pageId: igAccountId }],
+      ...accountLookupQuery,
       status: 'connected',
       isActive: true,
-    }).select('+pageAccessToken');
+    }).select('+pageAccessToken +instagramAccessToken');
 
     if (!igAccount) {
-      igAccount = await InstagramAccount.findOne({
-        $or: [{ igAccountId }, { pageId: igAccountId }],
-      }).select('+pageAccessToken');
+      igAccount = await InstagramAccount.findOne(accountLookupQuery).select('+pageAccessToken +instagramAccessToken');
     }
 
     if (!igAccount) {
-      igAccount = await InstagramAccount.findOne({ isActive: true }).select('+pageAccessToken');
+      igAccount = await InstagramAccount.findOne({ isActive: true }).select('+pageAccessToken +instagramAccessToken');
       if (igAccount) {
         logger.info(`[ACCOUNT_MATCHED_FALLBACK] Matched active Instagram account ${igAccount.igAccountId} for entry ${igAccountId}`);
       }
@@ -177,6 +184,7 @@ exports.processWebhookPayload = async (body) => {
 
     logger.info('[ACCOUNT_MATCHED] Instagram account matched', {
       accountId: igAccount._id,
+      authMethod: igAccount.authMethod || 'facebook_page',
       igAccountId: igAccount.igAccountId,
       pageId: igAccount.pageId,
       organizationId: igAccount.organization,

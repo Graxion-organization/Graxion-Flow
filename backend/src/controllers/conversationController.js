@@ -124,7 +124,7 @@ exports.replyToConversation = async (req, res, next) => {
       query
         .populate({ path: 'whatsappAccount', select: '+accessToken phoneNumberId' })
         .populate({ path: 'telegramAccount', select: '+botToken' })
-        .populate({ path: 'instagramAccount', select: '+pageAccessToken pageId igAccountId' })
+        .populate({ path: 'instagramAccount', select: '+pageAccessToken +instagramAccessToken authMethod pageId igAccountId instagramUserId instagramAppScopedId' })
         .populate({ path: 'facebookAccount', select: '+pageAccessToken pageId' });
 
     let conversation = await populateAccounts(
@@ -182,7 +182,7 @@ exports.replyToConversation = async (req, res, next) => {
     } else if (conversation.platform === 'instagram') {
       const igAccount = conversation.instagramAccount;
       if (!igAccount) return next(new AppError('Instagram account not connected.', 400));
-      const igService = new InstagramService(igAccount.pageAccessToken, igAccount.pageId);
+      const igService = InstagramService.fromAccount(igAccount);
       sentMsg = await igService.sendTextMessage(igAccount.igAccountId, conversation.customerIgId, message, replyToMessageId);
     } else if (conversation.platform === 'facebook') {
       let fbAccount = conversation.facebookAccount;

@@ -12,7 +12,7 @@ async function processUnansweredDMs() {
 
   try {
     // 1. Fetch all active Instagram accounts where comment bot is enabled
-    const accounts = await InstagramAccount.find({ isActive: true, commentBotEnabled: true }).select('+pageAccessToken');
+    const accounts = await InstagramAccount.find({ isActive: true, commentBotEnabled: true }).select('+pageAccessToken +instagramAccessToken');
     
     if (accounts.length === 0) {
       logger.info('[Instagram Worker] No active accounts with Bot enabled. Exiting worker.');
@@ -31,7 +31,10 @@ async function processUnansweredDMs() {
           continue;
         }
 
-        const igService = new InstagramService(account.pageAccessToken, account.pageId, account.igAccountId);
+        const igService = InstagramService.fromAccount(account);
+        const ownAccountIds = new Set(
+          [account.igAccountId, account.instagramUserId, account.instagramAppScopedId].filter(Boolean).map(String)
+        );
         
         // Fetch conversations
         const conversations = await igService.getConversations();
@@ -56,8 +59,8 @@ async function processUnansweredDMs() {
             const latestMessage = messages[0];
 
             // If the latest message was sent by the PAGE/BOT itself, then it's already answered
-            // "from.id" will be the igAccountId if the page sent it. If it's a customer, it will be the customer's ID.
-            if (latestMessage.from && latestMessage.from.id !== account.igAccountId) {
+            // "from.id" will be the account ID if the business sent it. If it's a customer, it will be the customer's ID.
+            if (latestMessage.from && !ownAccountIds.has(String(latestMessage.from.id))) {
               
               // Check if the message is too old (e.g. older than 23 hours). Meta strictly blocks standard replies after 24h.
               const messageAgeHours = (Date.now() - new Date(latestMessage.created_time)) / (1000 * 60 * 60);
@@ -81,7 +84,7 @@ async function processUnansweredDMs() {
                 
                 // Add conversation context
                 const chatHistory = messages.reverse().slice(-10).map(m => ({
-                  role: m.from.id === account.igAccountId ? 'assistant' : 'user',
+                  role: ownAccountIds.has(String(m.from?.id)) ? 'assistant' : 'user',
                   content: m.message || ''
                 })).filter(m => m.content);
 

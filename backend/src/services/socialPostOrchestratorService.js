@@ -4,6 +4,7 @@ const TelegramAccount = require('../models/TelegramAccount');
 const FacebookAccount = require('../models/FacebookAccount');
 const LinkedInAccount = require('../models/LinkedInAccount');
 const InstagramService = require('./instagramService');
+const { resolveAccountCredentials } = require('./instagramLoginAuthService');
 const FacebookService = require('./facebookService');
 const TelegramService = require('./telegramService');
 const YoutubeProvider = require('./youtubeProvider');
@@ -285,21 +286,23 @@ class SocialPostOrchestratorService {
 
       if (p.platform === 'instagram' || p.platform === 'facebook') {
         const query = organizationId ? { _id: targetModelId, organization: organizationId } : { _id: targetModelId, user: userId };
-        const acc = await InstagramAccount.findOne(query).select('+pageAccessToken +pageId +igAccountId');
+        const acc = await InstagramAccount.findOne(query).select('+pageAccessToken +instagramAccessToken +pageId +igAccountId');
 
         if (!acc) {
           logger.warn(`Account not found: platform=${p.platform}, targetModelId=${targetModelId}, user=${userId}`);
           continue;
         }
 
+        const creds = resolveAccountCredentials(acc);
         configs.push({
           id: pid,
           modelId: targetModelId,
           platform: p.platform,
           name: p.name,
-          accessToken: acc.pageAccessToken,
-          pageId: acc.pageId,
-          igAccountId: acc.igAccountId,
+          accessToken: creds.accessToken,
+          authMethod: creds.authMethod,
+          pageId: creds.pageId,
+          igAccountId: creds.igAccountId,
           status: acc.status === 'error' || acc.status === 'disconnected' ? 'error' : 'connected',
           reconnectPath: '/instagram',
         });
@@ -623,7 +626,7 @@ class SocialPostOrchestratorService {
 
           let result;
           if (exec.platform === 'instagram') {
-            const ig = new InstagramService(config.accessToken, config.pageId, config.igAccountId);
+            const ig = new InstagramService(config.accessToken, config.pageId, config.igAccountId, { authMethod: config.authMethod });
             result = await ig.publishPost({ caption: exec.formattedContent.text, mediaUrls, type: finalType });
           } else if (exec.platform === 'facebook') {
             const fb = new FacebookService(config.accessToken, config.pageId);
