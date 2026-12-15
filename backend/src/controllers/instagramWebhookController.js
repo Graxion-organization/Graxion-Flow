@@ -41,41 +41,71 @@ function normalizeInstagramChangeMessage(value) {
   };
 }
 
+const IN_MEMORY_DEDUP_TTL_MS = 10 * 60 * 1000; // 10 minutes
+const IN_MEMORY_DEDUP_MAX_SIZE = 5000;
+const inMemoryDedupCache = new Map();
+
+function claimInMemoryDedup(eventId) {
+  const now = Date.now();
+  const existingExp = inMemoryDedupCache.get(eventId);
+  if (existingExp && existingExp > now) {
+    return false;
+  }
+  if (inMemoryDedupCache.size >= IN_MEMORY_DEDUP_MAX_SIZE) {
+    for (const [k, exp] of inMemoryDedupCache.entries()) {
+      if (exp <= now || inMemoryDedupCache.size >= IN_MEMORY_DEDUP_MAX_SIZE) {
+        inMemoryDedupCache.delete(k);
+        if (inMemoryDedupCache.size < IN_MEMORY_DEDUP_MAX_SIZE * 0.8) break;
+      }
+    }
+  }
+  inMemoryDedupCache.set(eventId, now + IN_MEMORY_DEDUP_TTL_MS);
+  return true;
+}
+
 async function persistAndEnqueueEvent(igAccount, eventType, eventId, senderId, payload, extras = {}) {
   try {
+    if (!claimInMemoryDedup(eventId)) {
+      logger.info(`[DEDUPLICATION_LOCAL_HIT] Duplicate Instagram event ${eventId} dropped by in-memory lock.`);
+      return { deduplicated: true, layer: 'memory' };
+    }
+
     try {
       const { isRedisReady } = require('../config/redis');
       if (isRedisReady() && typeof redis.set === 'function') {
         const isNew = await redis.set(`ig_dedup_${eventId}`, '1', 'EX', 3600, 'NX');
         if (!isNew) {
-          logger.info(`[DEDUPLICATION_MEMORY_HIT] Duplicate Instagram event ${eventId} dropped by Redis lock.`);
-          return;
+          logger.info(`[DEDUPLICATION_REDIS_HIT] Duplicate Instagram event ${eventId} dropped by Redis lock.`);
+          return { deduplicated: true, layer: 'redis' };
         }
       }
     } catch (redisErr) {
       logger.warn(`[Webhook Controller] Redis dedup skipped/failed for ${eventId}: ${redisErr.message}`);
     }
 
-    const event = await InstagramWebhookEvent.findOneAndUpdate(
-      { provider: 'instagram', eventId },
-      {
-        $setOnInsert: {
-          eventType,
-          organizationId: igAccount.organization,
-          instagramAccountId: igAccount._id,
-          senderId,
-          payload,
-          providerTimestamp: new Date(payload.timestamp || Date.now()),
-          status: 'queued',
-          ...extras
-        }
-      },
-      { upsert: true, new: true }
-    );
-
-    if (event.status !== 'queued' && event.status !== 'received') {
-      logger.info(`[DEDUPLICATION_DB_HIT] Event ${eventId} already processed/processing in DB. Skipping duplicate.`);
-      return;
+    // Atomic insert guarded by unique index { provider: 1, eventId: 1 }.
+    // Prevents dual-delivery race conditions (e.g., Facebook Page + Instagram Login webhook overlap)
+    // even when Redis is offline or two deliveries arrive while status is still 'queued'.
+    let event;
+    try {
+      event = await InstagramWebhookEvent.create({
+        provider: 'instagram',
+        eventId,
+        eventType,
+        organizationId: igAccount.organization,
+        instagramAccountId: igAccount._id,
+        senderId,
+        payload,
+        providerTimestamp: new Date(payload.timestamp || Date.now()),
+        status: 'queued',
+        ...extras,
+      });
+    } catch (createErr) {
+      if (createErr && (createErr.code === 11000 || createErr.code === 11001)) {
+        logger.info(`[DEDUPLICATION_DB_UNIQUE_HIT] Event ${eventId} already persisted in DB. Skipping duplicate.`);
+        return { deduplicated: true, layer: 'db_unique' };
+      }
+      throw createErr;
     }
 
     if (eventType === 'comment') {
@@ -295,3 +325,5 @@ exports.receiveMessage = async (req, res) => {
     return res.status(200).send('EVENT_RECEIVED_WITH_ERRORS');
   }
 };
+
+exports.persistAndEnqueueEvent = persistAndEnqueueEvent;

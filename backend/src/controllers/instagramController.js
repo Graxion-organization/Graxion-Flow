@@ -6,8 +6,98 @@ const { getMetaApiVersion } = require('../utils/metaApi');
 const {
   resolveAccountCredentials,
   subscribeInstagramWebhooks,
+  unsubscribeInstagramWebhooks,
+  decryptInstagramToken,
   sanitizeAccountForClient,
 } = require('../services/instagramLoginAuthService');
+
+const escapeRegex = (str) => String(str || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/**
+ * Safely upsert an Instagram account connected via Facebook Page auth.
+ * - Prevents cross-organization hijacking.
+ * - Cleanly transitions an existing `instagram_login` record back to `facebook_page`
+ *   (resets authMethod, clears Instagram Login token/expiry/scopes, unsubscribes old IG Login webhook,
+ *    and preserves existing bot settings & conversations).
+ */
+async function upsertFacebookPageInstagramAccount({
+  userId,
+  organizationId,
+  igAccountId,
+  igUsername,
+  igName,
+  profilePictureUrl,
+  pageId,
+  pageName,
+  fbPagePictureUrl,
+  pageAccessToken,
+}) {
+  let existing = await InstagramAccount.findOne({
+    $or: [
+      { igAccountId },
+      { instagramUserId: igAccountId },
+      { instagramAppScopedId: igAccountId },
+    ],
+  }).select('+instagramAccessToken +pageAccessToken');
+
+  if (!existing && igUsername) {
+    existing = await InstagramAccount.findOne({
+      organization: organizationId,
+      igUsername: new RegExp(`^${escapeRegex(igUsername)}$`, 'i'),
+    }).select('+instagramAccessToken +pageAccessToken');
+  }
+
+  if (existing && existing.organization && String(existing.organization) !== String(organizationId)) {
+    throw new AppError(
+      'This Instagram account is already connected to another Graxion Flow workspace. Disconnect it there first before reconnecting.',
+      409
+    );
+  }
+
+  const wasInstagramLogin = existing?.authMethod === 'instagram_login';
+  const previousIgToken = wasInstagramLogin && existing?.instagramAccessToken
+    ? decryptInstagramToken(existing.instagramAccessToken)
+    : '';
+  const previousIgId = existing?.igAccountId || existing?.instagramUserId || null;
+
+  const updateFields = {
+    user: userId,
+    organization: organizationId,
+    authMethod: 'facebook_page',
+    igAccountId,
+    igUsername: igUsername || existing?.igUsername || 'Instagram Account',
+    ...(igName !== undefined && { igName }),
+    ...(profilePictureUrl !== undefined && { profilePictureUrl }),
+    pageId,
+    ...(pageName !== undefined && { pageName }),
+    ...(fbPagePictureUrl !== undefined && { fbPagePictureUrl }),
+    pageAccessToken,
+    instagramAccessToken: undefined,
+    grantedScopes: [],
+    tokenExpiry: null,
+    tokenRefreshedAt: null,
+    lastValidatedAt: new Date(),
+    status: 'connected',
+    errorMessage: '',
+    isActive: true,
+  };
+
+  let account;
+  if (existing) {
+    Object.assign(existing, updateFields);
+    account = await existing.save();
+  } else {
+    account = await InstagramAccount.create(updateFields);
+  }
+
+  if (wasInstagramLogin && previousIgId && previousIgToken) {
+    await unsubscribeInstagramWebhooks(previousIgId, previousIgToken);
+  }
+
+  return account;
+}
+
+exports.upsertFacebookPageInstagramAccount = upsertFacebookPageInstagramAccount;
 
 exports.connectAccount = async (req, res, next) => {
   try {
@@ -27,19 +117,14 @@ exports.connectAccount = async (req, res, next) => {
       return next(new AppError('Invalid Access Token or Instagram Account ID', 400));
     }
 
-    const account = await InstagramAccount.findOneAndUpdate(
-      { igAccountId },
-      {
-        user: req.user._id,
-        organization: req.organization._id,
-        igUsername,
-        pageId,
-        pageAccessToken,
-        status: 'connected',
-        isActive: true,
-      },
-      { new: true, upsert: true }
-    );
+    const account = await upsertFacebookPageInstagramAccount({
+      userId: req.user._id,
+      organizationId: req.organization._id,
+      igAccountId,
+      igUsername,
+      pageId,
+      pageAccessToken,
+    });
 
     // Automatically subscribe the page to the app's webhooks
     try {
@@ -54,8 +139,7 @@ exports.connectAccount = async (req, res, next) => {
       logger.warn(`Failed to auto-subscribe page ${pageId} to webhooks. You may need to do it manually in the Meta App Dashboard.`);
     }
 
-    const accountObj = account.toObject();
-    delete accountObj.pageAccessToken;
+    const accountObj = sanitizeAccountForClient(account);
 
     res.status(200).json({
       status: 'success',
@@ -149,25 +233,20 @@ exports.autoConnect = async (req, res, next) => {
             logger.warn(`Could not fetch details for IG Account ${igAccountId}`);
           }
 
-          // Save to DB
+          // Save to DB (handles both fresh FB Page connections and clean switch from Instagram Login)
           const fbPagePictureUrl = page.picture?.data?.url || '';
-          const account = await InstagramAccount.findOneAndUpdate(
-            { igAccountId },
-            {
-              user: req.user._id,
-              organization: req.organization._id,
-              igUsername,
-              igName,
-              profilePictureUrl,
-              pageId: page.id,
-              pageName: page.name || 'Facebook Page',
-              fbPagePictureUrl,
-              pageAccessToken: page.access_token,
-              status: 'connected',
-              isActive: true,
-            },
-            { new: true, upsert: true }
-          );
+          const account = await upsertFacebookPageInstagramAccount({
+            userId: req.user._id,
+            organizationId: req.organization._id,
+            igAccountId,
+            igUsername,
+            igName,
+            profilePictureUrl,
+            pageId: page.id,
+            pageName: page.name || 'Facebook Page',
+            fbPagePictureUrl,
+            pageAccessToken: page.access_token,
+          });
           
           connectedAccounts.push(account);
 
@@ -185,6 +264,9 @@ exports.autoConnect = async (req, res, next) => {
           }
         }
       } catch (err) {
+        if (err.statusCode === 409) {
+          return next(err);
+        }
         logger.error(`Error processing page ${page.id}: ${err.message}`);
       }
     }
@@ -193,11 +275,7 @@ exports.autoConnect = async (req, res, next) => {
       return next(new AppError('No connected Instagram Professional Accounts found on your Facebook Pages. Please link your Instagram account to a Facebook page first.', 404));
     }
 
-    const cleanAccounts = connectedAccounts.map(acc => {
-      const obj = acc.toObject();
-      delete obj.pageAccessToken;
-      return obj;
-    });
+    const cleanAccounts = connectedAccounts.map((acc) => sanitizeAccountForClient(acc));
 
     res.status(200).json({
       status: 'success',

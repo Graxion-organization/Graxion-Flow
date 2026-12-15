@@ -265,9 +265,9 @@ const inferServiceAndProvider = (msgStr, meta = {}) => {
     } else if (lower.includes('cloudinary') || lower.includes('upload') || lower.includes('media')) {
       service = 'storage';
       provider = provider || 'cloudinary';
-    } else if (lower.includes('email') || lower.includes('smtp') || lower.includes('nodemailer')) {
+    } else if (lower.includes('email') || lower.includes('resend') || lower.includes('smtp')) {
       service = 'email';
-      provider = provider || 'smtp';
+      provider = provider || 'resend';
     } else {
       service = 'internal';
       provider = provider || 'internal';

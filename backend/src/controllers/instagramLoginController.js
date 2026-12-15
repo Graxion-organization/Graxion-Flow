@@ -1,8 +1,12 @@
 const crypto = require('crypto');
+const axios = require('axios');
 const mongoose = require('mongoose');
 const InstagramAccount = require('../models/InstagramAccount');
+const FacebookAccount = require('../models/FacebookAccount');
 const AppError = require('../utils/AppError');
 const logger = require('../utils/logger');
+const { getMetaApiVersion } = require('../utils/metaApi');
+const { safeDecrypt } = require('../utils/encryption');
 const {
   INSTAGRAM_LOGIN_SCOPES,
   OAUTH_STATE_COOKIE_NAME,
@@ -22,6 +26,8 @@ const {
   renderOAuthCallbackHtml,
   sanitizeAccountForClient,
 } = require('../services/instagramLoginAuthService');
+
+const escapeRegex = (str) => String(str || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 const sendPopupCallbackResponse = (res, { success, payload, targetOrigin }) => {
   const nonce = crypto.randomBytes(16).toString('base64');
@@ -172,13 +178,22 @@ exports.handleCallback = async (req, res) => {
     const profile = await fetchInstagramProfile(longTokenData.accessToken);
 
     // 4. Prevent hijacking an Instagram account already connected to a different organization
-    const existing = await InstagramAccount.findOne({
+    let existing = await InstagramAccount.findOne({
       $or: [
         { igAccountId: profile.igAccountId },
         ...(profile.instagramUserId ? [{ instagramUserId: profile.instagramUserId }] : []),
         ...(profile.instagramAppScopedId ? [{ instagramAppScopedId: profile.instagramAppScopedId }] : []),
       ],
-    });
+    }).select('+pageAccessToken +instagramAccessToken');
+
+    // Same-org username fallback prevents duplicate cards if Meta returns an app-scoped ID
+    // that differs from a previously stored Facebook-Page IG business ID
+    if (!existing && profile.igUsername) {
+      existing = await InstagramAccount.findOne({
+        organization: organizationId,
+        igUsername: new RegExp(`^${escapeRegex(profile.igUsername)}$`, 'i'),
+      }).select('+pageAccessToken +instagramAccessToken');
+    }
 
     if (existing && existing.organization && String(existing.organization) !== String(organizationId)) {
       return sendPopupCallbackResponse(res, {
@@ -189,6 +204,10 @@ exports.handleCallback = async (req, res) => {
         targetOrigin,
       });
     }
+
+    const previousAuthMethod = existing?.authMethod || 'facebook_page';
+    const previousPageId = existing?.pageId || null;
+    const previousPageToken = existing?.pageAccessToken ? safeDecrypt(existing.pageAccessToken) : '';
 
     // 5. Encrypt long-lived token and persist/upsert without clobbering existing bot settings
     const encryptedToken = encryptInstagramToken(longTokenData.accessToken);
@@ -229,7 +248,37 @@ exports.handleCallback = async (req, res) => {
       account = await InstagramAccount.create(updateFields);
     }
 
-    // 6. Subscribe the Instagram account to webhooks (messages & comments)
+    // 6. If transitioned from Facebook Page auth, unsubscribe the old FB Page webhook
+    // ONLY when no active FacebookAccount integration shares that same Facebook Page
+    if (existing && previousAuthMethod !== 'instagram_login' && previousPageId && previousPageToken) {
+      try {
+        const sharedFbPage = await FacebookAccount.exists({
+          pageId: previousPageId,
+          status: 'connected',
+          isActive: true,
+        });
+        if (!sharedFbPage) {
+          const apiVersion = getMetaApiVersion();
+          await axios.delete(`https://graph.facebook.com/${apiVersion}/${previousPageId}/subscribed_apps`, {
+            params: { access_token: previousPageToken },
+            timeout: 15000,
+          });
+          logger.info(
+            `[InstagramLogin] Unsubscribed previous Facebook Page ${previousPageId} webhooks after switching @${account.igUsername} to Instagram Login.`
+          );
+        } else {
+          logger.info(
+            `[InstagramLogin] Kept Facebook Page ${previousPageId} webhooks active because an active FacebookAccount uses it; duplicate IG events are deduplicated automatically.`
+          );
+        }
+      } catch (unsubErr) {
+        logger.warn(
+          `[InstagramLogin] Could not unsubscribe previous Facebook Page ${previousPageId} webhooks: ${unsubErr.response?.data?.error?.message || unsubErr.message}`
+        );
+      }
+    }
+
+    // 7. Subscribe the Instagram account to webhooks (messages & comments)
     const webhookSub = await subscribeInstagramWebhooks(profile.igAccountId, longTokenData.accessToken);
 
     const safeAccount = sanitizeAccountForClient(account);

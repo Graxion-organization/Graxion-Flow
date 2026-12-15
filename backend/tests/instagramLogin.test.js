@@ -16,15 +16,23 @@ const authService = require('../src/services/instagramLoginAuthService');
 const InstagramService = require('../src/services/instagramService');
 const InstagramAccount = require('../src/models/InstagramAccount');
 const { verifyMetaSignature } = require('../src/middleware/verifyWebhookSignature');
+const instagramQueue = require('../src/queues/instagramQueue');
+instagramQueue.enqueueInstagramWebhook = async () => ({ id: 'mock_job' });
 const instagramWebhookController = require('../src/controllers/instagramWebhookController');
+const instagramController = require('../src/controllers/instagramController');
+const instagramLoginController = require('../src/controllers/instagramLoginController');
+const FacebookAccount = require('../src/models/FacebookAccount');
+const InstagramWebhookEvent = require('../src/models/InstagramWebhookEvent');
 const commentDmEngine = require('../src/services/commentDmEngine');
 
 const originalPost = axios.post;
 const originalGet = axios.get;
+const originalDelete = axios.delete;
 
 function restoreAxios() {
   axios.post = originalPost;
   axios.get = originalGet;
+  axios.delete = originalDelete;
 }
 
 async function runTests() {
@@ -429,6 +437,235 @@ async function runTests() {
     assert.ok(calls[0].url.startsWith('https://graph.instagram.com/') && calls[0].url.endsWith('/17841400001234567/media'));
     assert.ok(calls[1].url.startsWith('https://graph.instagram.com/') && calls[1].url.endsWith('/container_ig_01'));
     assert.ok(calls[2].url.startsWith('https://graph.instagram.com/') && calls[2].url.endsWith('/17841400001234567/media_publish'));
+  });
+
+  await test('10. Reverse switch (instagram_login -> facebook_page) resets authMethod, clears IG token, unsubscribes IG webhook, preserves bot settings, and blocks cross-org hijack', async () => {
+    const deleteCalls = [];
+    axios.delete = async (url, cfg) => {
+      deleteCalls.push({ url, params: cfg?.params });
+      return { data: { success: true } };
+    };
+
+    const origFindOne = InstagramAccount.findOne;
+    try {
+      const existingDoc = {
+        _id: 'acc_1',
+        user: 'user_1',
+        organization: 'org_1',
+        authMethod: 'instagram_login',
+        igAccountId: '17841400001234567',
+        instagramUserId: '17841400001234567',
+        igUsername: 'brand_demo',
+        instagramAccessToken: authService.encryptInstagramToken('IG_OLD_TOKEN_999'),
+        grantedScopes: authService.INSTAGRAM_LOGIN_SCOPES,
+        tokenExpiry: new Date(Date.now() + 30 * 86400 * 1000),
+        commentBotEnabled: true,
+        messengerBotEnabled: true,
+        commentBotPrompt: 'Custom comment prompt',
+        save: async function () { return this; },
+      };
+
+      InstagramAccount.findOne = () => ({
+        select: async () => existingDoc,
+      });
+
+      // Cross-org attempt must throw 409
+      let crossOrgErr = null;
+      try {
+        await instagramController.upsertFacebookPageInstagramAccount({
+          userId: 'user_2',
+          organizationId: 'org_other',
+          igAccountId: '17841400001234567',
+          igUsername: 'brand_demo',
+          pageId: 'page_999',
+          pageAccessToken: 'EAA_NEW_FB_TOKEN',
+        });
+      } catch (e) {
+        crossOrgErr = e;
+      }
+      assert.ok(crossOrgErr && crossOrgErr.statusCode === 409, 'Cross-org FB reconnect must return 409');
+      assert.strictEqual(deleteCalls.length, 0);
+
+      // Same-org reverse transition must switch back cleanly
+      const switched = await instagramController.upsertFacebookPageInstagramAccount({
+        userId: 'user_1',
+        organizationId: 'org_1',
+        igAccountId: '17841400001234567',
+        igUsername: 'brand_demo',
+        pageId: 'page_123',
+        pageName: 'Brand FB Page',
+        pageAccessToken: 'EAA_NEW_FB_TOKEN',
+      });
+
+      assert.strictEqual(switched.authMethod, 'facebook_page');
+      assert.strictEqual(switched.pageId, 'page_123');
+      assert.strictEqual(switched.pageAccessToken, 'EAA_NEW_FB_TOKEN');
+      assert.strictEqual(switched.instagramAccessToken, undefined);
+      assert.strictEqual(switched.tokenExpiry, null);
+      assert.deepStrictEqual(switched.grantedScopes, []);
+      // Existing bot settings preserved
+      assert.strictEqual(switched.commentBotEnabled, true);
+      assert.strictEqual(switched.messengerBotEnabled, true);
+      assert.strictEqual(switched.commentBotPrompt, 'Custom comment prompt');
+      // Old Instagram Login webhook unsubscribed
+      assert.strictEqual(deleteCalls.length, 1);
+      assert.ok(deleteCalls[0].url.startsWith('https://graph.instagram.com/'));
+      assert.ok(deleteCalls[0].url.endsWith('/17841400001234567/subscribed_apps'));
+      assert.strictEqual(deleteCalls[0].params.access_token, 'IG_OLD_TOKEN_999');
+    } finally {
+      InstagramAccount.findOne = origFindOne;
+    }
+  });
+
+  await test('11. Forward switch (facebook_page -> instagram_login) unsubscribes old FB Page webhook only when no active FacebookAccount shares it', async () => {
+    const deleteCalls = [];
+    axios.post = async (url) => {
+      if (url === 'https://api.instagram.com/oauth/access_token') {
+        return { data: { access_token: 'SHORT_T', user_id: '17841400005555555', permissions: authService.INSTAGRAM_LOGIN_SCOPES } };
+      }
+      if (url.includes('/subscribed_apps')) return { data: { success: true } };
+      throw new Error(`Unexpected POST ${url}`);
+    };
+    axios.get = async (url) => {
+      if (url === 'https://graph.instagram.com/access_token') {
+        return { data: { access_token: 'LONG_T', expires_in: 5184000 } };
+      }
+      if (url.endsWith('/me')) {
+        return { data: { user_id: '17841400005555555', id: 'app_scoped_555', username: 'switch_brand', name: 'Switch Brand', account_type: 'BUSINESS' } };
+      }
+      throw new Error(`Unexpected GET ${url}`);
+    };
+    axios.delete = async (url, cfg) => {
+      deleteCalls.push({ url, params: cfg?.params });
+      return { data: { success: true } };
+    };
+
+    const origFindOne = InstagramAccount.findOne;
+    const origFbExists = FacebookAccount.exists;
+    try {
+      const runCallbackWithSharedFb = async (sharedFbExists) => {
+        deleteCalls.length = 0;
+        const { state, nonce } = authService.createOAuthState({
+          userId: 'user_1',
+          organizationId: 'org_1',
+          redirectUri: 'https://apiflow.graxion.in/api/instagram/oauth/callback',
+          origin: 'https://flow.graxion.in',
+        });
+
+        const existingFbIgDoc = {
+          _id: 'acc_fb_1',
+          user: 'user_1',
+          organization: 'org_1',
+          authMethod: 'facebook_page',
+          igAccountId: '17841400005555555',
+          igUsername: 'switch_brand',
+          pageId: 'fb_page_777',
+          pageAccessToken: 'EAA_OLD_PAGE_TOKEN',
+          commentBotEnabled: true,
+          save: async function () { return this; },
+        };
+
+        InstagramAccount.findOne = () => ({ select: async () => existingFbIgDoc });
+        FacebookAccount.exists = async () => sharedFbExists;
+
+        let sentHtml = '';
+        const res = {
+          clearCookie: () => {},
+          setHeader: () => {},
+          status: () => ({ type: () => ({ send: (h) => { sentHtml = h; } }) }),
+        };
+
+        await instagramLoginController.handleCallback(
+          {
+            query: { code: 'CODE_123', state },
+            cookies: { [authService.OAUTH_STATE_COOKIE_NAME]: nonce },
+            headers: {},
+            get: () => 'apiflow.graxion.in',
+          },
+          res
+        );
+
+        assert.ok(sentHtml.includes('INSTAGRAM_OAUTH_SUCCESS'));
+        assert.strictEqual(existingFbIgDoc.authMethod, 'instagram_login');
+        assert.strictEqual(existingFbIgDoc.pageId, null);
+        assert.strictEqual(existingFbIgDoc.commentBotEnabled, true);
+      };
+
+      // Case A: No active FacebookAccount shares pageId -> SHOULD unsubscribe old FB Page webhook
+      await runCallbackWithSharedFb(null);
+      assert.strictEqual(deleteCalls.length, 1);
+      assert.ok(deleteCalls[0].url.startsWith('https://graph.facebook.com/'));
+      assert.ok(deleteCalls[0].url.endsWith('/fb_page_777/subscribed_apps'));
+      assert.strictEqual(deleteCalls[0].params.access_token, 'EAA_OLD_PAGE_TOKEN');
+
+      // Case B: Active FacebookAccount DOES share pageId -> MUST NOT unsubscribe FB Page webhook
+      await runCallbackWithSharedFb({ _id: 'fb_acc_active' });
+      assert.strictEqual(deleteCalls.length, 0);
+    } finally {
+      InstagramAccount.findOne = origFindOne;
+      FacebookAccount.exists = origFbExists;
+    }
+  });
+
+  await test('12. Atomic webhook deduplication drops duplicate deliveries (in-memory & DB unique index)', async () => {
+    const origCreate = InstagramWebhookEvent.create;
+    let dbCreateAttempts = 0;
+    try {
+      const createdIds = new Set();
+      InstagramWebhookEvent.create = async (doc) => {
+        dbCreateAttempts++;
+        if (createdIds.has(doc.eventId)) {
+          const dupErr = new Error('E11000 duplicate key error');
+          dupErr.code = 11000;
+          throw dupErr;
+        }
+        createdIds.add(doc.eventId);
+        return { _id: `evt_${dbCreateAttempts}`, ...doc, save: async () => {} };
+      };
+
+      const fakeAccount = { _id: 'ig_acc_1', organization: 'org_1' };
+      const uniqueMid = `mid_dedup_test_${Date.now()}`;
+
+      // First delivery creates event (in-memory + DB)
+      await instagramWebhookController.persistAndEnqueueEvent(
+        fakeAccount,
+        'message',
+        `ig_msg_${uniqueMid}`,
+        'sender_1',
+        { timestamp: Date.now() },
+        { messageId: uniqueMid }
+      );
+      assert.strictEqual(dbCreateAttempts, 1);
+
+      // Immediate second delivery (e.g. dual webhook from FB Page + IG Login) blocked before DB
+      const second = await instagramWebhookController.persistAndEnqueueEvent(
+        fakeAccount,
+        'message',
+        `ig_msg_${uniqueMid}`,
+        'sender_1',
+        { timestamp: Date.now() },
+        { messageId: uniqueMid }
+      );
+      assert.strictEqual(second?.deduplicated, true);
+      assert.strictEqual(second?.layer, 'memory');
+      assert.strictEqual(dbCreateAttempts, 1);
+
+      // Simulate multi-instance DB unique collision (fresh eventId not in local memory, already in DB)
+      const crossInstanceEventId = `ig_msg_cross_instance_${Date.now()}`;
+      createdIds.add(crossInstanceEventId);
+      const third = await instagramWebhookController.persistAndEnqueueEvent(
+        fakeAccount,
+        'message',
+        crossInstanceEventId,
+        'sender_1',
+        { timestamp: Date.now() },
+        { messageId: 'cross_mid' }
+      );
+      assert.strictEqual(third?.deduplicated, true);
+      assert.strictEqual(third?.layer, 'db_unique');
+    } finally {
+      InstagramWebhookEvent.create = origCreate;
+    }
   });
 
   const failed = results.filter((r) => !r.passed);

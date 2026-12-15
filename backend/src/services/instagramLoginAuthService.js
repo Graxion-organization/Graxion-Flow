@@ -390,6 +390,30 @@ const subscribeInstagramWebhooks = async (igUserId, accessToken) => {
 };
 
 /**
+ * Unsubscribe an Instagram Login Professional account from webhooks when switching back to Facebook Page auth.
+ * Best-effort and non-throwing so auth transitions are never blocked by Meta API hiccups.
+ */
+const unsubscribeInstagramWebhooks = async (igUserId, accessToken) => {
+  if (!igUserId || !accessToken) {
+    return { unsubscribed: false, reason: 'missing_credentials' };
+  }
+
+  const baseUrl = getInstagramGraphBaseUrl();
+  try {
+    const response = await axios.delete(`${baseUrl}/${igUserId}/subscribed_apps`, {
+      params: { access_token: accessToken },
+      timeout: 15000,
+    });
+    logger.info(`[InstagramLogin] Unsubscribed IG account ${igUserId} from Instagram Login webhooks.`);
+    return { unsubscribed: true, data: response.data };
+  } catch (err) {
+    const msg = err.response?.data?.error?.message || err.message;
+    logger.warn(`[InstagramLogin] Webhook unsubscribe warning for ${igUserId}: ${msg}`);
+    return { unsubscribed: false, error: msg };
+  }
+};
+
+/**
  * Encrypt / decrypt Instagram Login tokens securely using AES-256-GCM.
  */
 const encryptInstagramToken = (plainToken) => {
@@ -636,6 +660,7 @@ module.exports = {
   refreshLongLivedToken,
   fetchInstagramProfile,
   subscribeInstagramWebhooks,
+  unsubscribeInstagramWebhooks,
   encryptInstagramToken,
   decryptInstagramToken,
   resolveAccountCredentials,

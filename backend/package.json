@@ -56,7 +56,6 @@
     "multer-storage-cloudinary": "^4.0.0",
     "node-cache": "^5.1.2",
     "node-cron": "^3.0.3",
-    "nodemailer": "^6.9.7",
     "openai": "^4.20.1",
     "passport": "^0.7.0",
     "passport-saml": "^3.2.4",

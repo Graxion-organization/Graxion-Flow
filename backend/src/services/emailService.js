@@ -2,32 +2,58 @@ const { Resend } = require('resend');
 const logger = require('../utils/logger');
 const SystemSetting = require('../models/SystemSetting');
 
-// Initialize Resend with API Key
-const resend = process.env.RESEND_API_KEY ? new Resend(process.env.RESEND_API_KEY) : null;
+// Lazily initialized Resend client so dotenv load order or whitespace/quotes in env vars never break delivery
+let cachedResendKey = '';
+let cachedResendClient = null;
+
+const cleanEnv = (val) => (typeof val === 'string' ? val.trim().replace(/^['"]|['"]$/g, '') : '');
+
+const getResendClient = () => {
+  const apiKey = cleanEnv(process.env.RESEND_API_KEY);
+  if (!apiKey) return null;
+  if (cachedResendClient && cachedResendKey === apiKey) {
+    return cachedResendClient;
+  }
+  cachedResendKey = apiKey;
+  cachedResendClient = new Resend(apiKey);
+  return cachedResendClient;
+};
 
 const DEFAULT_EMAIL_FROM = 'Graxion Flow <support@graxion.in>';
 const GRAXION_SENDER_DOMAIN = 'graxion.in';
+const RESEND_SANDBOX_ADDRESS = 'onboarding@resend.dev';
+
+const getFrontendUrl = () =>
+  (cleanEnv(process.env.FRONTEND_URL) || 'https://flow.graxion.in').replace(/\/+$/, '');
 
 /**
- * Emails must be sent from the Graxion domain. A stale EMAIL_FROM value (for
- * example an old brand domain) is replaced so the sender never shows another
- * company's domain. `graxion.in` must be verified in Resend for delivery.
+ * Emails must be sent from the Graxion domain (or Resend's official sandbox sender
+ * `onboarding@resend.dev` when explicitly configured for testing before domain verification).
+ * A stale EMAIL_FROM value from an old brand domain is replaced with DEFAULT_EMAIL_FROM.
  */
 const getEmailFrom = () => {
-  const configured = (process.env.EMAIL_FROM || '').trim();
+  const configured = cleanEnv(process.env.EMAIL_FROM);
   if (!configured) return DEFAULT_EMAIL_FROM;
 
   const emailMatch = configured.match(/<?([^<>\s]+@[^<>\s]+)>?/);
-  const domain = (emailMatch?.[1] || '').split('@')[1]?.toLowerCase();
-  const isGraxion = domain === GRAXION_SENDER_DOMAIN || domain?.endsWith(`.${GRAXION_SENDER_DOMAIN}`);
+  const address = (emailMatch?.[1] || '').toLowerCase();
+  const domain = address.split('@')[1] || '';
+  const isGraxion = domain === GRAXION_SENDER_DOMAIN || domain.endsWith(`.${GRAXION_SENDER_DOMAIN}`);
+  const isResendSandbox = address === RESEND_SANDBOX_ADDRESS;
 
-  if (isGraxion) return configured;
+  if (isGraxion || isResendSandbox) return configured;
 
   logger.warn(
     `[EMAIL] EMAIL_FROM is using a non-Graxion domain (${domain || configured}). ` +
     `Sending as ${DEFAULT_EMAIL_FROM} instead. Verify ${GRAXION_SENDER_DOMAIN} in Resend.`
   );
   return DEFAULT_EMAIL_FROM;
+};
+
+const normalizeRecipients = (value) => {
+  if (!value) return [];
+  const rawList = Array.isArray(value) ? value : String(value).split(',');
+  return rawList.map((item) => String(item || '').trim()).filter(Boolean);
 };
 
 // Helper to compile a dynamic template with database overrides
@@ -97,105 +123,119 @@ const compileDynamicTemplate = async (templateKey, placeholders, fallbackSubject
   }
 };
 
-const sendEmail = async ({ to, subject, html }) => {
+const sendEmail = async ({ to, subject, html, text, replyTo, cc, bcc, attachments }) => {
   try {
+    const recipients = normalizeRecipients(to);
+    if (recipients.length === 0) {
+      throw new Error('Recipient email address is required');
+    }
+
+    const safeHtml = html || '';
     let finalSubject = subject;
-    let finalHtml = html;
+    let finalHtml = safeHtml;
     let templateKey = null;
     let placeholders = {};
 
-    if (subject) {
+    if (subject && safeHtml) {
       if (subject.toLowerCase().includes('welcome')) {
         templateKey = 'welcome';
-        const match = html.match(/Welcome,\s*([^!<]+)/);
+        const match = safeHtml.match(/Welcome,\s*([^!<]+)/);
         placeholders.name = match ? match[1].trim() : 'User';
       } else if (subject.includes('Admin Authorization Code')) {
         templateKey = 'adminSignupOtp';
-        const matchOtp = html.match(/>\s*([0-9A-Za-z]{6,8})\s*</) || html.match(/<b>([0-9A-Za-z]{6,8})<\/b>/);
+        const matchOtp = safeHtml.match(/>\s*([0-9A-Za-z]{6,8})\s*</) || safeHtml.match(/<b>([0-9A-Za-z]{6,8})<\/b>/);
         placeholders.otp = matchOtp ? matchOtp[1].trim() : '';
-        const matchEmail = html.match(/request:\s*<strong>([^<]+)/);
+        const matchEmail = safeHtml.match(/request:\s*<strong>([^<]+)/);
         placeholders.targetEmail = matchEmail ? matchEmail[1].trim() : '';
       } else if (subject.includes('Admin Enrollment Approved')) {
         templateKey = 'adminSignupApproved';
-        const matchName = html.match(/Hi\s*([^,]+)/);
+        const matchName = safeHtml.match(/Hi\s*([^,]+)/);
         placeholders.name = matchName ? matchName[1].trim() : 'Admin';
-        const matchKey = html.match(/Access Key:\s*([^\s<]+)/);
+        const matchKey = safeHtml.match(/Access Key:\s*([^\s<]+)/);
         placeholders.accessKey = matchKey ? matchKey[1].trim() : '';
       } else if (subject.toLowerCase().includes('verify')) {
         templateKey = 'verifyEmail';
-        const matchName = html.match(/Hi\s*([^,]+)/);
+        const matchName = safeHtml.match(/Hi\s*([^,]+)/);
         placeholders.name = matchName ? matchName[1].trim() : 'User';
-        const matchToken = html.match(/token=([^"&]+)/);
+        const matchToken = safeHtml.match(/token=([^"&]+)/);
         placeholders.token = matchToken ? matchToken[1] : '';
-        placeholders.verifyLink = placeholders.token ? `${process.env.FRONTEND_URL || 'http://localhost:3000'}/verify-email?token=${placeholders.token}` : '';
+        placeholders.verifyLink = placeholders.token ? `${getFrontendUrl()}/verify-email?token=${placeholders.token}` : '';
       } else if (subject.toLowerCase().includes('reset')) {
         templateKey = 'resetPassword';
-        const matchName = html.match(/Hi\s*([^,]+)/);
+        const matchName = safeHtml.match(/Hi\s*([^,]+)/);
         placeholders.name = matchName ? matchName[1].trim() : 'User';
-        const matchToken = html.match(/token=([^"&]+)/);
+        const matchToken = safeHtml.match(/token=([^"&]+)/);
         placeholders.token = matchToken ? matchToken[1] : '';
-        placeholders.resetLink = placeholders.token ? `${process.env.FRONTEND_URL || 'http://localhost:3000'}/reset-password?token=${placeholders.token}` : '';
+        placeholders.resetLink = placeholders.token ? `${getFrontendUrl()}/reset-password?token=${placeholders.token}` : '';
       } else if (subject.toLowerCase().includes('subscription') || subject.toLowerCase().includes('activated')) {
         templateKey = 'subscriptionConfirmed';
-        const matchName = html.match(/Hi\s*([^,]+)/);
+        const matchName = safeHtml.match(/Hi\s*([^,]+)/);
         placeholders.name = matchName ? matchName[1].trim() : 'User';
-        const matchPlan = html.match(/your\s*([^\s]+)\s*plan/);
+        const matchPlan = safeHtml.match(/your\s*([^\s]+)\s*plan/);
         placeholders.plan = matchPlan ? matchPlan[1] : 'Premium';
       } else if (subject.toLowerCase().includes('security') || subject.toLowerCase().includes('otp') || subject.toLowerCase().includes('verification')) {
         templateKey = 'otpChallenge';
-        const matchOtp = html.match(/>\s*([0-9A-Za-z]{6,8})\s*</) || html.match(/otp challenge/i);
+        const matchOtp = safeHtml.match(/>\s*([0-9A-Za-z]{6,8})\s*</) || safeHtml.match(/otp challenge/i);
         placeholders.otp = matchOtp ? matchOtp[1].trim() : '';
-        const matchIp = html.match(/IP address:\s*<strong>([^<]+)/);
+        const matchIp = safeHtml.match(/IP address:\s*<strong>([^<]+)/);
         placeholders.ip = matchIp ? matchIp[1].trim() : 'Unknown IP';
       } else if (subject.toLowerCase().includes('role')) {
         templateKey = 'roleAssignmentOtp';
-        const matchOtp = html.match(/>\s*([0-9A-Za-z]{6,8})\s*</);
+        const matchOtp = safeHtml.match(/>\s*([0-9A-Za-z]{6,8})\s*</);
         placeholders.otp = matchOtp ? matchOtp[1].trim() : '';
-        const matchUser = html.match(/change the role of\s*<strong>([^<]+)/);
+        const matchUser = safeHtml.match(/change the role of\s*<strong>([^<]+)/);
         placeholders.targetUserName = matchUser ? matchUser[1].trim() : 'User';
-        const matchRole = html.match(/to\s*<strong>([^<]+)/);
+        const matchRole = safeHtml.match(/to\s*<strong>([^<]+)/);
         placeholders.newRole = matchRole ? matchRole[1].trim() : 'Admin';
       } else if (subject.toLowerCase().includes('ai agent generation failed') || subject.includes('AI Agent Generation Failed')) {
         templateKey = 'aiGenerationFailed';
-        const matchAgent = html.match(/agent <b>([^<]+)/i);
+        const matchAgent = safeHtml.match(/agent <b>([^<]+)/i);
         placeholders.agentName = matchAgent ? matchAgent[1].trim() : 'Agent';
-        const matchPlatform = html.match(/on (whatsapp|instagram|facebook|telegram)/i);
+        const matchPlatform = safeHtml.match(/on (whatsapp|instagram|facebook|telegram)/i);
         placeholders.platform = matchPlatform ? matchPlatform[1].trim() : 'messaging platform';
-        const matchError = html.match(/Error:<\/b>\s*([^<]+)/i);
+        const matchError = safeHtml.match(/Error:<\/b>\s*([^<]+)/i);
         placeholders.errorMsg = matchError ? matchError[1].trim() : 'Unknown Error';
-        const matchUserMsg = html.match(/Message:<\/b>\s*([^<]+)/i);
+        const matchUserMsg = safeHtml.match(/Message:<\/b>\s*([^<]+)/i);
         placeholders.userMsg = matchUserMsg ? matchUserMsg[1].trim() : 'N/A';
       }
     }
 
     if (templateKey) {
-      const compiled = await compileDynamicTemplate(templateKey, placeholders, subject, html);
+      const compiled = await compileDynamicTemplate(templateKey, placeholders, subject, safeHtml);
       finalSubject = compiled.subject;
       finalHtml = compiled.html;
     }
 
-    if (!resend) {
-      logger.warn('RESEND_API_KEY is missing. Email not sent, logging for debug:');
-      logger.info(`To: ${to}, Subject: ${finalSubject}`);
-      return;
+    const resendClient = getResendClient();
+    if (!resendClient) {
+      logger.warn('RESEND_API_KEY is missing. Email not sent, logging for debug:', { service: 'email', provider: 'resend' });
+      logger.info(`To: ${recipients.join(', ')}, Subject: ${finalSubject}`);
+      return { skipped: true, reason: 'RESEND_API_KEY_MISSING' };
     }
 
-    const { data, error } = await resend.emails.send({
+    const resendPayload = {
       from: getEmailFrom(),
-      replyTo: process.env.EMAIL_REPLY_TO || 'support@graxion.in',
-      to: [to],
+      replyTo: cleanEnv(replyTo) || cleanEnv(process.env.EMAIL_REPLY_TO) || 'support@graxion.in',
+      to: recipients,
       subject: finalSubject,
-      html: finalHtml,
-    });
+      ...(finalHtml ? { html: finalHtml } : {}),
+      ...(text ? { text } : {}),
+      ...(cc ? { cc: normalizeRecipients(cc) } : {}),
+      ...(bcc ? { bcc: normalizeRecipients(bcc) } : {}),
+      ...(Array.isArray(attachments) && attachments.length > 0 ? { attachments } : {}),
+    };
+
+    const { data, error } = await resendClient.emails.send(resendPayload);
 
     if (error) {
-      logger.error('Resend SMTP Error:', error);
-      throw new Error(error.message);
+      logger.error('Resend API Error:', { service: 'email', provider: 'resend', error });
+      throw new Error(error.message || 'Resend rejected the email request');
     }
 
-    logger.info(`Email sent successfully via Resend. ID: ${data?.id}`);
+    logger.info(`Email sent successfully via Resend. ID: ${data?.id}`, { service: 'email', provider: 'resend' });
+    return { id: data?.id, data };
   } catch (err) {
-    logger.error('Email send failed:', err.message);
+    logger.error('Email send failed:', { service: 'email', provider: 'resend', error: err.message });
     throw new Error(`Email delivery failed: ${err.message}`);
   }
 };
@@ -206,7 +246,7 @@ const emailTemplates = {
     html: `<div style="font-family:sans-serif;max-width:600px;margin:auto">
       <h2>Welcome, ${name}!</h2>
       <p>Your account has been created. Start by connecting your WhatsApp number.</p>
-      <a href="${process.env.FRONTEND_URL}/dashboard" style="background:#25D366;color:white;padding:12px 24px;border-radius:6px;text-decoration:none">Go to Dashboard</a>
+      <a href="${getFrontendUrl()}/dashboard" style="background:#25D366;color:white;padding:12px 24px;border-radius:6px;text-decoration:none">Go to Dashboard</a>
     </div>`,
   }),
 
@@ -215,7 +255,7 @@ const emailTemplates = {
     html: `<div style="font-family:sans-serif;max-width:600px;margin:auto">
       <h2>Welcome! You've been invited to join a workspace.</h2>
       <p>To accept the invitation and access your team's workspace, please create your account by clicking the button below:</p>
-      <a href="${process.env.FRONTEND_URL}/signup?email=${encodeURIComponent(email)}" style="background:#25D366;color:white;padding:12px 24px;border-radius:6px;text-decoration:none;display:inline-block;margin-top:10px;">Sign Up & Accept Invite</a>
+      <a href="${getFrontendUrl()}/signup?email=${encodeURIComponent(email)}" style="background:#25D366;color:white;padding:12px 24px;border-radius:6px;text-decoration:none;display:inline-block;margin-top:10px;">Sign Up & Accept Invite</a>
     </div>`,
   }),
 
@@ -225,7 +265,7 @@ const emailTemplates = {
       <h2>Great news!</h2>
       <p>You have been added as a team member to a new workspace.</p>
       <p>You can now access it by logging into your account and switching workspaces from your dashboard.</p>
-      <a href="${process.env.FRONTEND_URL}/dashboard" style="background:#25D366;color:white;padding:12px 24px;border-radius:6px;text-decoration:none;display:inline-block;margin-top:10px;">Go to Dashboard</a>
+      <a href="${getFrontendUrl()}/dashboard" style="background:#25D366;color:white;padding:12px 24px;border-radius:6px;text-decoration:none;display:inline-block;margin-top:10px;">Go to Dashboard</a>
     </div>`,
   }),
 
@@ -233,7 +273,7 @@ const emailTemplates = {
     subject: 'Verify your email',
     html: `<div style="font-family:sans-serif;max-width:600px;margin:auto">
       <h2>Hi ${name}, verify your email</h2>
-      <a href="${process.env.FRONTEND_URL}/verify-email?token=${token}" style="background:#25D366;color:white;padding:12px 24px;border-radius:6px;text-decoration:none">Verify Email</a>
+      <a href="${getFrontendUrl()}/verify-email?token=${token}" style="background:#25D366;color:white;padding:12px 24px;border-radius:6px;text-decoration:none">Verify Email</a>
       <p>Link expires in 24 hours.</p>
     </div>`,
   }),
@@ -243,7 +283,7 @@ const emailTemplates = {
     html: `<div style="font-family:sans-serif;max-width:600px;margin:auto">
       <h2>Hi ${name},</h2>
       <p>Click below to reset your password. Link expires in 1 hour.</p>
-      <a href="${process.env.FRONTEND_URL}/reset-password?token=${token}" style="background:#ef4444;color:white;padding:12px 24px;border-radius:6px;text-decoration:none">Reset Password</a>
+      <a href="${getFrontendUrl()}/reset-password?token=${token}" style="background:#ef4444;color:white;padding:12px 24px;border-radius:6px;text-decoration:none">Reset Password</a>
     </div>`,
   }),
 

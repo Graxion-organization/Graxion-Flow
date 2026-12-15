@@ -36,13 +36,13 @@ cron.schedule('0 0 * * *', async () => {
         await sendEmail({
           to: user.email,
           subject: 'Your Free Trial Has Expired',
-          html: `<p>Hi \${user.name},</p><p>Your free trial has expired. Please upgrade your plan to continue using WhatsApp Automation.</p>`
+          html: `<p>Hi ${user.name},</p><p>Your free trial has expired. Please upgrade your plan to continue using Graxion Flow.</p>`
         });
       } catch (emailErr) {
-        logger.warn(`Failed to send trial expiry email to \${user.email}: \${emailErr.message}`);
+        logger.warn(`Failed to send trial expiry email to ${user.email}: ${emailErr.message}`);
       }
     }
   } catch (err) {
-    logger.error(`[CRON] Trial expiry check failed: \${err.message}`);
+    logger.error(`[CRON] Trial expiry check failed: ${err.message}`);
   }
 });

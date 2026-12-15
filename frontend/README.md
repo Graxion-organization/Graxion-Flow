@@ -77,7 +77,8 @@ Ye sab `.env` me set karne hain:
 | `ANTHROPIC_API_KEY` | console.anthropic.com → API Keys |
 | `RAZORPAY_KEY_ID` / `SECRET` | razorpay.com → Settings → API Keys |
 | `ENCRYPTION_KEY` | Exactly 32 characters random string |
-| `SMTP_*` | Gmail App Password setup karo |
+| `RESEND_API_KEY` | resend.com → API Keys (email sending ke liye) |
+| `EMAIL_FROM` | `Graxion Flow <support@graxion.in>` (verified Resend domain) |
 
 ---
 
