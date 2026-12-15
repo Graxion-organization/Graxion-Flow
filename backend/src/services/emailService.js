@@ -22,9 +22,15 @@ const getResendClient = () => {
 const DEFAULT_EMAIL_FROM = 'Graxion Flow <support@graxion.in>';
 const GRAXION_SENDER_DOMAIN = 'graxion.in';
 const RESEND_SANDBOX_ADDRESS = 'onboarding@resend.dev';
+const DEFAULT_BRAND_NAME = 'Graxion Flow';
+const DEFAULT_LOGO_URL =
+  'https://res.cloudinary.com/dh6uiegxw/image/upload/v1784957805/social_hub/qth6s6bzkoawy0q1qprl.png';
 
 const getFrontendUrl = () =>
   (cleanEnv(process.env.FRONTEND_URL) || 'https://flow.graxion.in').replace(/\/+$/, '');
+
+const getSupportEmail = () =>
+  cleanEnv(process.env.EMAIL_REPLY_TO) || 'support@graxion.in';
 
 /**
  * Emails must be sent from the Graxion domain (or Resend's official sandbox sender
@@ -56,44 +62,256 @@ const normalizeRecipients = (value) => {
   return rawList.map((item) => String(item || '').trim()).filter(Boolean);
 };
 
+const escapeHtml = (str) =>
+  String(str || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+
+const htmlToPlainText = (html) =>
+  String(html || '')
+    .replace(/<style[\s\S]*?<\/style>/gi, '')
+    .replace(/<script[\s\S]*?<\/script>/gi, '')
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<\/(p|div|h1|h2|h3|h4|li|tr)>/gi, '\n')
+    .replace(/<[^>]+>/g, '')
+    .replace(/&nbsp;/g, ' ')
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+
+const ACCENT_PALETTES = {
+  brand: {
+    bar: '#2563EB',
+    badgeBg: '#EFF6FF',
+    badgeBorder: '#BFDBFE',
+    badgeText: '#1D4ED8',
+    buttonBg: '#2563EB',
+  },
+  success: {
+    bar: '#059669',
+    badgeBg: '#ECFDF5',
+    badgeBorder: '#A7F3D0',
+    badgeText: '#047857',
+    buttonBg: '#059669',
+  },
+  danger: {
+    bar: '#DC2626',
+    badgeBg: '#FEF2F2',
+    badgeBorder: '#FECACA',
+    badgeText: '#B91C1C',
+    buttonBg: '#DC2626',
+  },
+  amber: {
+    bar: '#D97706',
+    badgeBg: '#FFFBEB',
+    badgeBorder: '#FDE68A',
+    badgeText: '#B45309',
+    buttonBg: '#D97706',
+  },
+};
+
+/**
+ * Premium, email-client-compatible (Gmail, Apple Mail, Outlook) table layout
+ * for all Graxion Flow transactional emails.
+ */
+const renderBrandedEmailLayout = ({
+  preheader = '',
+  category = 'NOTIFICATION',
+  title = '',
+  subtitle = '',
+  bodyHtml = '',
+  accent = 'brand',
+  siteName = DEFAULT_BRAND_NAME,
+  logoUrl = DEFAULT_LOGO_URL,
+  supportEmail = getSupportEmail(),
+  footerText = '',
+}) => {
+  const palette = ACCENT_PALETTES[accent] || ACCENT_PALETTES.brand;
+  const frontendUrl = getFrontendUrl();
+  const year = new Date().getFullYear();
+  const safeSiteName = escapeHtml(siteName || DEFAULT_BRAND_NAME);
+  const safeLogoUrl = logoUrl || DEFAULT_LOGO_URL;
+  const safeSupport = escapeHtml(supportEmail || 'support@graxion.in');
+  const resolvedFooter = escapeHtml(footerText || `© ${year} ${siteName || DEFAULT_BRAND_NAME}. All rights reserved.`);
+
+  return `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="color-scheme" content="light" />
+  <meta name="supported-color-schemes" content="light" />
+  <title>${escapeHtml(title || safeSiteName)}</title>
+</head>
+<body style="margin:0;padding:0;background-color:#F1F5F9;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;-webkit-font-smoothing:antialiased;color:#0F172A;">
+  ${preheader ? `<div style="display:none;font-size:1px;line-height:1px;max-height:0;max-width:0;opacity:0;overflow:hidden;mso-hide:all;">${escapeHtml(preheader)}&#847; &#847; &#847; &#847; &#847; &#847; &#847; &#847; &#847; &#847;</div>` : ''}
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background-color:#F1F5F9;width:100%;">
+    <tr>
+      <td align="center" style="padding:32px 16px;">
+        <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="max-width:580px;width:100%;background-color:#FFFFFF;border:1px solid #E2E8F0;border-radius:16px;overflow:hidden;box-shadow:0 4px 24px rgba(15,23,42,0.06);">
+          <!-- Top Accent Bar -->
+          <tr>
+            <td style="height:4px;background-color:${palette.bar};font-size:0;line-height:0;">&nbsp;</td>
+          </tr>
+
+          <!-- Brand Header -->
+          <tr>
+            <td style="padding:24px 32px 20px 32px;border-bottom:1px solid #F1F5F9;">
+              <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0">
+                <tr>
+                  <td align="left" valign="middle">
+                    <table role="presentation" cellspacing="0" cellpadding="0" border="0">
+                      <tr>
+                        <td valign="middle" style="padding-right:10px;">
+                          <img src="${escapeHtml(safeLogoUrl)}" alt="${safeSiteName}" width="32" height="32" style="display:block;width:32px;height:32px;border-radius:8px;object-fit:contain;" />
+                        </td>
+                        <td valign="middle">
+                          <span style="font-size:17px;font-weight:800;letter-spacing:-0.02em;color:#0F172A;">${safeSiteName}</span>
+                        </td>
+                      </tr>
+                    </table>
+                  </td>
+                  <td align="right" valign="middle">
+                    <span style="display:inline-block;padding:4px 10px;border-radius:999px;background-color:${palette.badgeBg};border:1px solid ${palette.badgeBorder};color:${palette.badgeText};font-size:10px;font-weight:700;letter-spacing:0.08em;text-transform:uppercase;">${escapeHtml(category)}</span>
+                  </td>
+                </tr>
+              </table>
+            </td>
+          </tr>
+
+          <!-- Main Body -->
+          <tr>
+            <td style="padding:32px 32px 28px 32px;">
+              ${title ? `<h1 style="margin:0 0 8px 0;font-size:23px;line-height:1.3;font-weight:800;letter-spacing:-0.02em;color:#0F172A;">${escapeHtml(title)}</h1>` : ''}
+              ${subtitle ? `<p style="margin:0 0 24px 0;font-size:14px;line-height:1.6;color:#64748B;">${escapeHtml(subtitle)}</p>` : ''}
+              ${bodyHtml}
+            </td>
+          </tr>
+
+          <!-- Support Strip -->
+          <tr>
+            <td style="padding:18px 32px;background-color:#F8FAFC;border-top:1px solid #E2E8F0;">
+              <p style="margin:0;font-size:12px;line-height:1.6;color:#64748B;">
+                Need assistance? Reply directly to this email or contact our team at
+                <a href="mailto:${safeSupport}" style="color:#2563EB;font-weight:600;text-decoration:none;">${safeSupport}</a>.
+              </p>
+            </td>
+          </tr>
+        </table>
+
+        <!-- Outer Footer -->
+        <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="max-width:580px;width:100%;">
+          <tr>
+            <td align="center" style="padding:20px 16px 8px 16px;">
+              <p style="margin:0 0 8px 0;font-size:12px;color:#64748B;">
+                <a href="${escapeHtml(frontendUrl)}/app/dashboard" style="color:#475569;text-decoration:none;font-weight:600;">Dashboard</a>
+                &nbsp;&middot;&nbsp;
+                <a href="${escapeHtml(frontendUrl)}/privacy-policy" style="color:#475569;text-decoration:none;font-weight:600;">Privacy Policy</a>
+                &nbsp;&middot;&nbsp;
+                <a href="${escapeHtml(frontendUrl)}/terms-of-service" style="color:#475569;text-decoration:none;font-weight:600;">Terms</a>
+              </p>
+              <p style="margin:0;font-size:11px;color:#94A3B8;line-height:1.5;">
+                ${resolvedFooter}<br />
+                AI-Powered Social Operations Workspace &middot; flow.graxion.in
+              </p>
+            </td>
+          </tr>
+        </table>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>`;
+};
+
+const renderPrimaryButton = ({ href, label, accent = 'brand' }) => {
+  const palette = ACCENT_PALETTES[accent] || ACCENT_PALETTES.brand;
+  const safeHref = escapeHtml(href);
+  return `<table role="presentation" cellspacing="0" cellpadding="0" border="0" style="margin:24px 0 18px 0;">
+    <tr>
+      <td align="center" style="border-radius:10px;background-color:${palette.buttonBg};">
+        <a href="${safeHref}" target="_blank" style="display:inline-block;padding:13px 28px;font-size:14px;font-weight:700;color:#FFFFFF;text-decoration:none;border-radius:10px;letter-spacing:0.01em;">${escapeHtml(label)} &rarr;</a>
+      </td>
+    </tr>
+  </table>`;
+};
+
+const renderOtpCodeBox = ({ code, label = 'ONE-TIME VERIFICATION CODE', expiryText = 'Expires in 10 minutes', accent = 'brand' }) => {
+  const palette = ACCENT_PALETTES[accent] || ACCENT_PALETTES.brand;
+  return `<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="margin:22px 0;">
+    <tr>
+      <td align="center" style="background-color:#F8FAFC;border:1px solid #CBD5E1;border-radius:14px;padding:24px 20px;">
+        <p style="margin:0 0 10px 0;font-size:11px;font-weight:700;letter-spacing:0.1em;text-transform:uppercase;color:${palette.badgeText};">${escapeHtml(label)}</p>
+        <p style="margin:0;font-family:'SFMono-Regular',Consolas,'Liberation Mono',Menlo,monospace;font-size:36px;line-height:1.2;font-weight:800;letter-spacing:10px;color:#0F172A;padding-left:10px;">${escapeHtml(code)}</p>
+        <p style="margin:12px 0 0 0;font-size:12px;color:#64748B;">${escapeHtml(expiryText)} &middot; Never share this code with anyone</p>
+      </td>
+    </tr>
+  </table>`;
+};
+
+const renderInfoBox = ({ rows = [], accent = 'brand' }) => {
+  const palette = ACCENT_PALETTES[accent] || ACCENT_PALETTES.brand;
+  const rowsHtml = rows
+    .map(
+      ({ label, value }) => `<tr>
+        <td style="padding:6px 0;font-size:13px;color:#64748B;width:130px;vertical-align:top;font-weight:600;">${escapeHtml(label)}</td>
+        <td style="padding:6px 0;font-size:13px;color:#0F172A;vertical-align:top;font-weight:600;word-break:break-word;">${escapeHtml(value)}</td>
+      </tr>`
+    )
+    .join('');
+
+  return `<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="margin:20px 0;background-color:#F8FAFC;border:1px solid #E2E8F0;border-left:4px solid ${palette.bar};border-radius:10px;">
+    <tr>
+      <td style="padding:14px 18px;">
+        <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0">${rowsHtml}</table>
+      </td>
+    </tr>
+  </table>`;
+};
+
 // Helper to compile a dynamic template with database overrides
 const compileDynamicTemplate = async (templateKey, placeholders, fallbackSubject, fallbackHtml) => {
   try {
-    // 1. Fetch site name dynamically for branding
     const siteNameSetting = await SystemSetting.findOne({ key: 'branding_site_name' });
-    const siteName = siteNameSetting ? siteNameSetting.value : 'Graxion Flow';
-    
+    const siteName = siteNameSetting ? siteNameSetting.value : DEFAULT_BRAND_NAME;
+
     const contactEmailSetting = await SystemSetting.findOne({ key: 'branding_contact_email' });
-    const contactEmail = contactEmailSetting ? contactEmailSetting.value : 'support@graxion.in';
+    const contactEmail = contactEmailSetting ? contactEmailSetting.value : getSupportEmail();
 
     const contactPhoneSetting = await SystemSetting.findOne({ key: 'branding_contact_phone' });
     const contactPhone = contactPhoneSetting ? contactPhoneSetting.value : '+1234567890';
 
     const footerTextSetting = await SystemSetting.findOne({ key: 'branding_footer_text' });
-    const footerText = footerTextSetting ? footerTextSetting.value : `© ${new Date().getFullYear()} Graxion Flow. All rights reserved.`;
+    const footerText = footerTextSetting
+      ? footerTextSetting.value
+      : `© ${new Date().getFullYear()} ${siteName}. All rights reserved.`;
 
     const logoSetting = await SystemSetting.findOne({ key: 'branding_logo_url' });
-    const logoUrl = logoSetting ? logoSetting.value : '';
+    const logoUrl = logoSetting ? logoSetting.value : DEFAULT_LOGO_URL;
 
-    // Merge default placeholders
     const allPlaceholders = {
       siteName,
       contactEmail,
       contactPhone,
       footerText,
       logoUrl,
-      frontendUrl: process.env.FRONTEND_URL || 'http://localhost:3000',
-      ...placeholders
+      frontendUrl: getFrontendUrl(),
+      ...placeholders,
     };
 
-    // 2. Fetch templates from DB
     const subjectSetting = await SystemSetting.findOne({ key: `email_template_${templateKey}_subject` });
     const bodySetting = await SystemSetting.findOne({ key: `email_template_${templateKey}_body` });
 
     let subject = subjectSetting ? subjectSetting.value : fallbackSubject;
     let body = bodySetting ? bodySetting.value : fallbackHtml;
 
-    // 3. Compile placeholders using regex: replacing {{key}}
     const replaceAll = (str, dict) => {
       if (!str) return '';
       return str.replace(/\{\{([a-zA-Z0-9_]+)\}\}/g, (match, p1) => {
@@ -104,32 +322,30 @@ const compileDynamicTemplate = async (templateKey, placeholders, fallbackSubject
     subject = replaceAll(subject, allPlaceholders);
     body = replaceAll(body, allPlaceholders);
 
-    // If it's a raw body, wrap it in a gorgeous default HTML layout container with dynamic logo and footer!
-    if (!body.includes('<div') && !body.includes('<html')) {
-      body = `<div style="font-family:sans-serif;max-width:600px;margin:auto;border:1px solid #e4e4e7;border-radius:12px;padding:24px;color:#18181b;">
-        ${logoUrl ? `<div style="text-align:center;margin-bottom:20px;"><img src="${logoUrl}" alt="${siteName}" style="max-height:50px;"/></div>` : ''}
-        <h2 style="color:#25D366;margin-top:0;">${subject}</h2>
-        <div style="font-size:16px;line-height:1.6;color:#3f3f46;white-space:pre-wrap;">${body}</div>
-        <hr style="border:0;border-top:1px solid #e4e4e7;margin:24px 0;"/>
-        <p style="font-size:12px;color:#a1a1aa;text-align:center;margin-bottom:0;">${footerText}</p>
-      </div>`;
+    // Wrap plain-text DB template overrides inside the premium branded layout
+    if (!body.includes('<!DOCTYPE html') && !body.includes('<html')) {
+      const formattedBody = !body.includes('<div') && !body.includes('<table')
+        ? `<div style="font-size:15px;line-height:1.7;color:#334155;white-space:pre-wrap;">${escapeHtml(body)}</div>`
+        : body;
+
+      body = renderBrandedEmailLayout({
+        preheader: subject,
+        category: 'GRAXION FLOW',
+        title: subject,
+        bodyHtml: formattedBody,
+        siteName,
+        logoUrl,
+        supportEmail: contactEmail,
+        footerText,
+      });
     }
 
     return { subject, html: body };
   } catch (err) {
     logger.error('Error compiling dynamic email template:', err);
-    // Return original fallback
     return { subject: fallbackSubject, html: fallbackHtml };
   }
 };
-
-const escapeHtml = (str) =>
-  String(str || '')
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;');
 
 const sendEmail = async ({ to, subject, html, text, replyTo, cc, bcc, attachments, skipDynamicTemplate = false }) => {
   try {
@@ -214,6 +430,28 @@ const sendEmail = async ({ to, subject, html, text, replyTo, cc, bcc, attachment
       finalHtml = compiled.html;
     }
 
+    // Automatically wrap ad-hoc partial HTML snippets (from billing/cron/admin routes)
+    // in the branded Graxion Flow layout so every outgoing email looks cohesive and premium
+    if (finalHtml && !/<!DOCTYPE\s+html/i.test(finalHtml) && !/<html[\s>]/i.test(finalHtml)) {
+      const lowerSubj = String(finalSubject || '').toLowerCase();
+      const autoAccent =
+        lowerSubj.includes('cancel') || lowerSubj.includes('denied') || lowerSubj.includes('fail') || lowerSubj.includes('expired')
+          ? 'danger'
+          : lowerSubj.includes('activated') || lowerSubj.includes('approved') || lowerSubj.includes('welcome') || lowerSubj.includes('refund')
+          ? 'success'
+          : lowerSubj.includes('warning') || lowerSubj.includes('alert') || lowerSubj.includes('expir')
+          ? 'amber'
+          : 'brand';
+
+      finalHtml = renderBrandedEmailLayout({
+        preheader: finalSubject,
+        category: autoAccent === 'success' ? 'ACCOUNT UPDATE' : autoAccent === 'danger' ? 'IMPORTANT NOTICE' : 'NOTIFICATION',
+        title: finalSubject || DEFAULT_BRAND_NAME,
+        bodyHtml: `<div style="font-size:15px;line-height:1.65;color:#334155;">${finalHtml}</div>`,
+        accent: autoAccent,
+      });
+    }
+
     const resendClient = getResendClient();
     if (!resendClient) {
       logger.warn('RESEND_API_KEY is missing. Email not sent, logging for debug:', { service: 'email', provider: 'resend' });
@@ -221,13 +459,15 @@ const sendEmail = async ({ to, subject, html, text, replyTo, cc, bcc, attachment
       return { skipped: true, reason: 'RESEND_API_KEY_MISSING' };
     }
 
+    const plainText = text || (finalHtml ? htmlToPlainText(finalHtml) : undefined);
+
     const resendPayload = {
       from: getEmailFrom(),
-      replyTo: cleanEnv(replyTo) || cleanEnv(process.env.EMAIL_REPLY_TO) || 'support@graxion.in',
+      replyTo: cleanEnv(replyTo) || getSupportEmail(),
       to: recipients,
       subject: finalSubject,
       ...(finalHtml ? { html: finalHtml } : {}),
-      ...(text ? { text } : {}),
+      ...(plainText ? { text: plainText } : {}),
       ...(cc ? { cc: normalizeRecipients(cc) } : {}),
       ...(bcc ? { bcc: normalizeRecipients(bcc) } : {}),
       ...(Array.isArray(attachments) && attachments.length > 0 ? { attachments } : {}),
@@ -249,149 +489,380 @@ const sendEmail = async ({ to, subject, html, text, replyTo, cc, bcc, attachment
 };
 
 const emailTemplates = {
-  welcome: (name) => ({
-    subject: 'Welcome to Graxion Flow!',
-    html: `<div style="font-family:sans-serif;max-width:600px;margin:auto">
-      <h2>Welcome, ${name}!</h2>
-      <p>Your account has been created. Start by connecting your WhatsApp number.</p>
-      <a href="${getFrontendUrl()}/dashboard" style="background:#25D366;color:white;padding:12px 24px;border-radius:6px;text-decoration:none">Go to Dashboard</a>
-    </div>`,
-  }),
-
-  teamInviteNew: (email) => ({
-    subject: 'You have been invited to join a workspace',
-    html: `<div style="font-family:sans-serif;max-width:600px;margin:auto">
-      <h2>Welcome! You've been invited to join a workspace.</h2>
-      <p>To accept the invitation and access your team's workspace, please create your account by clicking the button below:</p>
-      <a href="${getFrontendUrl()}/signup?email=${encodeURIComponent(email)}" style="background:#25D366;color:white;padding:12px 24px;border-radius:6px;text-decoration:none;display:inline-block;margin-top:10px;">Sign Up & Accept Invite</a>
-    </div>`,
-  }),
-
-  teamInviteExisting: (email) => ({
-    subject: 'You have been added to a workspace',
-    html: `<div style="font-family:sans-serif;max-width:600px;margin:auto">
-      <h2>Great news!</h2>
-      <p>You have been added as a team member to a new workspace.</p>
-      <p>You can now access it by logging into your account and switching workspaces from your dashboard.</p>
-      <a href="${getFrontendUrl()}/dashboard" style="background:#25D366;color:white;padding:12px 24px;border-radius:6px;text-decoration:none;display:inline-block;margin-top:10px;">Go to Dashboard</a>
-    </div>`,
-  }),
-
-  verifyEmail: (name, token) => ({
-    subject: 'Verify your email',
-    html: `<div style="font-family:sans-serif;max-width:600px;margin:auto">
-      <h2>Hi ${escapeHtml(name)}, verify your email</h2>
-      <a href="${getFrontendUrl()}/verify-email?token=${token}" style="background:#25D366;color:white;padding:12px 24px;border-radius:6px;text-decoration:none">Verify Email</a>
-      <p>Link expires in 24 hours.</p>
-    </div>`,
-  }),
-
   signupEmailOtp: (name, otpCode) => ({
     subject: `${otpCode} is your Graxion Flow verification code`,
     skipDynamicTemplate: true,
-    html: `<div style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;max-width:560px;margin:auto;border:1px solid #e2e8f0;border-radius:16px;padding:32px;color:#0f172a;background:#ffffff;">
-      <p style="font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:0.08em;color:#2563eb;margin:0 0 8px;">Graxion Flow · Email Verification</p>
-      <h2 style="margin:0 0 12px;font-size:22px;font-weight:800;color:#0f172a;">Verify your email address</h2>
-      <p style="font-size:14px;line-height:1.6;color:#475569;margin:0 0 20px;">Hi ${escapeHtml(name || 'there')}, enter the 6-digit verification code below to confirm your email and complete your Graxion Flow signup:</p>
-      <div style="background:#f8fafc;border:1px solid #cbd5e1;border-radius:12px;padding:20px;text-align:center;margin:20px 0;">
-        <span style="font-size:34px;font-weight:800;letter-spacing:10px;color:#0f172a;font-family:monospace;">${escapeHtml(otpCode)}</span>
-      </div>
-      <p style="font-size:13px;color:#64748b;margin:0 0 16px;">This code expires in <strong>10 minutes</strong>. If you did not try to create an account, you can safely ignore this email.</p>
-      <hr style="border:0;border-top:1px solid #e2e8f0;margin:24px 0;"/>
-      <p style="font-size:12px;color:#94a3b8;text-align:center;margin:0;">© ${new Date().getFullYear()} Graxion Flow · Automated Security Mail</p>
-    </div>`,
+    html: renderBrandedEmailLayout({
+      preheader: `Use verification code ${otpCode} to confirm your email and finish creating your Graxion Flow account.`,
+      category: 'EMAIL VERIFICATION',
+      title: 'Confirm your email address',
+      subtitle: 'One quick step before your Graxion Flow workspace is ready.',
+      accent: 'brand',
+      bodyHtml: `
+        <p style="margin:0 0 14px 0;font-size:15px;line-height:1.65;color:#334155;">
+          Hi <strong style="color:#0F172A;">${escapeHtml(name || 'there')}</strong>,
+        </p>
+        <p style="margin:0 0 6px 0;font-size:15px;line-height:1.65;color:#334155;">
+          Thanks for signing up for <strong style="color:#0F172A;">Graxion Flow</strong>. Enter the 6-digit verification code below on the signup page to verify your email address:
+        </p>
+        ${renderOtpCodeBox({
+          code: otpCode,
+          label: 'YOUR VERIFICATION CODE',
+          expiryText: 'Valid for 10 minutes',
+          accent: 'brand',
+        })}
+        <p style="margin:0;font-size:13px;line-height:1.6;color:#64748B;">
+          Didn&apos;t request this code? You can safely ignore this email — no account will be created without entering this code.
+        </p>
+      `,
+    }),
   }),
 
-  resetPassword: (name, token) => ({
-    subject: 'Reset your password',
-    html: `<div style="font-family:sans-serif;max-width:600px;margin:auto">
-      <h2>Hi ${name},</h2>
-      <p>Click below to reset your password. Link expires in 1 hour.</p>
-      <a href="${getFrontendUrl()}/reset-password?token=${token}" style="background:#ef4444;color:white;padding:12px 24px;border-radius:6px;text-decoration:none">Reset Password</a>
-    </div>`,
-  }),
+  welcome: (name) => {
+    const dashboardUrl = `${getFrontendUrl()}/app/dashboard`;
+    return {
+      subject: 'Welcome to Graxion Flow!',
+      skipDynamicTemplate: true,
+      html: renderBrandedEmailLayout({
+        preheader: `Welcome aboard, ${name || 'there'}! Connect your social channels and launch 24/7 AI automation in minutes.`,
+        category: 'WELCOME',
+        title: `Welcome to Graxion Flow, ${name || 'there'}!`,
+        subtitle: 'Your AI-powered social operations workspace is live and ready.',
+        accent: 'success',
+        bodyHtml: `
+          <p style="margin:0 0 18px 0;font-size:15px;line-height:1.65;color:#334155;">
+            Your email has been verified and your workspace is ready. Here&apos;s how to go live in under 10 minutes:
+          </p>
+          <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="margin:0 0 8px 0;background-color:#F8FAFC;border:1px solid #E2E8F0;border-radius:12px;">
+            <tr>
+              <td style="padding:18px 20px;">
+                <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0">
+                  <tr>
+                    <td width="28" valign="top" style="padding:4px 0;font-size:13px;font-weight:800;color:#2563EB;">01</td>
+                    <td style="padding:4px 0 10px 0;font-size:14px;line-height:1.5;color:#334155;">
+                      <strong style="color:#0F172A;">Connect your channels</strong> — Link WhatsApp Business, Instagram, Facebook, Telegram, YouTube, or LinkedIn.
+                    </td>
+                  </tr>
+                  <tr>
+                    <td width="28" valign="top" style="padding:4px 0;font-size:13px;font-weight:800;color:#2563EB;">02</td>
+                    <td style="padding:4px 0 10px 0;font-size:14px;line-height:1.5;color:#334155;">
+                      <strong style="color:#0F172A;">Train your AI agent</strong> — Upload your catalog, FAQs, and policies for instant 24/7 replies.
+                    </td>
+                  </tr>
+                  <tr>
+                    <td width="28" valign="top" style="padding:4px 0;font-size:13px;font-weight:800;color:#2563EB;">03</td>
+                    <td style="padding:4px 0;font-size:14px;line-height:1.5;color:#334155;">
+                      <strong style="color:#0F172A;">Automate DMs &amp; comments</strong> — Turn Reel comments and incoming messages into qualified leads automatically.
+                    </td>
+                  </tr>
+                </table>
+              </td>
+            </tr>
+          </table>
+          ${renderPrimaryButton({ href: dashboardUrl, label: 'Open Your Workspace', accent: 'brand' })}
+          <p style="margin:0;font-size:13px;line-height:1.6;color:#64748B;">
+            We&apos;re excited to help you scale faster with zero tab-switching.
+          </p>
+        `,
+      }),
+    };
+  },
 
-  subscriptionConfirmed: (name, plan) => ({
-    subject: 'Subscription Activated!',
-    html: `<div style="font-family:sans-serif;max-width:600px;margin:auto">
-      <h2>Hi ${name}, your ${plan} plan is active!</h2>
-      <p>You can now use all features. Thank you for subscribing.</p>
-    </div>`,
-  }),
+  teamInviteNew: (email) => {
+    const inviteUrl = `${getFrontendUrl()}/register?email=${encodeURIComponent(email)}`;
+    return {
+      subject: 'You have been invited to join a Graxion Flow workspace',
+      skipDynamicTemplate: true,
+      html: renderBrandedEmailLayout({
+        preheader: 'Accept your team invitation to collaborate on Graxion Flow.',
+        category: 'WORKSPACE INVITE',
+        title: 'You’re invited to collaborate',
+        subtitle: 'A team member has invited you to join their workspace on Graxion Flow.',
+        accent: 'brand',
+        bodyHtml: `
+          <p style="margin:0 0 14px 0;font-size:15px;line-height:1.65;color:#334155;">
+            You have been invited to join a workspace using <strong style="color:#0F172A;">${escapeHtml(email)}</strong>.
+          </p>
+          <p style="margin:0 0 6px 0;font-size:15px;line-height:1.65;color:#334155;">
+            Create your account in seconds to access the unified inbox, AI agents, and social automation tools with your team.
+          </p>
+          ${renderPrimaryButton({ href: inviteUrl, label: 'Accept Invite & Sign Up', accent: 'brand' })}
+          <p style="margin:0;font-size:12px;line-height:1.6;color:#64748B;word-break:break-all;">
+            Or copy this link into your browser: <a href="${escapeHtml(inviteUrl)}" style="color:#2563EB;text-decoration:none;">${escapeHtml(inviteUrl)}</a>
+          </p>
+        `,
+      }),
+    };
+  },
+
+  teamInviteExisting: (email) => {
+    const dashboardUrl = `${getFrontendUrl()}/app/dashboard`;
+    return {
+      subject: 'You have been added to a Graxion Flow workspace',
+      skipDynamicTemplate: true,
+      html: renderBrandedEmailLayout({
+        preheader: 'You now have access to a new workspace in your Graxion Flow account.',
+        category: 'WORKSPACE ACCESS',
+        title: 'New workspace access granted',
+        subtitle: 'You have been added as a team member.',
+        accent: 'success',
+        bodyHtml: `
+          <p style="margin:0 0 14px 0;font-size:15px;line-height:1.65;color:#334155;">
+            Great news! Your account (<strong style="color:#0F172A;">${escapeHtml(email)}</strong>) has been added to a new workspace on Graxion Flow.
+          </p>
+          <p style="margin:0 0 6px 0;font-size:15px;line-height:1.65;color:#334155;">
+            Sign in to your dashboard and use the workspace switcher in the top navigation bar to jump right in.
+          </p>
+          ${renderPrimaryButton({ href: dashboardUrl, label: 'Go to Dashboard', accent: 'brand' })}
+        `,
+      }),
+    };
+  },
+
+  verifyEmail: (name, token) => {
+    const verifyUrl = `${getFrontendUrl()}/verify-email?token=${encodeURIComponent(token)}`;
+    return {
+      subject: 'Verify your Graxion Flow email',
+      skipDynamicTemplate: true,
+      html: renderBrandedEmailLayout({
+        preheader: 'Confirm your email address to secure your Graxion Flow account.',
+        category: 'EMAIL VERIFICATION',
+        title: 'Verify your email address',
+        subtitle: 'Please confirm your email to keep your account secure.',
+        accent: 'brand',
+        bodyHtml: `
+          <p style="margin:0 0 14px 0;font-size:15px;line-height:1.65;color:#334155;">
+            Hi <strong style="color:#0F172A;">${escapeHtml(name || 'there')}</strong>,
+          </p>
+          <p style="margin:0 0 6px 0;font-size:15px;line-height:1.65;color:#334155;">
+            Click the button below to verify your email address. For security, this verification link will expire in <strong>24 hours</strong>.
+          </p>
+          ${renderPrimaryButton({ href: verifyUrl, label: 'Verify Email Address', accent: 'brand' })}
+          <p style="margin:0;font-size:12px;line-height:1.6;color:#64748B;word-break:break-all;">
+            If the button doesn&apos;t work, paste this link into your browser:<br />
+            <a href="${escapeHtml(verifyUrl)}" style="color:#2563EB;text-decoration:none;">${escapeHtml(verifyUrl)}</a>
+          </p>
+        `,
+      }),
+    };
+  },
+
+  resetPassword: (name, token) => {
+    const resetUrl = `${getFrontendUrl()}/reset-password?token=${encodeURIComponent(token)}`;
+    return {
+      subject: 'Reset your Graxion Flow password',
+      skipDynamicTemplate: true,
+      html: renderBrandedEmailLayout({
+        preheader: 'A password reset was requested for your Graxion Flow account.',
+        category: 'SECURITY',
+        title: 'Reset your password',
+        subtitle: 'Use the secure link below to choose a new password.',
+        accent: 'danger',
+        bodyHtml: `
+          <p style="margin:0 0 14px 0;font-size:15px;line-height:1.65;color:#334155;">
+            Hi <strong style="color:#0F172A;">${escapeHtml(name || 'there')}</strong>,
+          </p>
+          <p style="margin:0 0 6px 0;font-size:15px;line-height:1.65;color:#334155;">
+            We received a request to reset the password for your Graxion Flow account. Click the button below to create a new password. This link expires in <strong>1 hour</strong>.
+          </p>
+          ${renderPrimaryButton({ href: resetUrl, label: 'Reset Password', accent: 'danger' })}
+          <p style="margin:0 0 12px 0;font-size:13px;line-height:1.6;color:#64748B;">
+            If you didn&apos;t request a password reset, you can safely ignore this email — your password will remain unchanged.
+          </p>
+          <p style="margin:0;font-size:12px;line-height:1.6;color:#94A3B8;word-break:break-all;">
+            Direct link: <a href="${escapeHtml(resetUrl)}" style="color:#2563EB;text-decoration:none;">${escapeHtml(resetUrl)}</a>
+          </p>
+        `,
+      }),
+    };
+  },
+
+  subscriptionConfirmed: (name, plan) => {
+    const billingUrl = `${getFrontendUrl()}/app/billing`;
+    return {
+      subject: `Subscription Activated — ${plan} Plan`,
+      skipDynamicTemplate: true,
+      html: renderBrandedEmailLayout({
+        preheader: `Your ${plan} plan on Graxion Flow is now active.`,
+        category: 'BILLING CONFIRMED',
+        title: 'Your subscription is active!',
+        subtitle: `Thank you for upgrading to the ${plan} plan.`,
+        accent: 'success',
+        bodyHtml: `
+          <p style="margin:0 0 14px 0;font-size:15px;line-height:1.65;color:#334155;">
+            Hi <strong style="color:#0F172A;">${escapeHtml(name || 'there')}</strong>,
+          </p>
+          <p style="margin:0 0 6px 0;font-size:15px;line-height:1.65;color:#334155;">
+            Your payment has been confirmed and all features included in your upgraded plan are unlocked immediately.
+          </p>
+          ${renderInfoBox({
+            accent: 'success',
+            rows: [
+              { label: 'Active Plan', value: String(plan || 'Premium').toUpperCase() },
+              { label: 'Status', value: 'Active & Ready' },
+            ],
+          })}
+          ${renderPrimaryButton({ href: billingUrl, label: 'View Billing & Invoices', accent: 'success' })}
+        `,
+      }),
+    };
+  },
 
   otpChallenge: (otpCode, ip) => ({
     subject: 'Security Alert: Login Verification Required',
-    html: `<div style="font-family:sans-serif;max-width:600px;margin:auto">
-      <h2>Security Verification Required</h2>
-      <p>We detected a suspicious login attempt from IP address: <strong>${ip}</strong></p>
-      <p>To verify it's you, please use the following One-Time Password (OTP):</p>
-      <div style="background:#f4f4f5;padding:20px;text-align:center;font-size:32px;letter-spacing:10px;font-weight:bold;color:#18181b;border-radius:12px;margin:24px 0;">
-        ${otpCode}
-      </div>
-      <p style="color:#71717a;font-size:14px;">This code expires in 5 minutes. If this wasn't you, please reset your password immediately.</p>
-    </div>`,
+    skipDynamicTemplate: true,
+    html: renderBrandedEmailLayout({
+      preheader: `Your Graxion Flow login security code is ${otpCode}.`,
+      category: 'SECURITY ALERT',
+      title: 'Verify your sign-in attempt',
+      subtitle: 'We noticed a sign-in from an unrecognized location or device.',
+      accent: 'amber',
+      bodyHtml: `
+        <p style="margin:0 0 6px 0;font-size:15px;line-height:1.65;color:#334155;">
+          To protect your workspace, please enter the one-time verification code below to continue signing in:
+        </p>
+        ${renderOtpCodeBox({
+          code: otpCode,
+          label: 'LOGIN SECURITY CODE',
+          expiryText: 'Valid for 5 minutes',
+          accent: 'amber',
+        })}
+        ${renderInfoBox({
+          accent: 'amber',
+          rows: [
+            { label: 'IP Address', value: ip || 'Unknown IP' },
+            { label: 'Action', value: 'Sign-In Security Challenge' },
+          ],
+        })}
+        <p style="margin:0;font-size:13px;line-height:1.6;color:#64748B;">
+          If this wasn&apos;t you, do not share this code and reset your password immediately.
+        </p>
+      `,
+    }),
   }),
 
   roleAssignmentOtp: (otpCode, targetUserName, newRole) => ({
     subject: 'Action Required: Confirm User Role Assignment',
-    html: `<div style="font-family:sans-serif;max-width:600px;margin:auto;border:1px solid #e4e4e7;border-radius:12px;padding:24px;">
-      <h2 style="color:#18181b;">Confirm Role Change</h2>
-      <p>You are about to change the role of <strong>${targetUserName}</strong> to <strong>${newRole.toUpperCase()}</strong>.</p>
-      <p>To confirm this administrative action, please use the following verification code:</p>
-      <div style="background:#f4f4f5;padding:20px;text-align:center;font-size:32px;letter-spacing:10px;font-weight:bold;color:#18181b;border-radius:12px;margin:24px 0;border:2px dashed #25D366;">
-        ${otpCode}
-      </div>
-      <p style="color:#71717a;font-size:14px;">This code will expire in 10 minutes. If you did not initiate this request, please ignore this email.</p>
-      <hr style="border:0;border-top:1px solid #e4e4e7;margin:24px 0;"/>
-      <p style="font-size:12px;color:#a1a1aa;text-align:center;">Secure Admin Action • Graxion Flow</p>
-    </div>`,
+    skipDynamicTemplate: true,
+    html: renderBrandedEmailLayout({
+      preheader: `Confirm role change for ${targetUserName} using verification code ${otpCode}.`,
+      category: 'ADMIN SECURITY',
+      title: 'Confirm role assignment',
+      subtitle: 'Administrative verification is required for this permission change.',
+      accent: 'brand',
+      bodyHtml: `
+        <p style="margin:0 0 6px 0;font-size:15px;line-height:1.65;color:#334155;">
+          Please review the role update details below and enter the verification code to confirm:
+        </p>
+        ${renderInfoBox({
+          accent: 'brand',
+          rows: [
+            { label: 'Target User', value: targetUserName || 'User' },
+            { label: 'New Role', value: String(newRole || 'ADMIN').toUpperCase() },
+          ],
+        })}
+        ${renderOtpCodeBox({
+          code: otpCode,
+          label: 'ADMIN CONFIRMATION CODE',
+          expiryText: 'Valid for 10 minutes',
+          accent: 'brand',
+        })}
+        <p style="margin:0;font-size:13px;line-height:1.6;color:#64748B;">
+          If you did not initiate this request, you can safely ignore this email.
+        </p>
+      `,
+    }),
   }),
 
   adminSignupOtp: (otpCode, targetEmail) => ({
-    subject: '🔒 Admin Authorization Code',
-    html: `<div style="font-family:sans-serif;max-width:600px;margin:auto;border:1px solid #e4e4e7;border-radius:12px;padding:24px;color:#18181b;">
-      <h2 style="color:#ef4444;margin-top:0;">Admin Approval Verification</h2>
-      <p>You are attempting to approve a new administrator signup request: <strong>${targetEmail}</strong>.</p>
-      <p>Please use the following dynamic verification code to complete this secure action:</p>
-      <div style="background:#f4f4f5;padding:20px;text-align:center;font-size:32px;letter-spacing:5px;font-weight:bold;color:#18181b;border-radius:12px;margin:24px 0;border:2px dashed #ef4444;">
-        ${otpCode}
-      </div>
-      <p style="color:#71717a;font-size:14px;">This security code will expire in 5 minutes. If you did not initiate this request, please contact system security immediately.</p>
-      <hr style="border:0;border-top:1px solid #e4e4e7;margin:24px 0;"/>
-      <p style="font-size:12px;color:#a1a1aa;text-align:center;">Secure Admin Action • Graxion Flow</p>
-    </div>`,
+    subject: 'Admin Authorization Code — Graxion Flow',
+    skipDynamicTemplate: true,
+    html: renderBrandedEmailLayout({
+      preheader: `Authorization code ${otpCode} for admin signup approval.`,
+      category: 'ADMIN APPROVAL',
+      title: 'Admin approval verification',
+      subtitle: 'Authorize a new administrator enrollment request.',
+      accent: 'danger',
+      bodyHtml: `
+        <p style="margin:0 0 6px 0;font-size:15px;line-height:1.65;color:#334155;">
+          You are approving a new administrator signup request. Enter the dynamic code below to confirm this privileged action:
+        </p>
+        ${renderInfoBox({
+          accent: 'danger',
+          rows: [{ label: 'Applicant Email', value: targetEmail || 'N/A' }],
+        })}
+        ${renderOtpCodeBox({
+          code: otpCode,
+          label: 'AUTHORIZATION CODE',
+          expiryText: 'Valid for 5 minutes',
+          accent: 'danger',
+        })}
+        <p style="margin:0;font-size:13px;line-height:1.6;color:#64748B;">
+          If you did not initiate this approval, alert system security immediately.
+        </p>
+      `,
+    }),
   }),
 
-  adminSignupApproved: (name, accessKey) => ({
-    subject: '🎉 Admin Enrollment Approved',
-    html: `<div style="font-family:sans-serif;max-width:600px;margin:auto;border:1px solid #e4e4e7;border-radius:12px;padding:24px;color:#18181b;">
-      <h2 style="color:#25D366;margin-top:0;">Enrollment Approved!</h2>
-      <p>Hi ${name},</p>
-      <p>Your request to join the platform as a **System Administrator** has been approved.</p>
-      <p>Your unique administrative credential details are below. Keep this key completely secure:</p>
-      <div style="background:#f4f4f5;padding:16px;border-radius:8px;font-family:monospace;font-size:18px;text-align:center;margin:20px 0;border:1px dashed #25D366;color:#18181b;font-weight:bold;">
-        Access Key: ${accessKey}
-      </div>
-      <p>You can now log in at the admin portal using your registered email and password.</p>
-      <hr style="border:0;border-top:1px solid #e4e4e7;margin:24px 0;"/>
-      <p style="font-size:12px;color:#a1a1aa;text-align:center;">Graxion Flow Security Team</p>
-    </div>`,
-  }),
+  adminSignupApproved: (name, accessKey) => {
+    const adminUrl = `${getFrontendUrl()}/admin/login`;
+    return {
+      subject: 'Admin Enrollment Approved — Graxion Flow',
+      skipDynamicTemplate: true,
+      html: renderBrandedEmailLayout({
+        preheader: 'Your administrator access to Graxion Flow has been approved.',
+        category: 'ADMIN ACCESS',
+        title: 'Admin enrollment approved',
+        subtitle: 'Your privileged access credentials are ready.',
+        accent: 'success',
+        bodyHtml: `
+          <p style="margin:0 0 14px 0;font-size:15px;line-height:1.65;color:#334155;">
+            Hi <strong style="color:#0F172A;">${escapeHtml(name || 'Admin')}</strong>,
+          </p>
+          <p style="margin:0 0 6px 0;font-size:15px;line-height:1.65;color:#334155;">
+            Your request to join Graxion Flow as a <strong style="color:#0F172A;">System Administrator</strong> has been approved. Store your access key securely:
+          </p>
+          ${renderOtpCodeBox({
+            code: accessKey,
+            label: 'ADMIN ACCESS KEY',
+            expiryText: 'Keep this credential strictly confidential',
+            accent: 'success',
+          })}
+          ${renderPrimaryButton({ href: adminUrl, label: 'Open Admin Portal', accent: 'success' })}
+        `,
+      }),
+    };
+  },
 
-  aiGenerationFailed: (agentName, platform, errorMsg, userMsg) => ({
-    subject: '⚠️ AI Agent Generation Failed',
-    html: `<div style="font-family:sans-serif;max-width:600px;margin:auto;border:1px solid #e4e4e7;border-radius:12px;padding:24px;color:#18181b;">
-      <h2 style="color:#ef4444;margin-top:0;">AI Generation Failed</h2>
-      <p>Your AI agent <b>${agentName}</b> encountered a critical error while trying to reply to a user on ${platform}.</p>
-      <div style="background:#f4f4f5;padding:16px;border-radius:8px;margin:20px 0;border-left:4px solid #ef4444;">
-        <p style="margin-top:0;"><b>Error:</b> ${errorMsg}</p>
-        <p style="margin-bottom:0;"><b>User Message:</b> ${userMsg}</p>
-      </div>
-      <p>The message was aborted to prevent sending an error to the user. Please check your API keys or agent configuration.</p>
-      <hr style="border:0;border-top:1px solid #e4e4e7;margin:24px 0;"/>
-      <p style="font-size:12px;color:#a1a1aa;text-align:center;">Automated System Alert</p>
-    </div>`,
-  }),
+  aiGenerationFailed: (agentName, platform, errorMsg, userMsg) => {
+    const agentsUrl = `${getFrontendUrl()}/app/agents`;
+    return {
+      subject: `AI Agent Alert: Reply paused on ${platform}`,
+      skipDynamicTemplate: true,
+      html: renderBrandedEmailLayout({
+        preheader: `Your AI agent ${agentName} encountered an error while replying on ${platform}.`,
+        category: 'SYSTEM ALERT',
+        title: 'AI reply could not be generated',
+        subtitle: 'We safely paused this reply so no broken message was sent to your customer.',
+        accent: 'danger',
+        bodyHtml: `
+          <p style="margin:0 0 6px 0;font-size:15px;line-height:1.65;color:#334155;">
+            Your AI agent encountered an error while generating a response. Please review your AI provider keys or agent configuration:
+          </p>
+          ${renderInfoBox({
+            accent: 'danger',
+            rows: [
+              { label: 'AI Agent', value: agentName || 'Agent' },
+              { label: 'Channel', value: String(platform || 'Messaging').toUpperCase() },
+              { label: 'Error', value: errorMsg || 'Unknown error' },
+              { label: 'Customer Message', value: userMsg || 'N/A' },
+            ],
+          })}
+          ${renderPrimaryButton({ href: agentsUrl, label: 'Inspect AI Agent Settings', accent: 'brand' })}
+        `,
+      }),
+    };
+  },
 };
 
-module.exports = { sendEmail, emailTemplates };
+module.exports = { sendEmail, emailTemplates, renderBrandedEmailLayout };
