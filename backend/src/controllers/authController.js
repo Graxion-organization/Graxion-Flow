@@ -1,6 +1,7 @@
 const jwt = require('jsonwebtoken');
 const crypto = require('crypto');
 const User = require('../models/User');
+const EmailOtpVerification = require('../models/EmailOtpVerification');
 const AdminSignupRequest = require('../models/AdminSignupRequest');
 const Agent = require('../models/Agent');
 const WhatsappAccount = require('../models/WhatsappAccount');
@@ -14,6 +15,28 @@ const AppError = require('../utils/AppError');
 const { sendEmail, emailTemplates } = require('../services/emailService');
 const fraudDetectionService = require('../services/fraudDetectionService');
 const logger = require('../utils/logger');
+
+const SIGNUP_OTP_TTL_MS = 10 * 60 * 1000; // 10 minutes
+const SIGNUP_OTP_RESEND_COOLDOWN_MS = 45 * 1000; // 45 seconds
+const SIGNUP_OTP_MAX_ATTEMPTS = 5;
+const SIGNUP_VERIFIED_TOKEN_TTL_MS = 15 * 60 * 1000; // 15 minutes
+const EPHEMERAL_OTP_HMAC_SECRET = crypto.randomBytes(32).toString('hex');
+
+const getOtpHmacSecret = () => process.env.JWT_SECRET || EPHEMERAL_OTP_HMAC_SECRET;
+
+const hashScopedSecret = (email, secretValue) =>
+  crypto
+    .createHmac('sha256', getOtpHmacSecret())
+    .update(`${String(email || '').toLowerCase().trim()}:${String(secretValue || '')}`)
+    .digest('hex');
+
+const timingSafeHexEqual = (hexA, hexB) => {
+  if (!hexA || !hexB || typeof hexA !== 'string' || typeof hexB !== 'string') return false;
+  const bufA = Buffer.from(hexA, 'hex');
+  const bufB = Buffer.from(hexB, 'hex');
+  if (bufA.length === 0 || bufA.length !== bufB.length) return false;
+  return crypto.timingSafeEqual(bufA, bufB);
+};
 
 const signToken = (id) =>
   jwt.sign({ id }, process.env.JWT_SECRET, { expiresIn: process.env.JWT_EXPIRES_IN });
@@ -112,15 +135,167 @@ exports.getCsrfToken = (req, res) => {
   res.status(200).json({ status: 'success', csrfToken: token });
 };
 
+exports.sendRegisterOtp = async (req, res, next) => {
+  try {
+    const cleanEmail = String(req.body.email || '').toLowerCase().trim();
+    const cleanName = typeof req.body.name === 'string' ? req.body.name.trim() : '';
+
+    if (!cleanEmail) {
+      return next(new AppError('Please provide a valid email address.', 400));
+    }
+
+    const existingUser = await User.findOne({ email: cleanEmail });
+    if (existingUser && existingUser.isActive) {
+      return next(new AppError('Email already registered. Please log in.', 400));
+    }
+
+    const now = new Date();
+    const existingOtp = await EmailOtpVerification.findOne({ email: cleanEmail, purpose: 'register' });
+    if (existingOtp && existingOtp.lastSentAt) {
+      const elapsedMs = now.getTime() - new Date(existingOtp.lastSentAt).getTime();
+      if (elapsedMs < SIGNUP_OTP_RESEND_COOLDOWN_MS) {
+        const retryAfterSeconds = Math.ceil((SIGNUP_OTP_RESEND_COOLDOWN_MS - elapsedMs) / 1000);
+        return res.status(429).json({
+          status: 'fail',
+          message: `Please wait ${retryAfterSeconds} seconds before requesting a new OTP.`,
+          retryAfterSeconds,
+        });
+      }
+    }
+
+    const otpCode = String(crypto.randomInt(100000, 1000000));
+    const otpHash = hashScopedSecret(cleanEmail, otpCode);
+    const otpExpiresAt = new Date(now.getTime() + SIGNUP_OTP_TTL_MS);
+
+    await EmailOtpVerification.findOneAndUpdate(
+      { email: cleanEmail },
+      {
+        $set: {
+          email: cleanEmail,
+          purpose: 'register',
+          otpHash,
+          otpExpiresAt,
+          attempts: 0,
+          lastSentAt: now,
+          verified: false,
+          verifiedAt: null,
+          verificationTokenHash: null,
+          verificationTokenExpiresAt: null,
+          expiresAt: otpExpiresAt,
+        },
+      },
+      { upsert: true, new: true }
+    );
+
+    try {
+      const template = emailTemplates.signupEmailOtp(cleanName, otpCode);
+      await sendEmail({ to: cleanEmail, ...template });
+    } catch (emailErr) {
+      await EmailOtpVerification.deleteOne({ email: cleanEmail, purpose: 'register', verified: false }).catch(() => {});
+      return next(emailErr);
+    }
+
+    res.status(200).json({
+      status: 'success',
+      message: 'Verification OTP sent to your email.',
+      data: {
+        email: cleanEmail,
+        expiresInSeconds: Math.floor(SIGNUP_OTP_TTL_MS / 1000),
+        resendCooldownSeconds: Math.floor(SIGNUP_OTP_RESEND_COOLDOWN_MS / 1000),
+      },
+    });
+  } catch (err) {
+    logger.error('Send register OTP error:', err);
+    next(err);
+  }
+};
+
+exports.verifyRegisterOtp = async (req, res, next) => {
+  try {
+    const cleanEmail = String(req.body.email || '').toLowerCase().trim();
+    const cleanOtp = String(req.body.otp || '').trim();
+
+    const record = await EmailOtpVerification.findOne({ email: cleanEmail, purpose: 'register' });
+    if (!record) {
+      return next(new AppError('No active verification code found. Please request a new OTP.', 400));
+    }
+
+    const now = new Date();
+    if (!record.otpExpiresAt || new Date(record.otpExpiresAt) <= now) {
+      await EmailOtpVerification.deleteOne({ _id: record._id }).catch(() => {});
+      return next(new AppError('Verification OTP has expired. Please request a new code.', 400));
+    }
+
+    if ((record.attempts || 0) >= SIGNUP_OTP_MAX_ATTEMPTS) {
+      return next(new AppError('Too many invalid OTP attempts. Please request a new verification code.', 429));
+    }
+
+    const candidateHash = hashScopedSecret(cleanEmail, cleanOtp);
+    if (!timingSafeHexEqual(record.otpHash, candidateHash)) {
+      const nextAttempts = (record.attempts || 0) + 1;
+      record.attempts = nextAttempts;
+      await record.save();
+
+      const remaining = Math.max(0, SIGNUP_OTP_MAX_ATTEMPTS - nextAttempts);
+      if (remaining === 0) {
+        return next(new AppError('Too many invalid OTP attempts. Please request a new verification code.', 429));
+      }
+      return next(new AppError(`Invalid verification OTP. ${remaining} attempt(s) remaining.`, 400));
+    }
+
+    const emailVerificationToken = crypto.randomBytes(32).toString('hex');
+    const tokenExpiresAt = new Date(now.getTime() + SIGNUP_VERIFIED_TOKEN_TTL_MS);
+
+    record.verified = true;
+    record.verifiedAt = now;
+    record.otpHash = crypto.randomBytes(32).toString('hex'); // Invalidate OTP so it cannot be reused
+    record.verificationTokenHash = hashScopedSecret(cleanEmail, emailVerificationToken);
+    record.verificationTokenExpiresAt = tokenExpiresAt;
+    record.expiresAt = tokenExpiresAt;
+    await record.save();
+
+    res.status(200).json({
+      status: 'success',
+      message: 'Email verified successfully.',
+      data: {
+        email: cleanEmail,
+        emailVerificationToken,
+        expiresInSeconds: Math.floor(SIGNUP_VERIFIED_TOKEN_TTL_MS / 1000),
+      },
+    });
+  } catch (err) {
+    logger.error('Verify register OTP error:', err);
+    next(err);
+  }
+};
+
 exports.register = async (req, res, next) => {
   try {
-    const { name, email, password, ref, partnerCode } = req.body;
+    const { name, email, password, emailVerificationToken, ref, partnerCode } = req.body;
+    const cleanEmail = String(email || '').toLowerCase().trim();
 
-    const existing = await User.findOne({ email });
-    if (existing) {
-      if (existing.isActive) {
-        return next(new AppError('Email already registered. Please log in.', 400));
-      }
+    const existing = await User.findOne({ email: cleanEmail });
+    if (existing && existing.isActive) {
+      return next(new AppError('Email already registered. Please log in.', 400));
+    }
+
+    // Require and atomically consume the single-use verified email token bound to this exact email
+    const expectedTokenHash = hashScopedSecret(cleanEmail, String(emailVerificationToken || '').trim());
+    const consumedVerification = await EmailOtpVerification.findOneAndDelete({
+      email: cleanEmail,
+      purpose: 'register',
+      verified: true,
+      verificationTokenHash: expectedTokenHash,
+      verificationTokenExpiresAt: { $gt: new Date() },
+    });
+
+    if (!consumedVerification) {
+      return next(
+        new AppError(
+          'Email verification required or expired. Please verify your email with the 6-digit OTP before creating your account.',
+          400
+        )
+      );
     }
 
     let referredByPartner = null;
@@ -128,7 +303,8 @@ exports.register = async (req, res, next) => {
     if (codeToSearch && typeof codeToSearch === 'string') {
       const cleanCode = codeToSearch.trim();
       const mongoose = require('mongoose');
-      let partner = await User.findOne({ partnerCode: { $regex: new RegExp(`^${cleanCode}$`, 'i') } });
+      const escapedCode = cleanCode.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      let partner = await User.findOne({ partnerCode: { $regex: new RegExp(`^${escapedCode}$`, 'i') } });
       if (!partner && mongoose.Types.ObjectId.isValid(cleanCode)) {
         partner = await User.findById(cleanCode);
       }
@@ -148,6 +324,7 @@ exports.register = async (req, res, next) => {
       user.name = name;
       user.password = password;
       user.isActive = true;
+      user.isEmailVerified = true;
       user.role = 'user';
       if (referredByPartner) user.referredByPartner = referredByPartner;
       
@@ -157,7 +334,14 @@ exports.register = async (req, res, next) => {
       }
       await user.save();
     } else {
-      user = await User.create({ name, email, password, role: 'user', referredByPartner });
+      user = await User.create({
+        name,
+        email: cleanEmail,
+        password,
+        role: 'user',
+        isEmailVerified: true,
+        referredByPartner,
+      });
     }
 
     if (!existingOrg) {
@@ -171,12 +355,13 @@ exports.register = async (req, res, next) => {
       await user.save({ validateBeforeSave: false });
     }
 
-    // Send verification email
-    const verifyToken = user.createEmailVerifyToken();
-    await user.save({ validateBeforeSave: false });
-
-    const template = emailTemplates.verifyEmail(user.name, verifyToken);
-    await sendEmail({ to: user.email, ...template });
+    // Best-effort welcome email (account email is already OTP-verified)
+    try {
+      const welcomeTemplate = emailTemplates.welcome(user.name);
+      await sendEmail({ to: user.email, ...welcomeTemplate });
+    } catch (welcomeErr) {
+      logger.warn(`Welcome email skipped for ${user.email}: ${welcomeErr.message}`);
+    }
 
     sendTokens(user, 201, res, req);
   } catch (err) {

@@ -149,6 +149,8 @@ api.interceptors.response.use(
 
 // Auth
 export const authAPI = {
+  sendRegisterOtp: (data) => api.post('/auth/register/send-otp', data),
+  verifyRegisterOtp: (data) => api.post('/auth/register/verify-otp', data),
   register: (data) => api.post('/auth/register', data),
   login: (data) => api.post('/auth/login', data),
   ssoLogin: (data) => api.post('/auth/sso/graxion', data),

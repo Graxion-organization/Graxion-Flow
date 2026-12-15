@@ -123,7 +123,15 @@ const compileDynamicTemplate = async (templateKey, placeholders, fallbackSubject
   }
 };
 
-const sendEmail = async ({ to, subject, html, text, replyTo, cc, bcc, attachments }) => {
+const escapeHtml = (str) =>
+  String(str || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+
+const sendEmail = async ({ to, subject, html, text, replyTo, cc, bcc, attachments, skipDynamicTemplate = false }) => {
   try {
     const recipients = normalizeRecipients(to);
     if (recipients.length === 0) {
@@ -136,7 +144,7 @@ const sendEmail = async ({ to, subject, html, text, replyTo, cc, bcc, attachment
     let templateKey = null;
     let placeholders = {};
 
-    if (subject && safeHtml) {
+    if (!skipDynamicTemplate && subject && safeHtml) {
       if (subject.toLowerCase().includes('welcome')) {
         templateKey = 'welcome';
         const match = safeHtml.match(/Welcome,\s*([^!<]+)/);
@@ -272,9 +280,25 @@ const emailTemplates = {
   verifyEmail: (name, token) => ({
     subject: 'Verify your email',
     html: `<div style="font-family:sans-serif;max-width:600px;margin:auto">
-      <h2>Hi ${name}, verify your email</h2>
+      <h2>Hi ${escapeHtml(name)}, verify your email</h2>
       <a href="${getFrontendUrl()}/verify-email?token=${token}" style="background:#25D366;color:white;padding:12px 24px;border-radius:6px;text-decoration:none">Verify Email</a>
       <p>Link expires in 24 hours.</p>
+    </div>`,
+  }),
+
+  signupEmailOtp: (name, otpCode) => ({
+    subject: `${otpCode} is your Graxion Flow verification code`,
+    skipDynamicTemplate: true,
+    html: `<div style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;max-width:560px;margin:auto;border:1px solid #e2e8f0;border-radius:16px;padding:32px;color:#0f172a;background:#ffffff;">
+      <p style="font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:0.08em;color:#2563eb;margin:0 0 8px;">Graxion Flow · Email Verification</p>
+      <h2 style="margin:0 0 12px;font-size:22px;font-weight:800;color:#0f172a;">Verify your email address</h2>
+      <p style="font-size:14px;line-height:1.6;color:#475569;margin:0 0 20px;">Hi ${escapeHtml(name || 'there')}, enter the 6-digit verification code below to confirm your email and complete your Graxion Flow signup:</p>
+      <div style="background:#f8fafc;border:1px solid #cbd5e1;border-radius:12px;padding:20px;text-align:center;margin:20px 0;">
+        <span style="font-size:34px;font-weight:800;letter-spacing:10px;color:#0f172a;font-family:monospace;">${escapeHtml(otpCode)}</span>
+      </div>
+      <p style="font-size:13px;color:#64748b;margin:0 0 16px;">This code expires in <strong>10 minutes</strong>. If you did not try to create an account, you can safely ignore this email.</p>
+      <hr style="border:0;border-top:1px solid #e2e8f0;margin:24px 0;"/>
+      <p style="font-size:12px;color:#94a3b8;text-align:center;margin:0;">© ${new Date().getFullYear()} Graxion Flow · Automated Security Mail</p>
     </div>`,
   }),
 

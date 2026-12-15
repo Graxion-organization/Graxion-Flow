@@ -14,12 +14,27 @@ const validate = (schema) => (req, res, next) => {
 const indianPhoneRegex = /^(?:\+91)[6789]\d{9}$/;
 
 const schemas = {
+  sendRegisterOtp: Joi.object({
+    name: Joi.string().trim().min(2).max(50).optional().allow(''),
+    email: Joi.string().trim().email().required(),
+  }),
+
+  verifyRegisterOtp: Joi.object({
+    email: Joi.string().trim().email().required(),
+    otp: Joi.string().trim().pattern(/^\d{6}$/).required()
+      .messages({ 'string.pattern.base': 'OTP must be a 6-digit code' }),
+  }),
+
   register: Joi.object({
     name: Joi.string().trim().min(2).max(50).required(),
-    email: Joi.string().email().required(),
+    email: Joi.string().trim().email().required(),
     password: Joi.string().min(8).max(128).required(),
     confirmPassword: Joi.string().valid(Joi.ref('password')).required()
       .messages({ 'any.only': 'Passwords do not match' }),
+    emailVerificationToken: Joi.string().trim().min(32).max(256).required()
+      .messages({ 'any.required': 'Please verify your email with the OTP before creating an account' }),
+    ref: Joi.string().max(120).optional().allow('', null),
+    partnerCode: Joi.string().max(120).optional().allow('', null),
   }),
 
   login: Joi.object({
