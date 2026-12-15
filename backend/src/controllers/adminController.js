@@ -388,25 +388,21 @@ exports.deleteUser = async (req, res, next) => {
 
     // 3. Optional confirmEmail verification (case-insensitive)
     const body = req.body && typeof req.body === 'object' ? req.body : {};
-    const hasBodyConfirmEmail =
-      Object.prototype.hasOwnProperty.call(body, 'confirmEmail') &&
-      body.confirmEmail !== undefined &&
-      body.confirmEmail !== null;
-    const hasQueryConfirmEmail =
-      req.query &&
-      Object.prototype.hasOwnProperty.call(req.query, 'confirmEmail') &&
-      req.query.confirmEmail !== undefined &&
-      req.query.confirmEmail !== null;
+    const rawConfirmEmail =
+      body.confirmEmail !== undefined && body.confirmEmail !== null
+        ? body.confirmEmail
+        : req.query?.confirmEmail;
 
-    if (hasBodyConfirmEmail || hasQueryConfirmEmail) {
-      const providedConfirmEmail = hasBodyConfirmEmail ? body.confirmEmail : req.query.confirmEmail;
-      const normalizedProvided = typeof providedConfirmEmail === 'string'
-        ? providedConfirmEmail.trim().toLowerCase()
+    if (rawConfirmEmail !== undefined && rawConfirmEmail !== null) {
+      const normalizedProvided = typeof rawConfirmEmail === 'string'
+        ? rawConfirmEmail.trim().toLowerCase()
         : '';
-      const normalizedTarget = String(targetUser.email || '').trim().toLowerCase();
 
-      if (!normalizedProvided || normalizedProvided !== normalizedTarget) {
-        return next(new AppError('Confirmation email does not match the target user email.', 400));
+      if (normalizedProvided) {
+        const normalizedTarget = String(targetUser.email || '').trim().toLowerCase();
+        if (normalizedProvided !== normalizedTarget) {
+          return next(new AppError('Confirmation email does not match the target user email.', 400));
+        }
       }
     }
 

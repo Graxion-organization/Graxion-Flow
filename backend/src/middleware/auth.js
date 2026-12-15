@@ -10,8 +10,13 @@ const hasValidProxySecret = (req) => {
   if (!provided || !expected || typeof provided !== 'string' || typeof expected !== 'string') {
     return false;
   }
-  const providedBuf = Buffer.from(provided);
-  const expectedBuf = Buffer.from(expected);
+  const cleanProvided = provided.trim();
+  const cleanExpected = expected.trim();
+  if (!cleanProvided || !cleanExpected) {
+    return false;
+  }
+  const providedBuf = Buffer.from(cleanProvided);
+  const expectedBuf = Buffer.from(cleanExpected);
   if (providedBuf.length !== expectedBuf.length) {
     return false;
   }

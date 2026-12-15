@@ -100,16 +100,26 @@ function collectCloudinaryAsset(assetMap, urlOrPublicId, explicitResourceType) {
   }
 }
 
-async function safeDeleteMany(Model, filter) {
+async function safeDeleteMany(Model, filter, label = '') {
   if (!Model || !filter) return 0;
-  const result = await Model.deleteMany(filter);
-  return result?.deletedCount || 0;
+  try {
+    const result = await Model.deleteMany(filter);
+    return result?.deletedCount || 0;
+  } catch (err) {
+    logger.warn(`[CascadeDelete] Secondary deleteMany failed${label ? ` (${label})` : ''}: ${err.message}`);
+    return 0;
+  }
 }
 
-async function safeUpdateMany(Model, filter, update) {
+async function safeUpdateMany(Model, filter, update, label = '') {
   if (!Model || !filter) return 0;
-  const result = await Model.updateMany(filter, update);
-  return result?.modifiedCount || 0;
+  try {
+    const result = await Model.updateMany(filter, update);
+    return result?.modifiedCount || 0;
+  } catch (err) {
+    logger.warn(`[CascadeDelete] Secondary updateMany failed${label ? ` (${label})` : ''}: ${err.message}`);
+    return 0;
+  }
 }
 
 /**
@@ -393,9 +403,9 @@ async function permanentlyDeleteUserCascade(targetUser) {
   const auditLogFilter =
     auditLogClauses.length === 1 ? auditLogClauses[0] : { $or: auditLogClauses };
 
-  const systemErrorClauses = [{ userId }];
+  const systemErrorClauses = [{ userId: userIdStr }];
   if (deletedConversationIds.length > 0) {
-    systemErrorClauses.push({ conversationId: { $in: deletedConversationIds } });
+    systemErrorClauses.push({ conversationId: { $in: deletedConversationIds.map(String) } });
   }
   const systemErrorFilter =
     systemErrorClauses.length === 1 ? systemErrorClauses[0] : { $or: systemErrorClauses };
@@ -519,8 +529,8 @@ async function permanentlyDeleteUserCascade(targetUser) {
     deletedCounts.cloudinaryAssetsFailed = cloudinarySummary.failed;
   }
 
-  // 7. Finally delete the User document itself
-  const deletedUser = await User.findByIdAndDelete(userId);
+  // 7. Finally delete the User document itself (skip legacy pre-hook since full cascade already ran)
+  const deletedUser = await User.findByIdAndDelete(userId, { skipLegacyCascade: true });
   deletedCounts.users = deletedUser ? 1 : 0;
 
   logger.info(

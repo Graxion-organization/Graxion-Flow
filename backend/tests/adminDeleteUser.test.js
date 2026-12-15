@@ -431,12 +431,12 @@ async function runTests() {
     assert.strictEqual(nextErr.statusCode, 403);
   });
 
-  await run('CSRF allows non-cookie Bearer DELETE /api/admin/users/:id but still blocks cookie-authenticated DELETE without CSRF token', async () => {
+  await run('CSRF allows Bearer DELETE on /api/admin and /admin even with domain cookies, while still blocking cookie-only DELETE without CSRF token', async () => {
     const bearerReq = {
       method: 'DELETE',
-      originalUrl: '/api/admin/users/507f1f77bcf86cd799439011',
+      originalUrl: '/admin/users/507f1f77bcf86cd799439011',
       headers: { authorization: 'Bearer some.jwt.token' },
-      cookies: {},
+      cookies: { token: 'unrelated-domain-cookie' },
     };
     let bearerErr = 'NOT_CALLED';
     validateCsrf(bearerReq, {}, (err) => { bearerErr = err || null; });

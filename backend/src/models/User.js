@@ -200,26 +200,26 @@ userSchema.methods.getPlanLimits = async function () {
   return fallbackLimits[planCode] || fallbackLimits.free;
 };
 
-// Cascade delete related entities
-userSchema.pre(['deleteOne', 'findOneAndDelete', 'remove'], async function (next) {
-  const userId = this.getQuery ? this.getQuery()._id : this._id;
-  if (!userId) return next();
+// Cascade delete related entities (skipped when userCascadeDeleteService handles full cascade)
+userSchema.pre(['deleteOne', 'findOneAndDelete', 'remove'], async function () {
+  if (this.getOptions && this.getOptions().skipLegacyCascade) {
+    return;
+  }
 
-  try {
-    const models = [
-      'Organization', 'Agent', 'Conversation', 'Message', 
-      'WhatsappAccount', 'InstagramAccount', 'FacebookAccount', 'TelegramAccount',
-      'Invoice', 'Notification'
-    ];
-    
-    for (const modelName of models) {
-      if (mongoose.models[modelName]) {
-        await mongoose.models[modelName].deleteMany({ $or: [{ user: userId }, { owner: userId }] });
-      }
+  const userId = this.getQuery ? this.getQuery()._id : this._id;
+  if (!userId) return;
+
+  const models = [
+    'Organization', 'Agent', 'Conversation',
+    'WhatsappAccount', 'InstagramAccount', 'FacebookAccount', 'TelegramAccount',
+    'Invoice', 'Notification'
+  ];
+
+  for (const modelName of models) {
+    if (mongoose.models[modelName]) {
+      const filter = modelName === 'Organization' ? { owner: userId } : { user: userId };
+      await mongoose.models[modelName].deleteMany(filter);
     }
-    next();
-  } catch (err) {
-    next(err);
   }
 });
 

@@ -59,20 +59,26 @@ const validateCsrf = (req, res, next) => {
     typeof proxySecret === 'string' &&
     typeof expectedProxySecret === 'string'
   ) {
-    const providedBuf = Buffer.from(proxySecret);
-    const expectedBuf = Buffer.from(expectedProxySecret);
-    if (providedBuf.length === expectedBuf.length && crypto.timingSafeEqual(providedBuf, expectedBuf)) {
-      return next();
+    const cleanProvided = proxySecret.trim();
+    const cleanExpected = expectedProxySecret.trim();
+    if (cleanProvided && cleanExpected) {
+      const providedBuf = Buffer.from(cleanProvided);
+      const expectedBuf = Buffer.from(cleanExpected);
+      if (providedBuf.length === expectedBuf.length && crypto.timingSafeEqual(providedBuf, expectedBuf)) {
+        return next();
+      }
     }
   }
 
-  // Skip CSRF for non-cookie Bearer-authenticated admin API requests (e.g. server-to-server / API clients)
+  // Skip CSRF for Bearer-authenticated admin API requests (browsers never auto-attach Authorization headers on CSRF)
   const hasBearerAuth =
     typeof req.headers.authorization === 'string' &&
     req.headers.authorization.startsWith('Bearer ') &&
-    req.headers.authorization.length > 7;
-  const hasAuthCookie = Boolean(req.cookies?.token || req.cookies?.jwt);
-  if (hasBearerAuth && !hasAuthCookie && req.originalUrl.startsWith('/api/admin')) {
+    req.headers.authorization.trim().length > 7;
+  const isAdminPath =
+    req.originalUrl.startsWith('/api/admin') ||
+    req.originalUrl.startsWith('/admin');
+  if (hasBearerAuth && isAdminPath) {
     return next();
   }
 
