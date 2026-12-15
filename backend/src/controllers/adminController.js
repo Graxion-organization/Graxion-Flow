@@ -17,8 +17,10 @@ const creditHelper = require('../utils/creditHelper');
 const AdminSignupRequest = require('../models/AdminSignupRequest');
 const AdminActivity = require('../models/AdminActivity');
 const SystemErrorLog = require('../models/SystemErrorLog');
+const mongoose = require('mongoose');
 const fraudDetectionService = require('../services/fraudDetectionService');
 const { logAdminActivity } = require('../utils/adminLogger');
+const { permanentlyDeleteUserCascade } = require('../services/userCascadeDeleteService');
 
 /**
  * Request an OTP for role change
@@ -357,6 +359,88 @@ exports.updateUser = async (req, res, next) => {
     });
   } catch (err) {
     next(err);
+  }
+};
+
+/**
+ * Permanently delete a user and all connected system data (Admin / Proxy Admin)
+ * Route: DELETE /api/admin/users/:id
+ */
+exports.deleteUser = async (req, res, next) => {
+  try {
+    const rawId = req.params?.id !== undefined && req.params?.id !== null ? String(req.params.id).trim() : '';
+
+    // 1. Validate MongoDB ObjectId
+    if (!rawId || !mongoose.Types.ObjectId.isValid(rawId) || !/^[0-9a-fA-F]{24}$/.test(rawId)) {
+      return next(new AppError('Invalid user ID format.', 400));
+    }
+
+    // Verify user exists
+    const targetUser = await User.findById(rawId);
+    if (!targetUser) {
+      return next(new AppError('User not found.', 404));
+    }
+
+    // 2. Prevent deleting the currently authenticated admin's own account
+    if (req.user?._id && String(req.user._id) === String(targetUser._id)) {
+      return next(new AppError('You cannot delete your own admin account.', 400));
+    }
+
+    // 3. Optional confirmEmail verification (case-insensitive)
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const hasBodyConfirmEmail =
+      Object.prototype.hasOwnProperty.call(body, 'confirmEmail') &&
+      body.confirmEmail !== undefined &&
+      body.confirmEmail !== null;
+    const hasQueryConfirmEmail =
+      req.query &&
+      Object.prototype.hasOwnProperty.call(req.query, 'confirmEmail') &&
+      req.query.confirmEmail !== undefined &&
+      req.query.confirmEmail !== null;
+
+    if (hasBodyConfirmEmail || hasQueryConfirmEmail) {
+      const providedConfirmEmail = hasBodyConfirmEmail ? body.confirmEmail : req.query.confirmEmail;
+      const normalizedProvided = typeof providedConfirmEmail === 'string'
+        ? providedConfirmEmail.trim().toLowerCase()
+        : '';
+      const normalizedTarget = String(targetUser.email || '').trim().toLowerCase();
+
+      if (!normalizedProvided || normalizedProvided !== normalizedTarget) {
+        return next(new AppError('Confirmation email does not match the target user email.', 400));
+      }
+    }
+
+    // 4. Perform permanent cascade deletion across all connected system data
+    const { deletedUserId, deletedEmail, deletedCounts } = await permanentlyDeleteUserCascade(targetUser);
+
+    // 5. Log AdminActivity audit entry
+    const totalDeletedRecords = Object.values(deletedCounts).reduce(
+      (sum, count) => sum + (typeof count === 'number' ? count : 0),
+      0
+    );
+    const nonZeroCounts = Object.fromEntries(
+      Object.entries(deletedCounts).filter(([, count]) => typeof count === 'number' && count > 0)
+    );
+
+    await logAdminActivity(
+      req,
+      'delete_user',
+      `Permanently deleted user ${deletedEmail} (ID: ${deletedUserId}). Total affected records: ${totalDeletedRecords}. Summary: ${JSON.stringify(nonZeroCounts)}`
+    );
+
+    // 6. Return standardized cascade deletion response
+    return res.status(200).json({
+      success: true,
+      message: 'User and all connected system data permanently deleted',
+      data: {
+        deletedUserId,
+        deletedEmail,
+        deletedCounts,
+      },
+    });
+  } catch (err) {
+    logger.error('Admin Delete User Error:', err);
+    return next(err);
   }
 };
 

@@ -1,16 +1,27 @@
+const crypto = require('crypto');
 const jwt = require('jsonwebtoken');
 const User = require('../models/User');
 const AppError = require('../utils/AppError');
 const logger = require('../utils/logger');
 
+const hasValidProxySecret = (req) => {
+  const provided = req?.headers?.['x-graxion-proxy-secret'];
+  const expected = process.env.GRAXION_PROXY_SECRET;
+  if (!provided || !expected || typeof provided !== 'string' || typeof expected !== 'string') {
+    return false;
+  }
+  const providedBuf = Buffer.from(provided);
+  const expectedBuf = Buffer.from(expected);
+  if (providedBuf.length !== expectedBuf.length) {
+    return false;
+  }
+  return crypto.timingSafeEqual(providedBuf, expectedBuf);
+};
+
 const protect = async (req, res, next) => {
   try {
     // Graxion Proxy Admin Bypass
-    if (
-      req.headers['x-graxion-proxy-secret'] &&
-      process.env.GRAXION_PROXY_SECRET &&
-      req.headers['x-graxion-proxy-secret'] === process.env.GRAXION_PROXY_SECRET
-    ) {
+    if (hasValidProxySecret(req)) {
       req.user = { role: 'superadmin', _id: 'graxion-proxy-admin' };
       return next();
     }
@@ -101,4 +112,4 @@ const checkMessageLimit = async (req, res, next) => {
   next();
 };
 
-module.exports = { protect, restrictTo, checkSubscription, checkMessageLimit };
+module.exports = { protect, restrictTo, checkSubscription, checkMessageLimit, hasValidProxySecret };

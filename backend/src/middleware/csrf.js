@@ -50,6 +50,32 @@ const validateCsrf = (req, res, next) => {
     return next();
   }
 
+  // Skip CSRF for server-to-server Graxion Proxy Admin requests authenticated by shared secret
+  const proxySecret = req.headers['x-graxion-proxy-secret'];
+  const expectedProxySecret = process.env.GRAXION_PROXY_SECRET;
+  if (
+    proxySecret &&
+    expectedProxySecret &&
+    typeof proxySecret === 'string' &&
+    typeof expectedProxySecret === 'string'
+  ) {
+    const providedBuf = Buffer.from(proxySecret);
+    const expectedBuf = Buffer.from(expectedProxySecret);
+    if (providedBuf.length === expectedBuf.length && crypto.timingSafeEqual(providedBuf, expectedBuf)) {
+      return next();
+    }
+  }
+
+  // Skip CSRF for non-cookie Bearer-authenticated admin API requests (e.g. server-to-server / API clients)
+  const hasBearerAuth =
+    typeof req.headers.authorization === 'string' &&
+    req.headers.authorization.startsWith('Bearer ') &&
+    req.headers.authorization.length > 7;
+  const hasAuthCookie = Boolean(req.cookies?.token || req.cookies?.jwt);
+  if (hasBearerAuth && !hasAuthCookie && req.originalUrl.startsWith('/api/admin')) {
+    return next();
+  }
+
   const token = req.headers['x-csrf-token'];
   if (!token) {
     return next(new AppError('CSRF token missing. Request blocked.', 403));

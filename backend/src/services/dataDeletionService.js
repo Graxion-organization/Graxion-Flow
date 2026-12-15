@@ -1,9 +1,5 @@
 const User = require('../models/User');
-const WhatsappAccount = require('../models/WhatsappAccount');
-const TelegramAccount = require('../models/TelegramAccount');
-const InstagramAccount = require('../models/InstagramAccount');
-const Conversation = require('../models/Conversation');
-const Agent = require('../models/Agent');
+const { permanentlyDeleteUserCascade } = require('./userCascadeDeleteService');
 const logger = require('../utils/logger');
 
 /**
@@ -11,22 +7,13 @@ const logger = require('../utils/logger');
  */
 const permanentlyDeleteUser = async (userId) => {
   try {
-    logger.info(`Starting permanent deletion for user: ${userId}`);
+    const user = await User.findById(userId);
+    if (!user) {
+      logger.warn(`Permanent deletion skipped; user not found: ${userId}`);
+      return false;
+    }
 
-    // Delete associated data in parallel
-    await Promise.all([
-      WhatsappAccount.deleteMany({ user: userId }),
-      TelegramAccount.deleteMany({ user: userId }),
-      InstagramAccount.deleteMany({ user: userId }),
-      Conversation.deleteMany({ user: userId }),
-      Agent.deleteMany({ user: userId }),
-      // Add other models as they are added to the system
-    ]);
-
-    // Finally delete the user
-    await User.findByIdAndDelete(userId);
-
-    logger.info(`Successfully deleted user and all data: ${userId}`);
+    await permanentlyDeleteUserCascade(user);
     return true;
   } catch (err) {
     logger.error(`Error deleting user ${userId}:`, err);

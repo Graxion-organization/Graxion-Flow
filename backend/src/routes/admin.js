@@ -15,6 +15,7 @@ router.get('/stats', adminController.getStats);
 router.get('/users', adminController.getAllUsers);
 router.get('/users/:id', adminController.getUserDetails);
 router.patch('/users/:id', adminController.updateUser);
+router.delete('/users/:id', adminController.deleteUser);
 router.post('/users/:id/request-role-change', adminController.requestRoleChange);
 router.post('/users/:id/confirm-role-change', adminController.confirmRoleChange);
 

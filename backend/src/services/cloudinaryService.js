@@ -34,11 +34,73 @@ class CloudinaryService {
   }
 
   /**
+   * Check whether Cloudinary credentials are configured
+   */
+  static isConfigured() {
+    return Boolean(
+      process.env.CLOUDINARY_CLOUD_NAME &&
+      process.env.CLOUDINARY_API_KEY &&
+      process.env.CLOUDINARY_API_SECRET
+    );
+  }
+
+  /**
+   * Extract Cloudinary publicId and resourceType from a res.cloudinary.com URL
+   */
+  static extractAssetFromUrl(url) {
+    if (!url || typeof url !== 'string' || !url.includes('res.cloudinary.com')) {
+      return null;
+    }
+
+    try {
+      const parsed = new URL(url);
+      if (!parsed.hostname.endsWith('cloudinary.com')) {
+        return null;
+      }
+
+      const pathSegments = parsed.pathname.split('/').filter(Boolean);
+      const uploadIdx = pathSegments.indexOf('upload');
+      if (uploadIdx === -1 || uploadIdx >= pathSegments.length - 1) {
+        return null;
+      }
+
+      const detectedType = uploadIdx > 0 ? pathSegments[uploadIdx - 1] : 'image';
+      const resourceType = ['image', 'video', 'raw'].includes(detectedType) ? detectedType : 'image';
+
+      let afterUpload = pathSegments.slice(uploadIdx + 1);
+
+      // Skip transformation segments (contain commas or known transformation prefixes) before version or publicId
+      const versionIdx = afterUpload.findIndex((seg) => /^v\d+$/.test(seg));
+      if (versionIdx !== -1) {
+        afterUpload = afterUpload.slice(versionIdx + 1);
+      } else {
+        while (afterUpload.length > 1 && (afterUpload[0].includes(',') || /^(c_|w_|h_|f_|q_|t_|e_|g_|ar_|dpr_|fl_)/.test(afterUpload[0]))) {
+          afterUpload = afterUpload.slice(1);
+        }
+      }
+
+      if (afterUpload.length === 0) {
+        return null;
+      }
+
+      const joined = decodeURIComponent(afterUpload.join('/'));
+      const publicId = resourceType === 'raw'
+        ? joined
+        : joined.replace(/\.[^./]+$/, '');
+
+      if (!publicId) return null;
+      return { publicId, resourceType };
+    } catch {
+      return null;
+    }
+  }
+
+  /**
    * Delete a file from Cloudinary
    */
-  static async delete(publicId) {
+  static async delete(publicId, options = {}) {
     try {
-      await cloudinary.uploader.destroy(publicId);
+      await cloudinary.uploader.destroy(publicId, options);
       return true;
     } catch (error) {
       logger.error(`Cloudinary delete error: ${error.message}`);
