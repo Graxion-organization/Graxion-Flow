@@ -668,7 +668,7 @@ async function runTests() {
     }
   });
 
-  await test('13. GET -> POST fallback for long-lived token exchange/refresh and progressive /me profile fallback', async () => {
+  await test('13. Long-lived token exchange & refresh strictly use GET (never POST fallback); /me profile keeps progressive GET fallback', async () => {
     const unsupportedGetError = () => {
       const err = new Error('Request failed with status code 400');
       err.response = {
@@ -678,7 +678,7 @@ async function runTests() {
             message: 'Unsupported request - method type: get',
             type: 'IGApiException',
             code: 100,
-            fbtrace_id: 'TRACE_TEST_123',
+            fbtrace_id: 'TRACE_TEST_GET_ONLY',
           },
         },
       };
@@ -687,7 +687,7 @@ async function runTests() {
 
     const calls = [];
     axios.get = async (url, cfg) => {
-      calls.push({ method: 'GET', url, fields: cfg?.params?.fields });
+      calls.push({ method: 'GET', url, params: cfg?.params });
       if (url === 'https://graph.instagram.com/access_token') throw unsupportedGetError();
       if (url === 'https://graph.instagram.com/refresh_access_token') throw unsupportedGetError();
       if (url.endsWith('/me')) {
@@ -699,40 +699,61 @@ async function runTests() {
       throw new Error(`Unexpected GET ${url}`);
     };
 
-    axios.post = async (url, body, cfg) => {
-      calls.push({ method: 'POST', url, body, contentType: cfg?.headers?.['Content-Type'] });
-      if (url === 'https://graph.instagram.com/access_token') {
-        assert.strictEqual(cfg?.headers?.['Content-Type'], 'application/x-www-form-urlencoded');
-        assert.ok(String(body).includes('grant_type=ig_exchange_token'));
-        assert.ok(String(body).includes('access_token=SHORT_IG_TOK'));
-        return { data: { access_token: 'LONG_IG_TOK_FROM_POST', token_type: 'bearer', expires_in: 5184000 } };
-      }
-      if (url === 'https://graph.instagram.com/refresh_access_token') {
-        assert.strictEqual(cfg?.headers?.['Content-Type'], 'application/x-www-form-urlencoded');
-        assert.ok(String(body).includes('grant_type=ig_refresh_token'));
-        assert.ok(String(body).includes('access_token=LONG_IG_TOK_FROM_POST'));
-        return { data: { access_token: 'REFRESHED_IG_TOK_FROM_POST', token_type: 'bearer', expires_in: 5184000 } };
-      }
-      throw new Error(`Unexpected POST ${url}`);
+    axios.post = async (url) => {
+      calls.push({ method: 'POST', url });
+      throw new Error(`Unexpected POST ${url} — graph.instagram.com token endpoints must never use POST`);
     };
 
-    const longRes = await authService.exchangeForLongLivedToken('SHORT_IG_TOK');
-    assert.strictEqual(longRes.accessToken, 'LONG_IG_TOK_FROM_POST');
+    // Long-lived token exchange MUST propagate original GET error and NEVER call POST
+    let exchangeErr = null;
+    try {
+      await authService.exchangeForLongLivedToken('  SHORT_IG_TOK  ');
+    } catch (err) {
+      exchangeErr = err;
+    }
+    assert.ok(exchangeErr, 'Expected exchangeForLongLivedToken to reject with original Meta GET error');
+    assert.strictEqual(exchangeErr.oauthStep, 'long_lived_token_exchange');
+    assert.strictEqual(exchangeErr.httpMethod, 'GET');
+    assert.strictEqual(exchangeErr.endpoint, 'https://graph.instagram.com/access_token');
+    assert.strictEqual(exchangeErr.metaErrorDetails.code, 100);
+    assert.strictEqual(exchangeErr.metaErrorDetails.fbtraceId, 'TRACE_TEST_GET_ONLY');
+    assert.strictEqual(exchangeErr.metaErrorDetails.message, 'Unsupported request - method type: get');
+    assert.strictEqual(calls[0].method, 'GET');
+    assert.strictEqual(calls[0].params.grant_type, 'ig_exchange_token');
+    assert.strictEqual(calls[0].params.client_secret, process.env.INSTAGRAM_APP_SECRET);
+    assert.strictEqual(calls[0].params.access_token, 'SHORT_IG_TOK');
 
-    const refreshRes = await authService.refreshLongLivedToken(longRes.accessToken);
-    assert.strictEqual(refreshRes.accessToken, 'REFRESHED_IG_TOK_FROM_POST');
+    // Refresh MUST propagate original GET error and NEVER call POST
+    let refreshErr = null;
+    try {
+      await authService.refreshLongLivedToken('  LONG_IG_TOK  ');
+    } catch (err) {
+      refreshErr = err;
+    }
+    assert.ok(refreshErr, 'Expected refreshLongLivedToken to reject with original Meta GET error');
+    assert.strictEqual(refreshErr.oauthStep, 'token_refresh');
+    assert.strictEqual(refreshErr.httpMethod, 'GET');
+    assert.strictEqual(refreshErr.endpoint, 'https://graph.instagram.com/refresh_access_token');
+    assert.strictEqual(refreshErr.metaErrorDetails.fbtraceId, 'TRACE_TEST_GET_ONLY');
+    assert.strictEqual(calls[1].method, 'GET');
+    assert.strictEqual(calls[1].params.grant_type, 'ig_refresh_token');
+    assert.strictEqual(calls[1].params.access_token, 'LONG_IG_TOK');
 
-    const profile = await authService.fetchInstagramProfile(refreshRes.accessToken);
+    // Zero POST calls allowed for long-lived exchange or refresh
+    assert.strictEqual(calls.filter((c) => c.method === 'POST').length, 0);
+
+    // Progressive /me fallback still works via GET
+    const profile = await authService.fetchInstagramProfile('VALID_LONG_TOK');
     assert.strictEqual(profile.igAccountId, '17841400007777777');
     assert.strictEqual(profile.igUsername, 'fallback_user');
 
     const meAttempts = calls.filter((c) => c.method === 'GET' && c.url.endsWith('/me'));
     assert.strictEqual(meAttempts.length, 4);
     assert.strictEqual(meAttempts[2].url, 'https://graph.instagram.com/me');
-    assert.strictEqual(meAttempts[3].fields, 'id,username');
+    assert.strictEqual(meAttempts[3].params.fields, 'id,username');
   });
 
-  await test('14. Callback returns actionable step-specific guidance when Meta keeps rejecting with Unsupported request - method type: get', async () => {
+  await test('14. Callback preserves original GET error guidance (never masks with POST) and never leaks tokens/secrets', async () => {
     const unsupportedGetError = () => {
       const err = new Error('Request failed with status code 400');
       err.response = {
@@ -750,13 +771,14 @@ async function runTests() {
     };
 
     const invokeCallback = async (failAtStep) => {
+      let postToGraphToken = false;
       axios.post = async (url) => {
         if (url === 'https://api.instagram.com/oauth/access_token') {
           return { data: { access_token: 'SHORT_T', user_id: '17841400009999999', permissions: authService.INSTAGRAM_LOGIN_SCOPES } };
         }
         if (url === 'https://graph.instagram.com/access_token') {
-          if (failAtStep === 'token_exchange') throw unsupportedGetError();
-          return { data: { access_token: 'LONG_T', expires_in: 5184000 } };
+          postToGraphToken = true;
+          throw new Error('POST MUST NOT BE CALLED on graph.instagram.com/access_token');
         }
         throw new Error(`Unexpected POST ${url}`);
       };
@@ -787,13 +809,15 @@ async function runTests() {
 
       await instagramLoginController.handleCallback(
         {
+          method: 'GET',
           query: { code: 'CODE_FAIL_TEST', state },
           cookies: { [authService.OAUTH_STATE_COOKIE_NAME]: nonce },
-          headers: {},
+          headers: { 'x-request-id': 'req_ig_test_123' },
           get: () => 'apiflow.graxion.in',
         },
         res
       );
+      assert.strictEqual(postToGraphToken, false, 'Must never POST to graph.instagram.com/access_token');
       return sentHtml;
     };
 
@@ -805,9 +829,10 @@ async function runTests() {
 
     const tokenFailHtml = await invokeCallback('token_exchange');
     assert.ok(tokenFailHtml.includes('INSTAGRAM_OAUTH_ERROR'));
-    assert.ok(tokenFailHtml.includes('Instagram rejected the token exchange'));
+    assert.ok(tokenFailHtml.includes('GET https://graph.instagram.com/access_token'));
     assert.ok(tokenFailHtml.includes('INSTAGRAM_APP_ID'));
     assert.ok(!tokenFailHtml.includes('SHORT_T'), 'Must never leak short-lived tokens in popup HTML');
+    assert.ok(!tokenFailHtml.includes('method type: post'), 'Must never report masked POST error');
   });
 
   const failed = results.filter((r) => !r.passed);

@@ -9,6 +9,8 @@ const { getMetaApiVersion } = require('../utils/metaApi');
 const { safeDecrypt } = require('../utils/encryption');
 const {
   INSTAGRAM_LOGIN_SCOPES,
+  INSTAGRAM_TOKEN_EXCHANGE_URL,
+  INSTAGRAM_GRAPH_HOST,
   OAUTH_STATE_COOKIE_NAME,
   getInstagramAppConfig,
   resolveRedirectUri,
@@ -127,11 +129,32 @@ exports.getAuthorizeUrl = async (req, res, next) => {
  */
 exports.handleCallback = async (req, res) => {
   const defaultOrigin = resolveRequestOrigin(req);
+  let targetOrigin = defaultOrigin;
   const clearCookieOpts = { ...getOAuthStateCookieOptions(req), maxAge: 0 };
+  const requestId =
+    req?.id ||
+    (req?.headers?.['x-request-id'] ? String(req.headers['x-request-id']).trim() : '') ||
+    crypto.randomUUID();
+  const baseLogMeta = {
+    service: 'instagram',
+    provider: 'meta',
+    requestId,
+  };
 
   try {
     const { code, state, error, error_reason: errorReason, error_description: errorDescription } = req.query || {};
     const cookieNonce = req.cookies?.[OAUTH_STATE_COOKIE_NAME];
+
+    logger.info('[InstagramLogin] OAuth callback received', {
+      ...baseLogMeta,
+      stage: 'oauth_callback_received',
+      httpMethod: req?.method || 'GET',
+      endpoint: '/api/instagram/oauth/callback',
+      hasCode: Boolean(code),
+      hasState: Boolean(state),
+      hasNonceCookie: Boolean(cookieNonce),
+      hasOAuthError: Boolean(error),
+    });
 
     // Always clear the single-use nonce cookie once the callback hits
     res.clearCookie(OAUTH_STATE_COOKIE_NAME, clearCookieOpts);
@@ -141,28 +164,50 @@ exports.handleCallback = async (req, res) => {
         errorReason === 'user_denied'
           ? 'Instagram authorization was cancelled.'
           : errorDescription || error || 'Instagram authorization failed.';
-      logger.warn(`[InstagramLogin] OAuth denied/error: ${friendlyError}`);
+      logger.warn(`[InstagramLogin] OAuth denied/error: ${friendlyError}`, {
+        ...baseLogMeta,
+        stage: 'oauth_callback_error',
+        httpMethod: req?.method || 'GET',
+        endpoint: '/api/instagram/oauth/callback',
+        errorReason: errorReason || null,
+      });
       return sendPopupCallbackResponse(res, {
         success: false,
         payload: { error: friendlyError },
-        targetOrigin: defaultOrigin,
+        targetOrigin,
       });
     }
 
     const stateResult = consumeOAuthState(state, cookieNonce);
     if (!stateResult.valid) {
-      logger.warn(`[InstagramLogin] OAuth state validation failed: ${stateResult.reason}`);
+      logger.warn(`[InstagramLogin] OAuth state validation failed: ${stateResult.reason}`, {
+        ...baseLogMeta,
+        stage: 'oauth_state_validation',
+        httpMethod: req?.method || 'GET',
+        endpoint: '/api/instagram/oauth/callback',
+      });
       return sendPopupCallbackResponse(res, {
         success: false,
         payload: { error: stateResult.reason },
-        targetOrigin: defaultOrigin,
+        targetOrigin,
       });
     }
 
     const { userId, organizationId, redirectUri, origin } = stateResult.data;
-    const targetOrigin = origin || defaultOrigin;
+    targetOrigin = origin || defaultOrigin;
+    const scopedLogMeta = {
+      ...baseLogMeta,
+      userId: String(userId),
+      organizationId: String(organizationId),
+    };
 
     if (!code) {
+      logger.warn('[InstagramLogin] OAuth callback missing authorization code', {
+        ...scopedLogMeta,
+        stage: 'oauth_callback_received',
+        httpMethod: req?.method || 'GET',
+        endpoint: '/api/instagram/oauth/callback',
+      });
       return sendPopupCallbackResponse(res, {
         success: false,
         payload: { error: 'Missing authorization code from Instagram.' },
@@ -170,20 +215,61 @@ exports.handleCallback = async (req, res) => {
       });
     }
 
-    // 1. Exchange code -> short-lived token
-    let shortTokenData;
-    try {
-      shortTokenData = await exchangeCodeForShortLivedToken(code, redirectUri);
-    } catch (stepErr) {
-      stepErr.oauthStep = stepErr.oauthStep || 'short_lived_token_exchange';
-      throw stepErr;
-    }
+    // 1. Exchange code -> short-lived token (POST https://api.instagram.com/oauth/access_token)
+    logger.info('[InstagramLogin] Short-lived token exchange started', {
+      ...scopedLogMeta,
+      stage: 'short_lived_token_exchange',
+      httpMethod: 'POST',
+      endpoint: INSTAGRAM_TOKEN_EXCHANGE_URL,
+    });
+    const shortTokenData = await exchangeCodeForShortLivedToken(code, redirectUri);
+    logger.info('[InstagramLogin] Short-lived token exchange completed', {
+      ...scopedLogMeta,
+      stage: 'short_lived_token_exchange',
+      httpMethod: 'POST',
+      endpoint: INSTAGRAM_TOKEN_EXCHANGE_URL,
+      statusCode: 200,
+      hasUserId: Boolean(shortTokenData.userId),
+      grantedScopeCount: shortTokenData.grantedScopes?.length || 0,
+    });
 
-    // 2. Exchange short-lived token -> 60-day long-lived token
+    // 2. Exchange short-lived token -> 60-day long-lived token (GET https://graph.instagram.com/access_token)
+    const longLivedEndpoint = `${INSTAGRAM_GRAPH_HOST}/access_token`;
+    logger.info('[InstagramLogin] Long-lived token exchange started', {
+      ...scopedLogMeta,
+      stage: 'long_lived_token_exchange',
+      httpMethod: 'GET',
+      endpoint: longLivedEndpoint,
+    });
     const longTokenData = await exchangeForLongLivedToken(shortTokenData.accessToken);
+    logger.info('[InstagramLogin] Long-lived token exchange completed', {
+      ...scopedLogMeta,
+      stage: 'long_lived_token_exchange',
+      httpMethod: 'GET',
+      endpoint: longLivedEndpoint,
+      statusCode: 200,
+      expiresIn: longTokenData.expiresIn,
+      tokenType: longTokenData.tokenType,
+    });
 
-    // 3. Fetch Instagram Professional account profile
+    // 3. Fetch Instagram Professional account profile (GET https://graph.instagram.com/{version}/me)
+    const profileEndpoint = `${INSTAGRAM_GRAPH_HOST}/${getMetaApiVersion()}/me`;
+    logger.info('[InstagramLogin] Instagram profile fetch started', {
+      ...scopedLogMeta,
+      stage: 'profile_fetch',
+      httpMethod: 'GET',
+      endpoint: profileEndpoint,
+    });
     const profile = await fetchInstagramProfile(longTokenData.accessToken);
+    logger.info('[InstagramLogin] Instagram profile fetch completed', {
+      ...scopedLogMeta,
+      stage: 'profile_fetch',
+      httpMethod: 'GET',
+      endpoint: profileEndpoint,
+      statusCode: 200,
+      igAccountId: profile.igAccountId,
+      accountType: profile.accountType,
+    });
 
     // 4. Prevent hijacking an Instagram account already connected to a different organization
     let existing = await InstagramAccount.findOne({
@@ -204,6 +290,11 @@ exports.handleCallback = async (req, res) => {
     }
 
     if (existing && existing.organization && String(existing.organization) !== String(organizationId)) {
+      logger.warn('[InstagramLogin] Connection blocked: Instagram account belongs to another organization', {
+        ...scopedLogMeta,
+        stage: 'token_storage',
+        igAccountId: profile.igAccountId,
+      });
       return sendPopupCallbackResponse(res, {
         success: false,
         payload: {
@@ -218,6 +309,12 @@ exports.handleCallback = async (req, res) => {
     const previousPageToken = existing?.pageAccessToken ? safeDecrypt(existing.pageAccessToken) : '';
 
     // 5. Encrypt long-lived token and persist/upsert without clobbering existing bot settings
+    logger.info('[InstagramLogin] Token storage started', {
+      ...scopedLogMeta,
+      stage: 'token_storage',
+      igAccountId: profile.igAccountId,
+      operation: existing ? 'update' : 'create',
+    });
     const encryptedToken = encryptInstagramToken(longTokenData.accessToken);
     const now = new Date();
 
@@ -255,6 +352,13 @@ exports.handleCallback = async (req, res) => {
     } else {
       account = await InstagramAccount.create(updateFields);
     }
+    logger.info('[InstagramLogin] Token storage completed', {
+      ...scopedLogMeta,
+      stage: 'token_storage',
+      igAccountId: profile.igAccountId,
+      accountId: account?._id ? String(account._id) : null,
+      tokenExpiry: longTokenData.tokenExpiry?.toISOString?.() || null,
+    });
 
     // 6. If transitioned from Facebook Page auth, unsubscribe the old FB Page webhook
     // ONLY when no active FacebookAccount integration shares that same Facebook Page
@@ -272,16 +376,19 @@ exports.handleCallback = async (req, res) => {
             timeout: 15000,
           });
           logger.info(
-            `[InstagramLogin] Unsubscribed previous Facebook Page ${previousPageId} webhooks after switching @${account.igUsername} to Instagram Login.`
+            `[InstagramLogin] Unsubscribed previous Facebook Page ${previousPageId} webhooks after switching @${account.igUsername} to Instagram Login.`,
+            { ...scopedLogMeta, stage: 'webhook_migration', previousPageId }
           );
         } else {
           logger.info(
-            `[InstagramLogin] Kept Facebook Page ${previousPageId} webhooks active because an active FacebookAccount uses it; duplicate IG events are deduplicated automatically.`
+            `[InstagramLogin] Kept Facebook Page ${previousPageId} webhooks active because an active FacebookAccount uses it; duplicate IG events are deduplicated automatically.`,
+            { ...scopedLogMeta, stage: 'webhook_migration', previousPageId }
           );
         }
       } catch (unsubErr) {
         logger.warn(
-          `[InstagramLogin] Could not unsubscribe previous Facebook Page ${previousPageId} webhooks: ${unsubErr.response?.data?.error?.message || unsubErr.message}`
+          `[InstagramLogin] Could not unsubscribe previous Facebook Page ${previousPageId} webhooks: ${unsubErr.response?.data?.error?.message || unsubErr.message}`,
+          { ...scopedLogMeta, stage: 'webhook_migration', previousPageId }
         );
       }
     }
@@ -292,7 +399,14 @@ exports.handleCallback = async (req, res) => {
     const safeAccount = sanitizeAccountForClient(account);
 
     logger.info(
-      `[InstagramLogin] Connected @${safeAccount.igUsername} (${safeAccount.igAccountId}) via Instagram Login for org ${organizationId}`
+      `[InstagramLogin] Connected @${safeAccount.igUsername} (${safeAccount.igAccountId}) via Instagram Login for org ${organizationId}`,
+      {
+        ...scopedLogMeta,
+        stage: 'connection_complete',
+        status: 'connected',
+        igAccountId: safeAccount.igAccountId,
+        webhookSubscribed: webhookSub.subscribed,
+      }
     );
 
     return sendPopupCallbackResponse(res, {
@@ -307,8 +421,25 @@ exports.handleCallback = async (req, res) => {
   } catch (err) {
     const details = err.metaErrorDetails || getMetaErrorDetails(err);
     const step = err.oauthStep || 'unknown';
+    const httpMethod = err.httpMethod || (err.config?.method ? String(err.config.method).toUpperCase() : null);
+    const rawEndpoint = err.endpoint || err.config?.url || null;
+    const sanitizedEndpoint = rawEndpoint ? String(rawEndpoint).split('?')[0] : null;
+
     logger.error(
-      `[InstagramLogin] Callback error at step="${step}" (status=${details.status}, code=${details.code}, subcode=${details.subcode}, type=${details.type}, fbtrace_id=${details.fbtraceId}): ${details.message}`
+      `[InstagramLogin] Callback error at step="${step}" method=${httpMethod || 'unknown'} endpoint=${sanitizedEndpoint || 'unknown'} (status=${details.status}, code=${details.code}, subcode=${details.subcode}, type=${details.type}, fbtrace_id=${details.fbtraceId}, requestId=${requestId}): ${details.message}`,
+      {
+        ...baseLogMeta,
+        stage: step,
+        httpMethod,
+        endpoint: sanitizedEndpoint,
+        statusCode: details.status,
+        errorCode: details.code,
+        subcode: details.subcode,
+        errorType: details.type,
+        fbtraceId: details.fbtraceId,
+        errorMessage: details.message,
+        status: 'failed',
+      }
     );
 
     let userFacingError = details.message || 'Failed to complete Instagram Login. Please try again.';
@@ -316,7 +447,7 @@ exports.handleCallback = async (req, res) => {
       userFacingError =
         step === 'profile_fetch'
           ? 'Instagram rejected the profile lookup (Unsupported request - method type: get). Make sure this account is a Professional (Business/Creator) account, add it as an Instagram Tester (or ensure instagram_business_basic is approved/Live in Meta App Dashboard), and verify INSTAGRAM_APP_ID / INSTAGRAM_APP_SECRET are from the Instagram API setup.'
-          : 'Instagram rejected the token exchange (Unsupported request - method type: get). Please verify that INSTAGRAM_APP_ID and INSTAGRAM_APP_SECRET match your Instagram App (under Instagram > API setup with Instagram login) and that the account is added as an Instagram Tester or the app is Live with approved permissions.';
+          : 'Instagram rejected the long-lived token exchange (GET https://graph.instagram.com/access_token returned Unsupported request - method type: get). Please verify that INSTAGRAM_APP_ID and INSTAGRAM_APP_SECRET match your Instagram App (under Instagram > API setup with Instagram login), that the account is a Professional (Business/Creator) account, and that it is added as an Instagram Tester or the app permissions are Live/Approved.';
     }
 
     return sendPopupCallbackResponse(res, {
@@ -324,7 +455,7 @@ exports.handleCallback = async (req, res) => {
       payload: {
         error: userFacingError,
       },
-      targetOrigin: defaultOrigin,
+      targetOrigin,
     });
   }
 };

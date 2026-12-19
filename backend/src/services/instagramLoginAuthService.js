@@ -232,18 +232,35 @@ const exchangeCodeForShortLivedToken = async (rawCode, redirectUri) => {
     code,
   });
 
-  const response = await axios.post(INSTAGRAM_TOKEN_EXCHANGE_URL, body.toString(), {
-    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-    timeout: 20000,
-  });
+  let response;
+  try {
+    response = await axios.post(INSTAGRAM_TOKEN_EXCHANGE_URL, body.toString(), {
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      timeout: 20000,
+    });
+  } catch (err) {
+    throw attachOAuthStep(err, 'short_lived_token_exchange', {
+      httpMethod: 'POST',
+      endpoint: INSTAGRAM_TOKEN_EXCHANGE_URL,
+    });
+  }
 
   const payload = response.data || {};
   // Instagram Login may return either top-level { access_token, user_id, permissions }
   // or { data: [{ access_token, user_id, permissions }] }
   const tokenRecord = Array.isArray(payload.data) ? payload.data[0] : payload;
+  const shortLivedToken =
+    typeof tokenRecord?.access_token === 'string' ? tokenRecord.access_token.trim() : '';
 
-  if (!tokenRecord?.access_token) {
-    throw new Error('Instagram did not return a short-lived access token.');
+  if (!shortLivedToken) {
+    const errMsg =
+      payload?.error_message ||
+      payload?.error?.message ||
+      'Instagram did not return a short-lived access token.';
+    throw attachOAuthStep(new Error(errMsg), 'short_lived_token_exchange', {
+      httpMethod: 'POST',
+      endpoint: INSTAGRAM_TOKEN_EXCHANGE_URL,
+    });
   }
 
   const grantedScopes = Array.isArray(tokenRecord.permissions)
@@ -253,8 +270,8 @@ const exchangeCodeForShortLivedToken = async (rawCode, redirectUri) => {
       : INSTAGRAM_LOGIN_SCOPES;
 
   return {
-    accessToken: tokenRecord.access_token,
-    userId: tokenRecord.user_id ? String(tokenRecord.user_id) : null,
+    accessToken: shortLivedToken,
+    userId: tokenRecord.user_id ? String(tokenRecord.user_id).trim() : null,
     grantedScopes,
   };
 };
@@ -286,9 +303,11 @@ const isRetryableProfileFieldError = (err) => {
   );
 };
 
-const attachOAuthStep = (err, step) => {
+const attachOAuthStep = (err, step, requestMeta = {}) => {
   if (err && typeof err === 'object') {
     err.oauthStep = step;
+    if (requestMeta.httpMethod) err.httpMethod = requestMeta.httpMethod;
+    if (requestMeta.endpoint) err.endpoint = requestMeta.endpoint;
     err.metaErrorDetails = getMetaErrorDetails(err);
   }
   return err;
@@ -296,20 +315,36 @@ const attachOAuthStep = (err, step) => {
 
 /**
  * Step 2: Exchange short-lived token for a 60-day long-lived Instagram User access token.
- * Falls back from GET to POST (form-urlencoded) if Meta rejects GET with
- * "Unsupported request - method type: get".
+ * Per official Meta Instagram API with Instagram Login documentation, this endpoint
+ * strictly requires GET https://graph.instagram.com/access_token with query parameters:
+ * grant_type=ig_exchange_token, client_secret, access_token.
+ * POST is intentionally NOT attempted because Meta rejects POST on this endpoint with
+ * code=100 "Unsupported request - method type: post".
  */
 const exchangeForLongLivedToken = async (shortLivedToken) => {
+  const endpoint = `${INSTAGRAM_GRAPH_HOST}/access_token`;
   const { appSecret } = getInstagramAppConfig();
   if (!appSecret) {
-    throw new Error('INSTAGRAM_APP_SECRET is not configured on the server.');
+    throw attachOAuthStep(
+      new Error('INSTAGRAM_APP_SECRET is not configured on the server.'),
+      'long_lived_token_exchange',
+      { httpMethod: 'GET', endpoint }
+    );
   }
 
-  const endpoint = `${INSTAGRAM_GRAPH_HOST}/access_token`;
+  const token = typeof shortLivedToken === 'string' ? shortLivedToken.trim() : '';
+  if (!token) {
+    throw attachOAuthStep(
+      new Error('Short-lived Instagram access token is missing.'),
+      'long_lived_token_exchange',
+      { httpMethod: 'GET', endpoint }
+    );
+  }
+
   const params = {
     grant_type: 'ig_exchange_token',
     client_secret: appSecret,
-    access_token: shortLivedToken,
+    access_token: token,
   };
 
   let response;
@@ -319,32 +354,28 @@ const exchangeForLongLivedToken = async (shortLivedToken) => {
       timeout: 20000,
     });
   } catch (err) {
-    if (!isUnsupportedGetMethodError(err)) {
-      throw attachOAuthStep(err, 'long_lived_token_exchange');
-    }
-
-    logger.warn('[InstagramLogin] GET /access_token rejected as unsupported method; retrying with POST.');
-    try {
-      response = await axios.post(endpoint, new URLSearchParams(params).toString(), {
-        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-        timeout: 20000,
-      });
-    } catch (postErr) {
-      throw attachOAuthStep(postErr, 'long_lived_token_exchange');
-    }
+    throw attachOAuthStep(err, 'long_lived_token_exchange', {
+      httpMethod: 'GET',
+      endpoint,
+    });
   }
 
   const data = response.data || {};
-  if (!data.access_token) {
-    throw attachOAuthStep(
-      new Error('Instagram did not return a long-lived access token.'),
-      'long_lived_token_exchange'
-    );
+  const longLivedToken = typeof data.access_token === 'string' ? data.access_token.trim() : '';
+  if (!longLivedToken) {
+    const errMsg =
+      data?.error_message ||
+      data?.error?.message ||
+      'Instagram did not return a long-lived access token.';
+    throw attachOAuthStep(new Error(errMsg), 'long_lived_token_exchange', {
+      httpMethod: 'GET',
+      endpoint,
+    });
   }
 
   const expiresIn = Number(data.expires_in) || DEFAULT_LONG_LIVED_TTL_SEC;
   return {
-    accessToken: data.access_token,
+    accessToken: longLivedToken,
     tokenType: data.token_type || 'bearer',
     expiresIn,
     tokenExpiry: new Date(Date.now() + expiresIn * 1000),
@@ -353,14 +384,24 @@ const exchangeForLongLivedToken = async (shortLivedToken) => {
 
 /**
  * Refresh an existing long-lived Instagram User access token for another 60 days.
+ * Per official Meta documentation, this endpoint strictly requires
+ * GET https://graph.instagram.com/refresh_access_token with grant_type=ig_refresh_token.
  * Note: Meta requires tokens to be at least 24 hours old and not yet expired.
- * Falls back from GET to POST if Meta rejects GET with "Unsupported request - method type: get".
  */
 const refreshLongLivedToken = async (currentToken) => {
   const endpoint = `${INSTAGRAM_GRAPH_HOST}/refresh_access_token`;
+  const token = typeof currentToken === 'string' ? currentToken.trim() : '';
+  if (!token) {
+    throw attachOAuthStep(
+      new Error('Current Instagram access token is missing.'),
+      'token_refresh',
+      { httpMethod: 'GET', endpoint }
+    );
+  }
+
   const params = {
     grant_type: 'ig_refresh_token',
-    access_token: currentToken,
+    access_token: token,
   };
 
   let response;
@@ -370,32 +411,28 @@ const refreshLongLivedToken = async (currentToken) => {
       timeout: 20000,
     });
   } catch (err) {
-    if (!isUnsupportedGetMethodError(err)) {
-      throw attachOAuthStep(err, 'token_refresh');
-    }
-
-    logger.warn('[InstagramLogin] GET /refresh_access_token rejected as unsupported method; retrying with POST.');
-    try {
-      response = await axios.post(endpoint, new URLSearchParams(params).toString(), {
-        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-        timeout: 20000,
-      });
-    } catch (postErr) {
-      throw attachOAuthStep(postErr, 'token_refresh');
-    }
+    throw attachOAuthStep(err, 'token_refresh', {
+      httpMethod: 'GET',
+      endpoint,
+    });
   }
 
   const data = response.data || {};
-  if (!data.access_token) {
-    throw attachOAuthStep(
-      new Error('Instagram did not return a refreshed access token.'),
-      'token_refresh'
-    );
+  const refreshedToken = typeof data.access_token === 'string' ? data.access_token.trim() : '';
+  if (!refreshedToken) {
+    const errMsg =
+      data?.error_message ||
+      data?.error?.message ||
+      'Instagram did not return a refreshed access token.';
+    throw attachOAuthStep(new Error(errMsg), 'token_refresh', {
+      httpMethod: 'GET',
+      endpoint,
+    });
   }
 
   const expiresIn = Number(data.expires_in) || DEFAULT_LONG_LIVED_TTL_SEC;
   return {
-    accessToken: data.access_token,
+    accessToken: refreshedToken,
     tokenType: data.token_type || 'bearer',
     expiresIn,
     tokenExpiry: new Date(Date.now() + expiresIn * 1000),
@@ -433,9 +470,11 @@ const fetchInstagramProfile = async (accessToken) => {
 
   let response = null;
   let lastErr = null;
+  let lastEndpoint = attempts[0].url;
 
   for (let i = 0; i < attempts.length; i += 1) {
     const attempt = attempts[i];
+    lastEndpoint = attempt.url;
     try {
       response = await axios.get(attempt.url, {
         params: {
@@ -445,7 +484,14 @@ const fetchInstagramProfile = async (accessToken) => {
         timeout: 20000,
       });
       if (i > 0) {
-        logger.info(`[InstagramLogin] Profile fetch succeeded on fallback strategy: ${attempt.label}`);
+        logger.info(`[InstagramLogin] Profile fetch succeeded on fallback strategy: ${attempt.label}`, {
+          service: 'instagram',
+          provider: 'meta',
+          stage: 'profile_fetch',
+          httpMethod: 'GET',
+          endpoint: attempt.url,
+          strategy: attempt.label,
+        });
       }
       break;
     } catch (err) {
@@ -453,16 +499,34 @@ const fetchInstagramProfile = async (accessToken) => {
       const details = getMetaErrorDetails(err);
       const canRetry = i < attempts.length - 1 && isRetryableProfileFieldError(err);
       if (!canRetry) {
-        throw attachOAuthStep(err, 'profile_fetch');
+        throw attachOAuthStep(err, 'profile_fetch', {
+          httpMethod: 'GET',
+          endpoint: attempt.url,
+        });
       }
       logger.warn(
-        `[InstagramLogin] Profile fetch attempt "${attempt.label}" failed (${details.code || details.status}: ${details.message}); trying fallback.`
+        `[InstagramLogin] Profile fetch attempt "${attempt.label}" failed (${details.code || details.status}: ${details.message}); trying fallback.`,
+        {
+          service: 'instagram',
+          provider: 'meta',
+          stage: 'profile_fetch',
+          httpMethod: 'GET',
+          endpoint: attempt.url,
+          statusCode: details.status,
+          errorCode: details.code,
+          subcode: details.subcode,
+          fbtraceId: details.fbtraceId,
+          strategy: attempt.label,
+        }
       );
     }
   }
 
   if (!response) {
-    throw attachOAuthStep(lastErr || new Error('Failed to fetch Instagram profile.'), 'profile_fetch');
+    throw attachOAuthStep(lastErr || new Error('Failed to fetch Instagram profile.'), 'profile_fetch', {
+      httpMethod: 'GET',
+      endpoint: lastEndpoint,
+    });
   }
 
   const profile = response.data || {};
@@ -472,7 +536,8 @@ const fetchInstagramProfile = async (accessToken) => {
   if (!igAccountId) {
     throw attachOAuthStep(
       new Error('Failed to resolve Instagram account ID from profile response.'),
-      'profile_fetch'
+      'profile_fetch',
+      { httpMethod: 'GET', endpoint: lastEndpoint }
     );
   }
 
