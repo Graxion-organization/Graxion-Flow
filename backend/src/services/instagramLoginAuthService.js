@@ -259,8 +259,45 @@ const exchangeCodeForShortLivedToken = async (rawCode, redirectUri) => {
   };
 };
 
+const getMetaErrorDetails = (err) => {
+  const errObj = err?.response?.data?.error || {};
+  const message = err?.response?.data?.error_message || errObj.message || err?.message || '';
+  return {
+    status: err?.response?.status || null,
+    code: errObj.code ?? err?.response?.data?.code ?? null,
+    subcode: errObj.error_subcode ?? null,
+    type: errObj.type || err?.response?.data?.error_type || null,
+    fbtraceId: errObj.fbtrace_id || null,
+    message: String(message),
+  };
+};
+
+const isUnsupportedGetMethodError = (err) => {
+  const { message } = getMetaErrorDetails(err);
+  return /unsupported request\s*-\s*method type:\s*get/i.test(message);
+};
+
+const isRetryableProfileFieldError = (err) => {
+  const { code, message } = getMetaErrorDetails(err);
+  return (
+    code === 100 ||
+    isUnsupportedGetMethodError(err) ||
+    /nonexisting field|invalid field|unsupported get request/i.test(message)
+  );
+};
+
+const attachOAuthStep = (err, step) => {
+  if (err && typeof err === 'object') {
+    err.oauthStep = step;
+    err.metaErrorDetails = getMetaErrorDetails(err);
+  }
+  return err;
+};
+
 /**
  * Step 2: Exchange short-lived token for a 60-day long-lived Instagram User access token.
+ * Falls back from GET to POST (form-urlencoded) if Meta rejects GET with
+ * "Unsupported request - method type: get".
  */
 const exchangeForLongLivedToken = async (shortLivedToken) => {
   const { appSecret } = getInstagramAppConfig();
@@ -268,18 +305,41 @@ const exchangeForLongLivedToken = async (shortLivedToken) => {
     throw new Error('INSTAGRAM_APP_SECRET is not configured on the server.');
   }
 
-  const response = await axios.get(`${INSTAGRAM_GRAPH_HOST}/access_token`, {
-    params: {
-      grant_type: 'ig_exchange_token',
-      client_secret: appSecret,
-      access_token: shortLivedToken,
-    },
-    timeout: 20000,
-  });
+  const endpoint = `${INSTAGRAM_GRAPH_HOST}/access_token`;
+  const params = {
+    grant_type: 'ig_exchange_token',
+    client_secret: appSecret,
+    access_token: shortLivedToken,
+  };
+
+  let response;
+  try {
+    response = await axios.get(endpoint, {
+      params,
+      timeout: 20000,
+    });
+  } catch (err) {
+    if (!isUnsupportedGetMethodError(err)) {
+      throw attachOAuthStep(err, 'long_lived_token_exchange');
+    }
+
+    logger.warn('[InstagramLogin] GET /access_token rejected as unsupported method; retrying with POST.');
+    try {
+      response = await axios.post(endpoint, new URLSearchParams(params).toString(), {
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        timeout: 20000,
+      });
+    } catch (postErr) {
+      throw attachOAuthStep(postErr, 'long_lived_token_exchange');
+    }
+  }
 
   const data = response.data || {};
   if (!data.access_token) {
-    throw new Error('Instagram did not return a long-lived access token.');
+    throw attachOAuthStep(
+      new Error('Instagram did not return a long-lived access token.'),
+      'long_lived_token_exchange'
+    );
   }
 
   const expiresIn = Number(data.expires_in) || DEFAULT_LONG_LIVED_TTL_SEC;
@@ -294,19 +354,43 @@ const exchangeForLongLivedToken = async (shortLivedToken) => {
 /**
  * Refresh an existing long-lived Instagram User access token for another 60 days.
  * Note: Meta requires tokens to be at least 24 hours old and not yet expired.
+ * Falls back from GET to POST if Meta rejects GET with "Unsupported request - method type: get".
  */
 const refreshLongLivedToken = async (currentToken) => {
-  const response = await axios.get(`${INSTAGRAM_GRAPH_HOST}/refresh_access_token`, {
-    params: {
-      grant_type: 'ig_refresh_token',
-      access_token: currentToken,
-    },
-    timeout: 20000,
-  });
+  const endpoint = `${INSTAGRAM_GRAPH_HOST}/refresh_access_token`;
+  const params = {
+    grant_type: 'ig_refresh_token',
+    access_token: currentToken,
+  };
+
+  let response;
+  try {
+    response = await axios.get(endpoint, {
+      params,
+      timeout: 20000,
+    });
+  } catch (err) {
+    if (!isUnsupportedGetMethodError(err)) {
+      throw attachOAuthStep(err, 'token_refresh');
+    }
+
+    logger.warn('[InstagramLogin] GET /refresh_access_token rejected as unsupported method; retrying with POST.');
+    try {
+      response = await axios.post(endpoint, new URLSearchParams(params).toString(), {
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        timeout: 20000,
+      });
+    } catch (postErr) {
+      throw attachOAuthStep(postErr, 'token_refresh');
+    }
+  }
 
   const data = response.data || {};
   if (!data.access_token) {
-    throw new Error('Instagram did not return a refreshed access token.');
+    throw attachOAuthStep(
+      new Error('Instagram did not return a refreshed access token.'),
+      'token_refresh'
+    );
   }
 
   const expiresIn = Number(data.expires_in) || DEFAULT_LONG_LIVED_TTL_SEC;
@@ -320,29 +404,85 @@ const refreshLongLivedToken = async (currentToken) => {
 
 /**
  * Fetch the authenticated Instagram Professional (Business or Creator) profile.
+ * Retries with reduced field sets and unversioned /me if Meta rejects optional fields or versioned GET.
  */
 const fetchInstagramProfile = async (accessToken) => {
   const baseUrl = getInstagramGraphBaseUrl();
-  const response = await axios.get(`${baseUrl}/me`, {
-    params: {
+  const attempts = [
+    {
+      label: 'versioned_full',
+      url: `${baseUrl}/me`,
       fields: 'user_id,id,username,name,account_type,profile_picture_url,followers_count,media_count',
-      access_token: accessToken,
     },
-    timeout: 20000,
-  });
+    {
+      label: 'versioned_core',
+      url: `${baseUrl}/me`,
+      fields: 'user_id,id,username,name,account_type,profile_picture_url',
+    },
+    {
+      label: 'unversioned_core',
+      url: `${INSTAGRAM_GRAPH_HOST}/me`,
+      fields: 'user_id,id,username,name,account_type,profile_picture_url',
+    },
+    {
+      label: 'unversioned_minimal',
+      url: `${INSTAGRAM_GRAPH_HOST}/me`,
+      fields: 'id,username',
+    },
+  ];
+
+  let response = null;
+  let lastErr = null;
+
+  for (let i = 0; i < attempts.length; i += 1) {
+    const attempt = attempts[i];
+    try {
+      response = await axios.get(attempt.url, {
+        params: {
+          fields: attempt.fields,
+          access_token: accessToken,
+        },
+        timeout: 20000,
+      });
+      if (i > 0) {
+        logger.info(`[InstagramLogin] Profile fetch succeeded on fallback strategy: ${attempt.label}`);
+      }
+      break;
+    } catch (err) {
+      lastErr = err;
+      const details = getMetaErrorDetails(err);
+      const canRetry = i < attempts.length - 1 && isRetryableProfileFieldError(err);
+      if (!canRetry) {
+        throw attachOAuthStep(err, 'profile_fetch');
+      }
+      logger.warn(
+        `[InstagramLogin] Profile fetch attempt "${attempt.label}" failed (${details.code || details.status}: ${details.message}); trying fallback.`
+      );
+    }
+  }
+
+  if (!response) {
+    throw attachOAuthStep(lastErr || new Error('Failed to fetch Instagram profile.'), 'profile_fetch');
+  }
 
   const profile = response.data || {};
   const igAccountId = String(profile.user_id || profile.id || '').trim();
   const appScopedId = profile.id ? String(profile.id).trim() : igAccountId;
 
   if (!igAccountId) {
-    throw new Error('Failed to resolve Instagram account ID from profile response.');
+    throw attachOAuthStep(
+      new Error('Failed to resolve Instagram account ID from profile response.'),
+      'profile_fetch'
+    );
   }
 
   const rawType = String(profile.account_type || '').toUpperCase();
   if (rawType && rawType === 'PERSONAL') {
-    throw new Error(
-      'Only Instagram Professional (Business or Creator) accounts are supported. Switch your Instagram account to Business or Creator in the Instagram app and try again.'
+    throw attachOAuthStep(
+      new Error(
+        'Only Instagram Professional (Business or Creator) accounts are supported. Switch your Instagram account to Business or Creator in the Instagram app and try again.'
+      ),
+      'profile_fetch'
     );
   }
 
@@ -667,4 +807,6 @@ module.exports = {
   refreshAccountToken,
   renderOAuthCallbackHtml,
   sanitizeAccountForClient,
+  getMetaErrorDetails,
+  isUnsupportedGetMethodError,
 };

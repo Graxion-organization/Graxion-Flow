@@ -25,6 +25,8 @@ const {
   refreshAccountToken,
   renderOAuthCallbackHtml,
   sanitizeAccountForClient,
+  getMetaErrorDetails,
+  isUnsupportedGetMethodError,
 } = require('../services/instagramLoginAuthService');
 
 const escapeRegex = (str) => String(str || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -169,7 +171,13 @@ exports.handleCallback = async (req, res) => {
     }
 
     // 1. Exchange code -> short-lived token
-    const shortTokenData = await exchangeCodeForShortLivedToken(code, redirectUri);
+    let shortTokenData;
+    try {
+      shortTokenData = await exchangeCodeForShortLivedToken(code, redirectUri);
+    } catch (stepErr) {
+      stepErr.oauthStep = stepErr.oauthStep || 'short_lived_token_exchange';
+      throw stepErr;
+    }
 
     // 2. Exchange short-lived token -> 60-day long-lived token
     const longTokenData = await exchangeForLongLivedToken(shortTokenData.accessToken);
@@ -297,12 +305,24 @@ exports.handleCallback = async (req, res) => {
       targetOrigin,
     });
   } catch (err) {
-    const metaMsg = err.response?.data?.error_message || err.response?.data?.error?.message || err.message;
-    logger.error(`[InstagramLogin] Callback error: ${metaMsg}`);
+    const details = err.metaErrorDetails || getMetaErrorDetails(err);
+    const step = err.oauthStep || 'unknown';
+    logger.error(
+      `[InstagramLogin] Callback error at step="${step}" (status=${details.status}, code=${details.code}, subcode=${details.subcode}, type=${details.type}, fbtrace_id=${details.fbtraceId}): ${details.message}`
+    );
+
+    let userFacingError = details.message || 'Failed to complete Instagram Login. Please try again.';
+    if (isUnsupportedGetMethodError(err)) {
+      userFacingError =
+        step === 'profile_fetch'
+          ? 'Instagram rejected the profile lookup (Unsupported request - method type: get). Make sure this account is a Professional (Business/Creator) account, add it as an Instagram Tester (or ensure instagram_business_basic is approved/Live in Meta App Dashboard), and verify INSTAGRAM_APP_ID / INSTAGRAM_APP_SECRET are from the Instagram API setup.'
+          : 'Instagram rejected the token exchange (Unsupported request - method type: get). Please verify that INSTAGRAM_APP_ID and INSTAGRAM_APP_SECRET match your Instagram App (under Instagram > API setup with Instagram login) and that the account is added as an Instagram Tester or the app is Live with approved permissions.';
+    }
+
     return sendPopupCallbackResponse(res, {
       success: false,
       payload: {
-        error: metaMsg || 'Failed to complete Instagram Login. Please try again.',
+        error: userFacingError,
       },
       targetOrigin: defaultOrigin,
     });

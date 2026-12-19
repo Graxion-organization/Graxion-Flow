@@ -26,6 +26,28 @@ export default function DashboardPage() {
   const { user } = useAuthStore();
   const navigate = useNavigate();
 
+  const welcomeStorageKey = `graxion_dashboard_welcome_seen_${user?._id || user?.id || 'default'}`;
+  const [showWelcome, setShowWelcome] = useState(() => {
+    try {
+      return !localStorage.getItem(welcomeStorageKey);
+    } catch {
+      return true;
+    }
+  });
+
+  useEffect(() => {
+    if (!showWelcome || (loading && !data)) return undefined;
+    const timer = setTimeout(() => {
+      setShowWelcome(false);
+      try {
+        localStorage.setItem(welcomeStorageKey, '1');
+      } catch {
+        // Ignore storage write errors
+      }
+    }, 4000);
+    return () => clearTimeout(timer);
+  }, [showWelcome, loading, data, welcomeStorageKey]);
+
   useEffect(() => {
     fetchAgencyData();
   }, [timeframe]);
@@ -127,28 +149,35 @@ export default function DashboardPage() {
   return (
     <div className="space-y-6 sm:space-y-8 animate-in fade-in duration-300 pb-28 max-w-7xl mx-auto px-1 sm:px-2">
       {/* 🚀 Header & Controls */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-        <div>
-          <div className="flex items-center gap-2 mb-1.5">
-            <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-500/10 text-emerald-500 border border-emerald-500/20">
-              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
-              Live Workspace
-            </span>
-            <span className={`text-xs ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
-              • Graxion Flow
-            </span>
-          </div>
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+        <AnimatePresence initial={false}>
+          {showWelcome && (
+            <motion.div
+              key="dashboard-welcome"
+              initial={{ opacity: 1, height: 'auto' }}
+              animate={{ opacity: 1, height: 'auto' }}
+              exit={{ opacity: 0, height: 0, marginBottom: 0 }}
+              transition={{ duration: 0.3, ease: [0.16, 1, 0.3, 1] }}
+              className="overflow-hidden"
+            >
+              <div className="flex items-center gap-2 mb-1 text-xs">
+                <span className="font-semibold text-emerald-500">Live Workspace</span>
+                <span aria-hidden="true" className={isDark ? 'text-slate-600' : 'text-slate-300'}>·</span>
+                <span className={isDark ? 'text-slate-400' : 'text-slate-500'}>Graxion Flow</span>
+              </div>
 
-          <h1 className={`text-2xl sm:text-3xl font-black tracking-tight ${isDark ? 'text-white' : 'text-slate-900'}`}>
-            {greeting}{user?.name ? `, ${user.name.split(' ')[0]}` : ''}
-          </h1>
-          <p className={`${isDark ? 'text-slate-400' : 'text-slate-500'} text-xs sm:text-sm mt-1 max-w-2xl`}>
-            Real-time omnichannel engagement, AI token consumption, and client usage metrics across all channels.
-          </p>
-        </div>
+              <h1 className={`text-2xl sm:text-3xl font-black tracking-tight ${isDark ? 'text-white' : 'text-slate-900'}`}>
+                {greeting}{user?.name ? `, ${user.name.split(' ')[0]}` : ''}
+              </h1>
+              <p className={`${isDark ? 'text-slate-400' : 'text-slate-500'} text-xs sm:text-sm mt-1 max-w-2xl`}>
+                Real-time omnichannel engagement, AI token consumption, and client usage metrics across all channels.
+              </p>
+            </motion.div>
+          )}
+        </AnimatePresence>
 
         {/* Action Bar (Timeframe & Refresh) */}
-        <div className="flex items-center gap-2 self-start sm:self-auto flex-wrap">
+        <div className="flex items-center gap-2 self-start sm:self-auto sm:ml-auto flex-wrap">
           {/* Timeframe Selector */}
           <div className={`inline-flex p-1 rounded-xl border ${isDark ? 'border-white/10 bg-slate-900/80' : 'border-slate-200 bg-slate-100/80'} shadow-xs`}>
             {[
@@ -158,7 +187,7 @@ export default function DashboardPage() {
               <button
                 key={tf.id}
                 onClick={() => setTimeframe(tf.id)}
-                className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all duration-200 ${
+                className={`px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 transition-all duration-200 ${
                   timeframe === tf.id
                     ? isDark
                       ? 'bg-gradient-to-r from-[#FF6A00] to-[#FF4500] text-white shadow-sm'
@@ -240,152 +269,170 @@ export default function DashboardPage() {
         </div>
       )}
 
-      {/* 📊 Overview KPI Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-5">
-        {/* Card 1: Organizations */}
-        <div
-          onClick={() => navigate('/app/settings')}
-          className={`group p-5 rounded-2xl border cursor-pointer transition-all duration-200 relative overflow-hidden ${
-            isDark
-              ? 'bg-slate-900/60 border-white/10 hover:border-blue-500/40 hover:bg-slate-900/90'
-              : 'bg-white border-slate-200/90 hover:border-blue-300 hover:shadow-lg'
-          }`}
-        >
-          <div className="flex justify-between items-start">
-            <div>
-              <p className={`text-xs font-semibold uppercase tracking-wider ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
-                Client Workspaces
-              </p>
-              <p className={`text-2xl sm:text-3xl font-black mt-2 tracking-tight ${isDark ? 'text-white' : 'text-slate-900'}`}>
-                {totalOrgs}
-              </p>
-            </div>
-            <div className={`p-3 rounded-2xl transition-transform group-hover:scale-110 ${isDark ? 'bg-blue-500/15 text-blue-400 border border-blue-500/20' : 'bg-blue-50 text-blue-600 border border-blue-100'}`}>
-              <Building2 size={22} />
-            </div>
-          </div>
-          <div className="mt-4 flex items-center justify-between text-xs pt-3 border-t border-inherit">
-            <span className={`${isDark ? 'text-slate-400' : 'text-slate-500'}`}>Multi-tenant isolation</span>
-            <span className="text-blue-500 flex items-center font-medium group-hover:translate-x-0.5 transition-transform">
-              Manage <ArrowUpRight size={14} className="ml-0.5" />
-            </span>
-          </div>
-        </div>
-
-        {/* Card 2: Messages Consumed */}
-        <div
-          onClick={() => navigate('/app/conversations')}
-          className={`group p-5 rounded-2xl border cursor-pointer transition-all duration-200 relative overflow-hidden ${
-            isDark
-              ? 'bg-slate-900/60 border-white/10 hover:border-emerald-500/40 hover:bg-slate-900/90'
-              : 'bg-white border-slate-200/90 hover:border-emerald-300 hover:shadow-lg'
-          }`}
-        >
-          <div className="flex justify-between items-start">
-            <div>
-              <p className={`text-xs font-semibold uppercase tracking-wider ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
-                Messages Processed
-              </p>
-              <p className={`text-2xl sm:text-3xl font-black mt-2 tracking-tight ${isDark ? 'text-white' : 'text-slate-900'}`}>
-                {messagesUsed.toLocaleString()}
-              </p>
-            </div>
-            <div className={`p-3 rounded-2xl transition-transform group-hover:scale-110 ${isDark ? 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/20' : 'bg-emerald-50 text-emerald-600 border border-emerald-100'}`}>
-              <MessageSquare size={22} />
-            </div>
-          </div>
-          <div className="mt-4 flex items-center justify-between text-xs pt-3 border-t border-inherit">
-            <span className={`${isDark ? 'text-slate-400' : 'text-slate-500'}`}>{totalConversations.toLocaleString()} active threads</span>
-            <span className="text-emerald-500 flex items-center font-medium group-hover:translate-x-0.5 transition-transform">
-              Inbox <ArrowUpRight size={14} className="ml-0.5" />
-            </span>
-          </div>
-        </div>
-
-        {/* Card 3: AI Tokens Used */}
-        <div
-          onClick={() => navigate('/app/agents')}
-          className={`group p-5 rounded-2xl border cursor-pointer transition-all duration-200 relative overflow-hidden ${
-            isDark
-              ? 'bg-slate-900/60 border-white/10 hover:border-violet-500/40 hover:bg-slate-900/90'
-              : 'bg-white border-slate-200/90 hover:border-violet-300 hover:shadow-lg'
-          }`}
-        >
-          <div className="flex justify-between items-start">
-            <div>
-              <p className={`text-xs font-semibold uppercase tracking-wider ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
-                AI Tokens Consumed
-              </p>
-              <p className={`text-2xl sm:text-3xl font-black mt-2 tracking-tight ${isDark ? 'text-white' : 'text-slate-900'}`}>
-                {totalTokens.toLocaleString()}
-              </p>
-            </div>
-            <div className={`p-3 rounded-2xl transition-transform group-hover:scale-110 ${isDark ? 'bg-violet-500/15 text-violet-400 border border-violet-500/20' : 'bg-violet-50 text-violet-600 border border-violet-100'}`}>
-              <Zap size={22} />
-            </div>
-          </div>
-          <div className="mt-4 flex items-center justify-between text-xs pt-3 border-t border-inherit">
-            <span className={`${isDark ? 'text-slate-400' : 'text-slate-500'}`}>Agent inference & skills</span>
-            <span className="text-violet-500 flex items-center font-medium group-hover:translate-x-0.5 transition-transform">
-              Studio <ArrowUpRight size={14} className="ml-0.5" />
-            </span>
-          </div>
-        </div>
-
-        {/* Card 4: Global Plan Quota Widget */}
-        <div
-          onClick={() => navigate('/app/billing')}
-          className={`group p-5 rounded-2xl border cursor-pointer transition-all duration-200 flex flex-col justify-between relative overflow-hidden ${
-            isDark
-              ? 'bg-slate-900/60 border-white/10 hover:border-[#FF6A00]/40 hover:bg-slate-900/90'
-              : 'bg-white border-slate-200/90 hover:border-[#FF6A00]/40 hover:shadow-lg'
-          }`}
-        >
-          <div>
-            <div className="flex justify-between items-start">
-              <div>
-                <p className={`text-xs font-semibold uppercase tracking-wider ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
-                  Plan Consumption
+      {/* 📊 Overview KPI Unified Card (4 Sections, 2 per Row) */}
+      <div
+        className={`rounded-2xl border overflow-hidden ${
+          isDark
+            ? 'bg-slate-900/60 border-white/10'
+            : 'bg-white border-slate-200/90 shadow-xs'
+        }`}
+      >
+        <div className="grid grid-cols-2">
+          {/* Section 1: Organizations (Row 1, Col 1) */}
+          <button
+            type="button"
+            onClick={() => navigate('/app/settings')}
+            className={`group text-left p-3.5 sm:p-5 flex flex-col justify-between transition-colors duration-150 border-r border-b focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-500 ${
+              isDark
+                ? 'border-white/10 hover:bg-slate-800/50'
+                : 'border-slate-200/80 hover:bg-slate-50/90'
+            }`}
+          >
+            <div className="flex justify-between items-start gap-2 w-full">
+              <div className="min-w-0">
+                <p className={`text-[11px] sm:text-xs font-semibold tracking-wide truncate ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
+                  Client Workspaces
                 </p>
-                <div className="flex items-baseline gap-2 mt-2">
-                  <span className={`text-2xl sm:text-3xl font-black tracking-tight ${
-                    displayPercent >= 100 ? 'text-rose-500' : displayPercent >= 80 ? 'text-amber-500' : isDark ? 'text-white' : 'text-slate-900'
-                  }`}>
-                    {displayPercent}%
-                  </span>
-                  <span className={`text-xs font-medium ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
-                    used
-                  </span>
+                <p className={`text-xl sm:text-3xl font-black mt-1.5 sm:mt-2 tracking-tight tabular-nums ${isDark ? 'text-white' : 'text-slate-900'}`}>
+                  {totalOrgs}
+                </p>
+              </div>
+              <div className={`p-2 sm:p-2.5 rounded-xl shrink-0 transition-transform duration-150 group-hover:scale-105 ${isDark ? 'bg-blue-500/15 text-blue-400 border border-blue-500/20' : 'bg-blue-50 text-blue-600 border border-blue-100'}`}>
+                <Building2 className="w-4 h-4 sm:w-5 sm:h-5" />
+              </div>
+            </div>
+            <div className={`mt-3 sm:mt-4 flex items-center justify-between gap-2 text-[11px] sm:text-xs pt-2.5 sm:pt-3 border-t w-full ${isDark ? 'border-white/10' : 'border-slate-100'}`}>
+              <span className={`truncate ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
+                Multi-tenant isolation
+              </span>
+              <span className="text-blue-500 flex items-center font-medium whitespace-nowrap shrink-0 group-hover:translate-x-0.5 transition-transform">
+                Manage <ArrowUpRight size={14} className="ml-0.5" />
+              </span>
+            </div>
+          </button>
+
+          {/* Section 2: Messages Consumed (Row 1, Col 2) */}
+          <button
+            type="button"
+            onClick={() => navigate('/app/conversations')}
+            className={`group text-left p-3.5 sm:p-5 flex flex-col justify-between transition-colors duration-150 border-b focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-emerald-500 ${
+              isDark
+                ? 'border-white/10 hover:bg-slate-800/50'
+                : 'border-slate-200/80 hover:bg-slate-50/90'
+            }`}
+          >
+            <div className="flex justify-between items-start gap-2 w-full">
+              <div className="min-w-0">
+                <p className={`text-[11px] sm:text-xs font-semibold tracking-wide truncate ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
+                  Messages Processed
+                </p>
+                <p className={`text-xl sm:text-3xl font-black mt-1.5 sm:mt-2 tracking-tight tabular-nums ${isDark ? 'text-white' : 'text-slate-900'}`}>
+                  {messagesUsed.toLocaleString()}
+                </p>
+              </div>
+              <div className={`p-2 sm:p-2.5 rounded-xl shrink-0 transition-transform duration-150 group-hover:scale-105 ${isDark ? 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/20' : 'bg-emerald-50 text-emerald-600 border border-emerald-100'}`}>
+                <MessageSquare className="w-4 h-4 sm:w-5 sm:h-5" />
+              </div>
+            </div>
+            <div className={`mt-3 sm:mt-4 flex items-center justify-between gap-2 text-[11px] sm:text-xs pt-2.5 sm:pt-3 border-t w-full ${isDark ? 'border-white/10' : 'border-slate-100'}`}>
+              <span className={`truncate tabular-nums ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
+                {totalConversations.toLocaleString()} active threads
+              </span>
+              <span className="text-emerald-500 flex items-center font-medium whitespace-nowrap shrink-0 group-hover:translate-x-0.5 transition-transform">
+                Inbox <ArrowUpRight size={14} className="ml-0.5" />
+              </span>
+            </div>
+          </button>
+
+          {/* Section 3: AI Tokens Used (Row 2, Col 1) */}
+          <button
+            type="button"
+            onClick={() => navigate('/app/agents')}
+            className={`group text-left p-3.5 sm:p-5 flex flex-col justify-between transition-colors duration-150 border-r focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-violet-500 ${
+              isDark
+                ? 'border-white/10 hover:bg-slate-800/50'
+                : 'border-slate-200/80 hover:bg-slate-50/90'
+            }`}
+          >
+            <div className="flex justify-between items-start gap-2 w-full">
+              <div className="min-w-0">
+                <p className={`text-[11px] sm:text-xs font-semibold tracking-wide truncate ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
+                  AI Tokens Consumed
+                </p>
+                <p className={`text-xl sm:text-3xl font-black mt-1.5 sm:mt-2 tracking-tight tabular-nums ${isDark ? 'text-white' : 'text-slate-900'}`}>
+                  {totalTokens.toLocaleString()}
+                </p>
+              </div>
+              <div className={`p-2 sm:p-2.5 rounded-xl shrink-0 transition-transform duration-150 group-hover:scale-105 ${isDark ? 'bg-violet-500/15 text-violet-400 border border-violet-500/20' : 'bg-violet-50 text-violet-600 border border-violet-100'}`}>
+                <Zap className="w-4 h-4 sm:w-5 sm:h-5" />
+              </div>
+            </div>
+            <div className={`mt-3 sm:mt-4 flex items-center justify-between gap-2 text-[11px] sm:text-xs pt-2.5 sm:pt-3 border-t w-full ${isDark ? 'border-white/10' : 'border-slate-100'}`}>
+              <span className={`truncate ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
+                Agent inference &amp; skills
+              </span>
+              <span className="text-violet-500 flex items-center font-medium whitespace-nowrap shrink-0 group-hover:translate-x-0.5 transition-transform">
+                Studio <ArrowUpRight size={14} className="ml-0.5" />
+              </span>
+            </div>
+          </button>
+
+          {/* Section 4: Global Plan Quota Widget (Row 2, Col 2) */}
+          <button
+            type="button"
+            onClick={() => navigate('/app/billing')}
+            className={`group text-left p-3.5 sm:p-5 flex flex-col justify-between transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#FF6A00] ${
+              isDark
+                ? 'hover:bg-slate-800/50'
+                : 'hover:bg-slate-50/90'
+            }`}
+          >
+            <div className="w-full">
+              <div className="flex justify-between items-start gap-2">
+                <div className="min-w-0">
+                  <p className={`text-[11px] sm:text-xs font-semibold tracking-wide truncate ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
+                    Plan Consumption
+                  </p>
+                  <div className="flex items-baseline gap-1.5 mt-1.5 sm:mt-2">
+                    <span className={`text-xl sm:text-3xl font-black tracking-tight tabular-nums ${
+                      displayPercent >= 100 ? 'text-rose-500' : displayPercent >= 80 ? 'text-amber-500' : isDark ? 'text-white' : 'text-slate-900'
+                    }`}>
+                      {displayPercent}%
+                    </span>
+                    <span className={`text-[11px] sm:text-xs font-medium ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
+                      used
+                    </span>
+                  </div>
+                </div>
+                <div className={`p-2 sm:p-2.5 rounded-xl shrink-0 transition-transform duration-150 group-hover:scale-105 ${isDark ? 'bg-[#FF6A00]/15 text-[#FF6A00] border border-[#FF6A00]/20' : 'bg-orange-50 text-[#FF6A00] border border-orange-100'}`}>
+                  <Activity className="w-4 h-4 sm:w-5 sm:h-5" />
                 </div>
               </div>
-              <div className={`p-3 rounded-2xl transition-transform group-hover:scale-110 ${isDark ? 'bg-[#FF6A00]/15 text-[#FF6A00] border border-[#FF6A00]/20' : 'bg-orange-50 text-[#FF6A00] border border-orange-100'}`}>
-                <Activity size={22} />
+
+              {/* Custom Progress Bar */}
+              <div className={`h-2 rounded-full overflow-hidden mt-3 ${isDark ? 'bg-white/10' : 'bg-slate-200'}`}>
+                <div
+                  className={`h-full rounded-full transition-all duration-500 ${
+                    displayPercent >= 100
+                      ? 'bg-rose-500'
+                      : displayPercent >= 80
+                        ? 'bg-amber-500'
+                        : 'bg-gradient-to-r from-[#FF6A00] to-[#FF4500]'
+                  }`}
+                  style={{ width: `${Math.min(usagePercent, 100)}%` }}
+                />
               </div>
             </div>
 
-            {/* Custom Progress Bar */}
-            <div className={`h-2.5 rounded-full overflow-hidden mt-4 ${isDark ? 'bg-white/10' : 'bg-slate-200'}`}>
-              <div
-                className={`h-full rounded-full transition-all duration-700 ${
-                  displayPercent >= 100
-                    ? 'bg-rose-500'
-                    : displayPercent >= 80
-                      ? 'bg-amber-500'
-                      : 'bg-gradient-to-r from-[#FF6A00] to-[#FF4500]'
-                }`}
-                style={{ width: `${Math.min(usagePercent, 100)}%` }}
-              />
+            <div className={`mt-3 flex items-center justify-between gap-2 text-[11px] sm:text-xs pt-2.5 border-t w-full ${isDark ? 'border-white/10' : 'border-slate-100'}`}>
+              <span className={`truncate tabular-nums ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
+                {messagesUsed.toLocaleString()} / {messagesLimit.toLocaleString()}
+              </span>
+              <span className="text-[#FF6A00] flex items-center font-medium whitespace-nowrap shrink-0 group-hover:translate-x-0.5 transition-transform">
+                Plan <ArrowUpRight size={14} className="ml-0.5" />
+              </span>
             </div>
-          </div>
-
-          <div className="mt-3 flex items-center justify-between text-xs pt-2 border-t border-inherit">
-            <span className={`${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
-              {messagesUsed.toLocaleString()} / {messagesLimit.toLocaleString()}
-            </span>
-            <span className="text-[#FF6A00] flex items-center font-medium group-hover:translate-x-0.5 transition-transform">
-              Plan <ArrowUpRight size={14} className="ml-0.5" />
-            </span>
-          </div>
+          </button>
         </div>
       </div>
 

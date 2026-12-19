@@ -668,6 +668,148 @@ async function runTests() {
     }
   });
 
+  await test('13. GET -> POST fallback for long-lived token exchange/refresh and progressive /me profile fallback', async () => {
+    const unsupportedGetError = () => {
+      const err = new Error('Request failed with status code 400');
+      err.response = {
+        status: 400,
+        data: {
+          error: {
+            message: 'Unsupported request - method type: get',
+            type: 'IGApiException',
+            code: 100,
+            fbtrace_id: 'TRACE_TEST_123',
+          },
+        },
+      };
+      return err;
+    };
+
+    const calls = [];
+    axios.get = async (url, cfg) => {
+      calls.push({ method: 'GET', url, fields: cfg?.params?.fields });
+      if (url === 'https://graph.instagram.com/access_token') throw unsupportedGetError();
+      if (url === 'https://graph.instagram.com/refresh_access_token') throw unsupportedGetError();
+      if (url.endsWith('/me')) {
+        if (cfg?.params?.fields === 'id,username') {
+          return { data: { id: '17841400007777777', username: 'fallback_user' } };
+        }
+        throw unsupportedGetError();
+      }
+      throw new Error(`Unexpected GET ${url}`);
+    };
+
+    axios.post = async (url, body, cfg) => {
+      calls.push({ method: 'POST', url, body, contentType: cfg?.headers?.['Content-Type'] });
+      if (url === 'https://graph.instagram.com/access_token') {
+        assert.strictEqual(cfg?.headers?.['Content-Type'], 'application/x-www-form-urlencoded');
+        assert.ok(String(body).includes('grant_type=ig_exchange_token'));
+        assert.ok(String(body).includes('access_token=SHORT_IG_TOK'));
+        return { data: { access_token: 'LONG_IG_TOK_FROM_POST', token_type: 'bearer', expires_in: 5184000 } };
+      }
+      if (url === 'https://graph.instagram.com/refresh_access_token') {
+        assert.strictEqual(cfg?.headers?.['Content-Type'], 'application/x-www-form-urlencoded');
+        assert.ok(String(body).includes('grant_type=ig_refresh_token'));
+        assert.ok(String(body).includes('access_token=LONG_IG_TOK_FROM_POST'));
+        return { data: { access_token: 'REFRESHED_IG_TOK_FROM_POST', token_type: 'bearer', expires_in: 5184000 } };
+      }
+      throw new Error(`Unexpected POST ${url}`);
+    };
+
+    const longRes = await authService.exchangeForLongLivedToken('SHORT_IG_TOK');
+    assert.strictEqual(longRes.accessToken, 'LONG_IG_TOK_FROM_POST');
+
+    const refreshRes = await authService.refreshLongLivedToken(longRes.accessToken);
+    assert.strictEqual(refreshRes.accessToken, 'REFRESHED_IG_TOK_FROM_POST');
+
+    const profile = await authService.fetchInstagramProfile(refreshRes.accessToken);
+    assert.strictEqual(profile.igAccountId, '17841400007777777');
+    assert.strictEqual(profile.igUsername, 'fallback_user');
+
+    const meAttempts = calls.filter((c) => c.method === 'GET' && c.url.endsWith('/me'));
+    assert.strictEqual(meAttempts.length, 4);
+    assert.strictEqual(meAttempts[2].url, 'https://graph.instagram.com/me');
+    assert.strictEqual(meAttempts[3].fields, 'id,username');
+  });
+
+  await test('14. Callback returns actionable step-specific guidance when Meta keeps rejecting with Unsupported request - method type: get', async () => {
+    const unsupportedGetError = () => {
+      const err = new Error('Request failed with status code 400');
+      err.response = {
+        status: 400,
+        data: {
+          error: {
+            message: 'Unsupported request - method type: get',
+            type: 'IGApiException',
+            code: 100,
+            fbtrace_id: 'TRACE_CB_FAIL',
+          },
+        },
+      };
+      return err;
+    };
+
+    const invokeCallback = async (failAtStep) => {
+      axios.post = async (url) => {
+        if (url === 'https://api.instagram.com/oauth/access_token') {
+          return { data: { access_token: 'SHORT_T', user_id: '17841400009999999', permissions: authService.INSTAGRAM_LOGIN_SCOPES } };
+        }
+        if (url === 'https://graph.instagram.com/access_token') {
+          if (failAtStep === 'token_exchange') throw unsupportedGetError();
+          return { data: { access_token: 'LONG_T', expires_in: 5184000 } };
+        }
+        throw new Error(`Unexpected POST ${url}`);
+      };
+      axios.get = async (url) => {
+        if (url === 'https://graph.instagram.com/access_token') {
+          if (failAtStep === 'token_exchange') throw unsupportedGetError();
+          return { data: { access_token: 'LONG_T', expires_in: 5184000 } };
+        }
+        if (url.endsWith('/me')) {
+          throw unsupportedGetError();
+        }
+        throw new Error(`Unexpected GET ${url}`);
+      };
+
+      const { state, nonce } = authService.createOAuthState({
+        userId: 'user_cb',
+        organizationId: 'org_cb',
+        redirectUri: 'https://apiflow.graxion.in/api/instagram/oauth/callback',
+        origin: 'https://flow.graxion.in',
+      });
+
+      let sentHtml = '';
+      const res = {
+        clearCookie: () => {},
+        setHeader: () => {},
+        status: () => ({ type: () => ({ send: (h) => { sentHtml = h; } }) }),
+      };
+
+      await instagramLoginController.handleCallback(
+        {
+          query: { code: 'CODE_FAIL_TEST', state },
+          cookies: { [authService.OAUTH_STATE_COOKIE_NAME]: nonce },
+          headers: {},
+          get: () => 'apiflow.graxion.in',
+        },
+        res
+      );
+      return sentHtml;
+    };
+
+    const profileFailHtml = await invokeCallback('profile_fetch');
+    assert.ok(profileFailHtml.includes('INSTAGRAM_OAUTH_ERROR'));
+    assert.ok(profileFailHtml.includes('Instagram rejected the profile lookup'));
+    assert.ok(profileFailHtml.includes('instagram_business_basic'));
+    assert.ok(!profileFailHtml.includes('LONG_T'), 'Must never leak access tokens in popup HTML');
+
+    const tokenFailHtml = await invokeCallback('token_exchange');
+    assert.ok(tokenFailHtml.includes('INSTAGRAM_OAUTH_ERROR'));
+    assert.ok(tokenFailHtml.includes('Instagram rejected the token exchange'));
+    assert.ok(tokenFailHtml.includes('INSTAGRAM_APP_ID'));
+    assert.ok(!tokenFailHtml.includes('SHORT_T'), 'Must never leak short-lived tokens in popup HTML');
+  });
+
   const failed = results.filter((r) => !r.passed);
   console.log(`\nSummary: ${results.length - failed.length}/${results.length} passed.\n`);
   process.exit(failed.length > 0 ? 1 : 0);
