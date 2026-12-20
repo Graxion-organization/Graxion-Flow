@@ -54,15 +54,31 @@ const extractWebhookMeta = (platform, payload) => {
     }
   }
   const uniqueMessageIds = [...new Set(messageIds)];
-  const rawMsgId =
-    (uniqueMessageIds.length > 0 ? uniqueMessageIds.join('_') : null) ||
-    payload?.message?.message_id ||
-    payload?.callback_query?.id ||
-    payload?.update_id ||
-    payload?.messageId;
-  const webhookId = rawMsgId
-    ? `${platform}-${rawMsgId}`
-    : `${platform}-${payload?.entry?.[0]?.id || 'evt'}-${Date.now()}`;
+  let webhookId;
+  if (platform === 'telegram') {
+    const botKey = String(payload?.botUsername || 'default').toLowerCase().replace(/[^a-z0-9_]/g, '') || 'default';
+    if (payload?.update_id !== undefined && payload?.update_id !== null) {
+      webhookId = `telegram-${botKey}-u${payload.update_id}`;
+    } else if (payload?.callback_query?.id) {
+      webhookId = `telegram-${botKey}-cq${payload.callback_query.id}`;
+    } else if (payload?.message?.chat?.id && payload?.message?.message_id) {
+      webhookId = `telegram-${botKey}-c${payload.message.chat.id}-m${payload.message.message_id}`;
+    } else if (payload?.edited_message?.chat?.id && payload?.edited_message?.message_id) {
+      webhookId = `telegram-${botKey}-ec${payload.edited_message.chat.id}-m${payload.edited_message.message_id}`;
+    } else {
+      webhookId = `telegram-${botKey}-evt-${Date.now()}`;
+    }
+  } else {
+    const rawMsgId =
+      (uniqueMessageIds.length > 0 ? uniqueMessageIds.join('_') : null) ||
+      payload?.message?.message_id ||
+      payload?.callback_query?.id ||
+      payload?.update_id ||
+      payload?.messageId;
+    webhookId = rawMsgId
+      ? `${platform}-${rawMsgId}`
+      : `${platform}-${payload?.entry?.[0]?.id || 'evt'}-${Date.now()}`;
+  }
   return { messageIds: uniqueMessageIds, webhookId };
 };
 

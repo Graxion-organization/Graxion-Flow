@@ -12,19 +12,23 @@ const { checkKeywordMatch } = require('../utils/keywordMatcher');
 const creditHelper = require('../utils/creditHelper');
 const { enqueueWebhook } = require('../queues/webhookQueue');
 
-// In-memory fast deduplication cache for Telegram updates
+const escapeRegex = (str) => String(str || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+// In-memory fast deduplication cache for Telegram updates (marked ONLY after DB persistence)
 const recentTgMessageIds = new Map();
-function isDuplicateTgMessage(msgId) {
-  if (!msgId) return false;
+function hasRecentTgMessage(msgKey) {
+  if (!msgKey) return false;
   const now = Date.now();
   if (recentTgMessageIds.size > 3000) {
     for (const [k, time] of recentTgMessageIds.entries()) {
       if (now - time > 1800000) recentTgMessageIds.delete(k);
     }
   }
-  if (recentTgMessageIds.has(msgId)) return true;
-  recentTgMessageIds.set(msgId, now);
-  return false;
+  return recentTgMessageIds.has(msgKey);
+}
+function markRecentTgMessage(msgKey) {
+  if (!msgKey) return;
+  recentTgMessageIds.set(msgKey, Date.now());
 }
 
 // POST - Telegram Webhook Receiver
@@ -76,43 +80,32 @@ exports.processWebhookPayload = async (payload) => {
     }
 
     const parsed = TelegramService.parseWebhookMessage(payload);
-    if (!parsed || (!parsed.text && !parsed.contact)) {
+    if (!parsed || (!parsed.text && !parsed.contact && !parsed.media && !parsed.fallbackText)) {
       logger.info('[TELEGRAM_WEBHOOK_IGNORED] Non-message or unsupported update type', { reason: 'UNSUPPORTED_TYPE' });
       return;
     }
 
-    const { messageId, chatId, fromId, fromName, fromUsername, text, contact, timestamp } = parsed;
+    const { messageId, chatId, fromId, fromName, fromUsername, text, contact, type: msgType, media, fallbackText, timestamp } = parsed;
 
     logger.info('[TELEGRAM_MESSAGE_PARSED] Parsed Telegram update', {
       messageId,
       chatId,
       fromId,
       botUsername,
+      type: msgType || 'text',
     });
 
-    // 1. Deduplication (Memory + DB check)
-    const dedupKey = `${chatId}_${messageId}`;
-    if (isDuplicateTgMessage(dedupKey)) {
-      logger.info('[DEDUPLICATION_MEMORY_HIT] Duplicate Telegram message in memory cache', { dedupKey });
-      return;
-    }
-
-    const existingMessage = await Message.findOne({ waMessageId: messageId.toString() });
-    if (existingMessage) {
-      logger.info('[DEDUPLICATION_DB_HIT] Duplicate Telegram message already in Message collection', { messageId });
-      return;
-    }
-
-    // 2. Find Telegram Account
+    // 1. Find Telegram Account FIRST (case-insensitive username match) so deduplication is scoped properly
     if (botUsername) {
+      const botRegex = new RegExp(`^${escapeRegex(botUsername)}$`, 'i');
       tgAccount = await TelegramAccount.findOne({
-        botUsername,
+        botUsername: botRegex,
         status: 'connected',
         isActive: true,
       }).select('+botToken');
 
       if (!tgAccount) {
-        tgAccount = await TelegramAccount.findOne({ botUsername }).select('+botToken');
+        tgAccount = await TelegramAccount.findOne({ botUsername: botRegex }).select('+botToken');
       }
     }
 
@@ -132,6 +125,14 @@ exports.processWebhookPayload = async (payload) => {
       organizationId: tgAccount.organization,
     });
 
+    // Globally unique Telegram message key scoped per bot account + chat + message_id
+    // (Telegram message_id starts at 1 in every private chat and is NOT globally unique!)
+    const scopedTgMsgId = `tg:${tgAccount._id}:${chatId}:${messageId}`;
+    if (hasRecentTgMessage(scopedTgMsgId)) {
+      logger.info('[DEDUPLICATION_MEMORY_HIT] Duplicate Telegram message in memory cache', { scopedTgMsgId });
+      return;
+    }
+
     // Verify Organization is active
     const org = await Organization.findOne({ _id: tgAccount.organization, isActive: { $ne: false } });
     if (!org) {
@@ -142,21 +143,20 @@ exports.processWebhookPayload = async (payload) => {
       return;
     }
 
-    // 3. Resolve Active Agent (Flexible routing with fallbacks)
+    // 2. Resolve Active Agent (Flexible routing with fallbacks)
     let agent = await Agent.findOne({ telegramAccount: tgAccount._id, isActive: true }) ||
                 await Agent.findOne({ organization: tgAccount.organization, platforms: 'telegram', isActive: true }) ||
                 await Agent.findOne({ organization: tgAccount.organization, platform: { $in: ['telegram', 'both', 'all'] }, isActive: true }) ||
                 await Agent.findOne({ organization: tgAccount.organization, isActive: true }) ||
                 await Agent.findOne({ user: tgAccount.user, isActive: true });
 
-    // 4. Find or Create Conversation
+    // 3. Find or Create Conversation (needed before conversation-scoped DB deduplication)
     conversation = await Conversation.findOne({
       organization: tgAccount.organization,
       platform: 'telegram',
       customerTgId: fromId.toString(),
     }).sort({ createdAt: -1 });
 
-    const isNewConv = !conversation;
     if (!conversation) {
       conversation = await Conversation.create({
         user: tgAccount.user,
@@ -192,23 +192,45 @@ exports.processWebhookPayload = async (payload) => {
       if (contact?.phone_number) conversation.customerPhone = contact.phone_number;
     }
 
+    // 4. Conversation-scoped DB deduplication (supports both new namespaced ID and legacy bare message_id)
+    const existingMessage = await Message.findOne({
+      conversationId: conversation._id,
+      role: 'user',
+      waMessageId: { $in: [scopedTgMsgId, messageId.toString()] },
+    });
+    if (existingMessage) {
+      markRecentTgMessage(scopedTgMsgId);
+      logger.info('[DEDUPLICATION_DB_HIT] Duplicate Telegram message already in this conversation', {
+        conversationId: conversation._id,
+        scopedTgMsgId,
+      });
+      return;
+    }
+
     // 5. GUARANTEED PERSISTENCE OF CUSTOMER MESSAGE BEFORE AI CHECKS
-    const userContent = text || (contact ? `[Contact Shared: ${contact.phone_number}]` : '[Telegram message received]');
+    const userContent =
+      text ||
+      fallbackText ||
+      (contact ? `[Contact Shared: ${contact.phone_number}]` : '[Telegram message received]');
     const persistedMsg = await conversation.addMessage({
       role: 'user',
       content: userContent,
-      waMessageId: messageId.toString(),
-      type: contact ? 'contacts' : 'text',
+      waMessageId: scopedTgMsgId,
+      type: msgType || (contact ? 'contacts' : 'text'),
+      media: media || undefined,
       timestamp: new Date(timestamp ? timestamp * 1000 : Date.now()),
     });
     conversation.lastMessageAt = new Date();
     conversation.isRead = false;
     await conversation.save();
 
+    // Mark in-memory dedup ONLY after successful persistence
+    markRecentTgMessage(scopedTgMsgId);
+
     logger.info('[CUSTOMER_MESSAGE_PERSISTED] Customer message saved to database', {
       conversationId: conversation._id,
       messageDbId: persistedMsg?._id,
-      waMessageId: messageId.toString(),
+      waMessageId: scopedTgMsgId,
     });
 
     // 6. REAL-TIME INBOX BROADCAST (WITH ACTUAL PERSISTED MESSAGES)
@@ -217,6 +239,9 @@ exports.processWebhookPayload = async (payload) => {
       conversationId: conversation._id,
       messages: currentMessages,
       platform: 'telegram',
+      status: conversation.status,
+      isRead: false,
+      lastMessageAt: conversation.lastMessageAt,
       customerTgId: fromId.toString(),
       customerUsername: conversation.customerUsername || fromUsername,
       customerName: conversation.customerName || fromName,
@@ -243,13 +268,40 @@ exports.processWebhookPayload = async (payload) => {
     // 8. Handle /start Command
     if (text === '/start') {
       const welcomeMsg = agent?.greetingMessage || "Welcome! Please let us know how we can help you today.";
-      await tgService.sendTextMessage(chatId, welcomeMsg, {
+      const sentWelcome = await tgService.sendTextMessage(chatId, welcomeMsg, {
         reply_markup: {
           keyboard: [[{ text: "📱 Share Mobile Number", request_contact: true }]],
           resize_keyboard: true,
           one_time_keyboard: true,
         }
-      }).catch(() => {});
+      }).catch(() => null);
+      if (sentWelcome?.result?.message_id) {
+        await conversation.addMessage({
+          role: 'assistant',
+          content: welcomeMsg,
+          waMessageId: `tg:${tgAccount._id}:${chatId}:${sentWelcome.result.message_id}`,
+          type: 'text',
+          status: 'sent',
+          tokens: 0,
+        }).catch(() => {});
+        const welcomeMessages = await conversation.getRecentMessages();
+        emitToUser(tgAccount.user.toString(), 'conversation_updated', {
+          conversationId: conversation._id,
+          messages: welcomeMessages,
+          platform: 'telegram',
+          status: conversation.status,
+          lastMessageAt: conversation.lastMessageAt,
+        }, tgAccount.organization?.toString());
+      }
+      return;
+    }
+
+    // Non-text media without text/caption is safely persisted in Inbox above; skip AI reply
+    if (!text) {
+      logger.info('[TELEGRAM_MEDIA_PERSISTED] Non-text Telegram message saved to Inbox without AI reply', {
+        conversationId: conversation._id,
+        type: msgType,
+      });
       return;
     }
 
@@ -367,7 +419,9 @@ exports.processWebhookPayload = async (payload) => {
         await conversation.addMessage({
           role: 'assistant',
           content: matchedTrigger.response || '[Media Sent]',
-          waMessageId: sentMsg?.result?.message_id?.toString(),
+          waMessageId: sentMsg?.result?.message_id
+            ? `tg:${tgAccount._id}:${chatId}:${sentMsg.result.message_id}`
+            : undefined,
           type: matchedTrigger.mediaType !== 'none' ? matchedTrigger.mediaType : 'text',
           media: matchedTrigger.mediaUrl ? { url: matchedTrigger.mediaUrl } : null,
           status: 'sent',
@@ -452,7 +506,9 @@ exports.processWebhookPayload = async (payload) => {
       const assistantMsg = await conversation.addMessage({
         role: 'assistant',
         content: cleanReply,
-        waMessageId: sentMsg?.result?.message_id?.toString(),
+        waMessageId: sentMsg?.result?.message_id
+          ? `tg:${tgAccount._id}:${chatId}:${sentMsg.result.message_id}`
+          : undefined,
         type: 'text',
         status: 'sent',
         tokens: aiResult.tokensUsed || 0,

@@ -175,10 +175,32 @@ exports.replyToConversation = async (req, res, next) => {
       const waService = new WhatsAppService(waToken, waAccount.phoneNumberId);
       sentMsg = await waService.sendTextMessage(conversation.customerPhone, message, replyToMessageId);
     } else if (conversation.platform === 'telegram') {
-      const tgAccount = conversation.telegramAccount;
-      if (!tgAccount) return next(new AppError('Telegram account not connected.', 400));
+      let tgAccount = conversation.telegramAccount;
+      if (!tgAccount || !tgAccount.botToken) {
+        const TelegramAccount = require('../models/TelegramAccount');
+        tgAccount = await TelegramAccount.findOne({
+          $or: [
+            ...(conversation.organization ? [{ organization: conversation.organization }] : []),
+            ...(conversation.user ? [{ user: conversation.user }] : []),
+          ],
+          status: 'connected',
+          isActive: true,
+        }).select('+botToken');
+        if (tgAccount && !conversation.telegramAccount) {
+          conversation.telegramAccount = tgAccount._id;
+        }
+      }
+      if (!tgAccount || !tgAccount.botToken) return next(new AppError('Telegram account not connected.', 400));
       const tgService = new TelegramService(tgAccount.botToken);
-      sentMsg = await tgService.sendTextMessage(conversation.customerTgId, message, replyToMessageId);
+      const tgOptions = {};
+      if (replyToMessageId) {
+        const rawReplyId = String(replyToMessageId).split(':').pop();
+        const numericReplyId = Number(rawReplyId);
+        if (Number.isInteger(numericReplyId) && numericReplyId > 0) {
+          tgOptions.reply_to_message_id = numericReplyId;
+        }
+      }
+      sentMsg = await tgService.sendTextMessage(conversation.customerTgId, message, tgOptions);
     } else if (conversation.platform === 'instagram') {
       const igAccount = conversation.instagramAccount;
       if (!igAccount) return next(new AppError('Instagram account not connected.', 400));
@@ -202,11 +224,18 @@ exports.replyToConversation = async (req, res, next) => {
       return next(new AppError('Unsupported platform.', 400));
     }
 
+    const tgResultMessageId = sentMsg?.result?.message_id;
+    const tgAccountId = conversation.telegramAccount?._id || conversation.telegramAccount;
+    const externalMessageId =
+      conversation.platform === 'telegram' && tgResultMessageId !== undefined && tgResultMessageId !== null
+        ? `tg:${tgAccountId || 'bot'}:${conversation.customerTgId}:${tgResultMessageId}`
+        : sentMsg?.messages?.[0]?.id || sentMsg?.message_id || '';
+
     // Save assistant message
     await conversation.addMessage({
       role: 'assistant',
       content: message,
-      waMessageId: sentMsg?.messages?.[0]?.id || sentMsg?.message_id || '',
+      waMessageId: externalMessageId,
       replyToMessageId: replyToMessageId || null,
       type: 'text',
       status: 'sent',
@@ -221,10 +250,18 @@ exports.replyToConversation = async (req, res, next) => {
     await conversation.save();
 
     // Emit to update socket clients
-    emitToUser(req.user._id.toString(), 'conversation_updated', {
-      conversationId: conversation._id,
-      messages: await conversation.getRecentMessages(),
-    });
+    emitToUser(
+      req.user._id.toString(),
+      'conversation_updated',
+      {
+        conversationId: conversation._id,
+        messages: await conversation.getRecentMessages(),
+        platform: conversation.platform,
+        status: conversation.status,
+        lastMessageAt: conversation.lastMessageAt,
+      },
+      conversation.organization?.toString()
+    );
 
     res.status(200).json({ status: 'success', data: { conversation } });
   } catch (err) {

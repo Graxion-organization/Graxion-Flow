@@ -130,19 +130,75 @@ class TelegramService {
   }
 
   static parseWebhookMessage(body) {
-    if (body.message) {
-      return {
-        messageId: body.message.message_id,
-        chatId: body.message.chat.id,
-        fromId: body.message.from.id,
-        fromName: body.message.from.first_name + (body.message.from.last_name ? ' ' + body.message.from.last_name : ''),
-        fromUsername: body.message.from.username,
-        text: body.message.text,
-        contact: body.message.contact,
-        timestamp: body.message.date,
-      };
+    if (!body || typeof body !== 'object') return null;
+    const msg = body.message || body.edited_message;
+    if (!msg || !msg.chat || msg.chat.id === undefined || msg.chat.id === null) {
+      return null;
     }
-    return null;
+
+    const from = msg.from || msg.sender_chat || msg.chat;
+    const firstName = from.first_name || from.title || '';
+    const lastName = from.last_name || '';
+    const fromName = [firstName, lastName].filter(Boolean).join(' ').trim();
+
+    let messageType = 'text';
+    let media = null;
+    let fallbackText = '';
+
+    if (msg.contact) {
+      messageType = 'contacts';
+      fallbackText = `[Contact Shared: ${msg.contact.phone_number || msg.contact.first_name || 'Contact'}]`;
+    } else if (Array.isArray(msg.photo) && msg.photo.length > 0) {
+      const largest = msg.photo[msg.photo.length - 1];
+      messageType = 'image';
+      media = { id: largest.file_id, fileUniqueId: largest.file_unique_id, type: 'image' };
+      fallbackText = msg.caption || '[Photo received]';
+    } else if (msg.video) {
+      messageType = 'video';
+      media = { id: msg.video.file_id, mimeType: msg.video.mime_type, filename: msg.video.file_name, type: 'video' };
+      fallbackText = msg.caption || '[Video received]';
+    } else if (msg.voice) {
+      messageType = 'audio';
+      media = { id: msg.voice.file_id, mimeType: msg.voice.mime_type, isVoice: true, duration: msg.voice.duration, type: 'audio' };
+      fallbackText = msg.caption || '[Voice message received]';
+    } else if (msg.audio) {
+      messageType = 'audio';
+      media = { id: msg.audio.file_id, mimeType: msg.audio.mime_type, filename: msg.audio.file_name, duration: msg.audio.duration, type: 'audio' };
+      fallbackText = msg.caption || '[Audio received]';
+    } else if (msg.document) {
+      messageType = 'document';
+      media = { id: msg.document.file_id, mimeType: msg.document.mime_type, filename: msg.document.file_name, type: 'document' };
+      fallbackText = msg.caption || `[Document: ${msg.document.file_name || 'file'}]`;
+    } else if (msg.sticker) {
+      messageType = 'sticker';
+      media = { id: msg.sticker.file_id, emoji: msg.sticker.emoji, isAnimated: Boolean(msg.sticker.is_animated || msg.sticker.is_video), type: 'sticker' };
+      fallbackText = msg.sticker.emoji ? `[Sticker ${msg.sticker.emoji}]` : '[Sticker received]';
+    } else if (msg.location) {
+      messageType = 'location';
+      media = { latitude: msg.location.latitude, longitude: msg.location.longitude, type: 'location' };
+      fallbackText = `[Location: ${msg.location.latitude}, ${msg.location.longitude}]`;
+    }
+
+    const text = typeof msg.text === 'string' && msg.text.length > 0
+      ? msg.text
+      : typeof msg.caption === 'string' && msg.caption.length > 0
+        ? msg.caption
+        : '';
+
+    return {
+      messageId: msg.message_id,
+      chatId: msg.chat.id,
+      fromId: from.id ?? msg.chat.id,
+      fromName: fromName || from.username || String(from.id ?? msg.chat.id),
+      fromUsername: from.username || '',
+      text,
+      caption: msg.caption || '',
+      contact: msg.contact || null,
+      type: messageType,
+      media,
+      fallbackText,
+      timestamp: msg.date,
+    };
   }
 }
 
