@@ -21,8 +21,6 @@ import {
   Info,
   Target,
   Sparkles,
-  Moon,
-  SunMedium,
   Briefcase,
   ShieldCheck,
   Building2,
@@ -47,7 +45,6 @@ import toast from "react-hot-toast";
 import { formatDistanceToNow } from "date-fns";
 import OrganizationSwitcher from "./OrganizationSwitcher";
 import OnboardingGateway from "./OnboardingGateway";
-import PWAInstallButton from "../common/PWAInstallButton";
 import { useTranslation } from "react-i18next";
 import { motion, AnimatePresence } from "framer-motion";
 
@@ -310,6 +307,7 @@ export default function DashboardLayout() {
 
   const notifRef = useRef(null);
   const userMenuRef = useRef(null);
+  const mobileUserMenuRef = useRef(null);
   const quickActionRef = useRef(null);
   const { user, logout, fetchUser } = useAuthStore();
   const { currentOrganization, organizations, addOrganization, setCurrentOrganization: setGlobalCurrentOrg } = useOrganizationStore();
@@ -398,6 +396,17 @@ export default function DashboardLayout() {
     window.dispatchEvent(new CustomEvent("app-theme-change", { detail: { theme } }));
   }, [theme]);
 
+  useEffect(() => {
+    const syncTheme = (e) => {
+      const next = e?.detail?.theme || localStorage.getItem("app-theme");
+      if (next === "light" || next === "dark") {
+        setTheme((prev) => (prev === next ? prev : next));
+      }
+    };
+    window.addEventListener("app-theme-change", syncTheme);
+    return () => window.removeEventListener("app-theme-change", syncTheme);
+  }, []);
+
   const [isAutoCreating, setIsAutoCreating] = useState(false);
   useEffect(() => {
     const handleAutoCreate = async () => {
@@ -431,6 +440,7 @@ export default function DashboardLayout() {
   const isDark = theme === "dark";
 
   const handleLogout = async () => {
+    setUserMenuOpen(false);
     await logout();
     toast.success("Logged out successfully");
     navigate("/login");
@@ -585,7 +595,9 @@ export default function DashboardLayout() {
   useEffect(() => {
     const handleOutside = (e) => {
       if (notifRef.current && !notifRef.current.contains(e.target)) setNotifOpen(false);
-      if (userMenuRef.current && !userMenuRef.current.contains(e.target)) setUserMenuOpen(false);
+      const inDesktopUserMenu = userMenuRef.current && userMenuRef.current.contains(e.target);
+      const inMobileUserMenu = mobileUserMenuRef.current && mobileUserMenuRef.current.contains(e.target);
+      if (!inDesktopUserMenu && !inMobileUserMenu) setUserMenuOpen(false);
       if (quickActionRef.current && !quickActionRef.current.contains(e.target)) setQuickActionOpen(false);
     };
     document.addEventListener("mousedown", handleOutside);
@@ -642,18 +654,9 @@ export default function DashboardLayout() {
                 )}
               </div>
               {!isSidebarCollapsed && (
-                <div className="flex items-center gap-1">
-                  <button
-                    onClick={() => setTheme((t) => (t === "dark" ? "light" : "dark"))}
-                    className={`lg:hidden p-2 rounded-lg transition-all ${isDark ? "hover:bg-white/10 text-slate-300" : "hover:bg-slate-100 text-slate-600"}`}
-                    title="Toggle Theme"
-                  >
-                    {isDark ? <SunMedium size={18} /> : <Moon size={18} />}
-                  </button>
-                  <button onClick={() => setSidebarOpen(false)} className={`lg:hidden p-2 rounded-lg ${isDark ? "hover:bg-white/10 text-slate-300" : "hover:bg-slate-100 text-slate-600"}`}>
-                    <X size={18} />
-                  </button>
-                </div>
+                <button onClick={() => setSidebarOpen(false)} className={`lg:hidden p-2 rounded-lg ${isDark ? "hover:bg-white/10 text-slate-300" : "hover:bg-slate-100 text-slate-600"}`}>
+                  <X size={18} />
+                </button>
               )}
             </div>
           </div>
@@ -733,23 +736,8 @@ export default function DashboardLayout() {
             </div>
           </div>
 
-          {/* Right: Install App + Theme Toggle + Notifications + User Avatar */}
+          {/* Right: Notifications + User Avatar */}
           <div className="flex items-center gap-1.5 shrink-0">
-            <PWAInstallButton variant="mobile-icon" isDark={isDark} />
-            {/* Theme Toggle Button */}
-            <button
-              onClick={() => setTheme((t) => (t === "dark" ? "light" : "dark"))}
-              className={`p-2 rounded-xl transition-all border ${
-                isDark 
-                  ? "bg-white/5 border-white/10 hover:bg-white/10 text-slate-300" 
-                  : "bg-slate-100 border-slate-200 hover:bg-slate-200 text-slate-700"
-              }`}
-              title="Toggle Theme"
-              aria-label="Toggle Theme"
-            >
-              {isDark ? <SunMedium size={16} className="text-amber-400" /> : <Moon size={16} className="text-slate-700" />}
-            </button>
-
             {/* Notifications Button */}
             <div className="relative">
               <button 
@@ -768,20 +756,49 @@ export default function DashboardLayout() {
               </button>
             </div>
 
-            {/* User Avatar */}
-            <button
-              onClick={() => setUserMenuOpen((o) => !o)}
-              className="p-0.5 rounded-xl transition-all"
-              aria-label="User profile"
-            >
-              {user?.avatar ? (
-                <img src={user.avatar} alt={user.name} className="w-7 h-7 rounded-lg object-cover" />
-              ) : (
-                <div className="w-7 h-7 rounded-lg bg-gradient-to-br from-[#FF6A00] to-[#FF4500] text-white flex items-center justify-center text-xs font-bold shadow-xs">
-                  {user?.name?.[0]?.toUpperCase() || 'U'}
+            {/* User Avatar & Mobile Profile Dropdown */}
+            <div className="relative" ref={mobileUserMenuRef}>
+              <button
+                onClick={() => setUserMenuOpen((o) => !o)}
+                className="p-0.5 rounded-xl transition-all"
+                aria-label="User profile"
+                aria-expanded={userMenuOpen}
+              >
+                {user?.avatar ? (
+                  <img src={user.avatar} alt={user.name} className="w-7 h-7 rounded-lg object-cover" />
+                ) : (
+                  <div className="w-7 h-7 rounded-lg bg-gradient-to-br from-[#FF6A00] to-[#FF4500] text-white flex items-center justify-center text-xs font-bold shadow-xs">
+                    {user?.name?.[0]?.toUpperCase() || 'U'}
+                  </div>
+                )}
+              </button>
+              {userMenuOpen && (
+                <div className={`absolute right-0 top-10 w-60 rounded-2xl border p-1 z-50 shadow-2xl animate-in slide-in-from-top-2 ${isDark ? "bg-[#1f2937] border-white/10 shadow-black/50" : "bg-white border-slate-200 shadow-slate-200/60"}`}>
+                  <div className="px-3 py-3 mb-1 bg-black/5 dark:bg-white/5 rounded-xl mx-1 mt-1">
+                    <p className="text-sm font-bold truncate">{user?.name}</p>
+                    <p className="text-xs text-slate-500 truncate">{user?.email}</p>
+                  </div>
+                  <div className="space-y-0.5 mt-1 px-1">
+                    {(user?.role === 'sales_partner' || user?.role === 'admin' || user?.role === 'superadmin') && (
+                      <button onClick={() => { setUserMenuOpen(false); navigate("/app/partner-dashboard"); }} className={`flex items-center gap-2.5 w-full px-3 py-2 text-sm text-emerald-500 font-medium rounded-lg ${isDark ? "hover:bg-white/5" : "hover:bg-slate-50"}`}>
+                        <DollarSign size={16} /> Partner Panel
+                      </button>
+                    )}
+                    <button onClick={() => { setUserMenuOpen(false); navigate("/app/team"); }} className={`flex items-center gap-2.5 w-full px-3 py-2 text-sm font-medium rounded-lg ${isDark ? "hover:bg-white/5 text-slate-300" : "hover:bg-slate-50 text-slate-700"}`}>
+                      <Users size={16} /> Team Access
+                    </button>
+                    <button onClick={() => { setUserMenuOpen(false); navigate("/app/settings"); }} className={`flex items-center gap-2.5 w-full px-3 py-2 text-sm font-medium rounded-lg ${isDark ? "hover:bg-white/5 text-slate-300" : "hover:bg-slate-50 text-slate-700"}`}>
+                      <Settings size={16} /> Settings
+                    </button>
+                  </div>
+                  <div className={`mt-1 pt-1 border-t px-1 ${isDark ? "border-white/10" : "border-slate-100"}`}>
+                    <button onClick={handleLogout} className={`flex items-center gap-2.5 w-full px-3 py-2 text-sm font-semibold text-rose-500 rounded-lg ${isDark ? "hover:bg-rose-500/10" : "hover:bg-rose-50"}`}>
+                      <LogOut size={16} /> Sign out
+                    </button>
+                  </div>
                 </div>
               )}
-            </button>
+            </div>
           </div>
         </header>
 
@@ -801,7 +818,6 @@ export default function DashboardLayout() {
             </div>
 
             <div className="flex items-center gap-2 lg:gap-3">
-              <PWAInstallButton variant="header" isDark={isDark} />
               <div className="relative" ref={quickActionRef}>
                 <button
                   onClick={() => setQuickActionOpen(!quickActionOpen)}
@@ -818,14 +834,6 @@ export default function DashboardLayout() {
                   </div>
                 )}
               </div>
-
-              <button
-                onClick={() => setTheme((t) => (t === "dark" ? "light" : "dark"))}
-                className={`p-2.5 rounded-xl transition-all border ${isDark ? "bg-white/5 border-white/5 hover:bg-white/10 text-slate-300" : "bg-white border-slate-200 hover:bg-slate-50 text-slate-600"}`}
-                title="Toggle Theme"
-              >
-                {isDark ? <SunMedium size={18} /> : <Moon size={18} />}
-              </button>
 
               <div className="relative" ref={notifRef}>
                 <button onClick={() => setNotifOpen((o) => !o)} className={`relative p-2.5 rounded-xl transition-all border ${isDark ? "bg-white/5 border-white/5 hover:bg-white/10 text-slate-300" : "bg-white border-slate-200 hover:bg-slate-50 text-slate-600"}`}>

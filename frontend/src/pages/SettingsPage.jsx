@@ -1,15 +1,18 @@
 import React, { useState, useEffect } from 'react';
 import { useSearchParams, useNavigate } from 'react-router-dom';
 import { useForm } from 'react-hook-form';
-import { User, Lock, Shield, Loader2, Trash2, AlertTriangle, ChevronRight, ChevronLeft, CheckCircle2, Zap, CreditCard, Save } from 'lucide-react';
+import { User, Lock, Shield, Loader2, Trash2, AlertTriangle, ChevronRight, ChevronLeft, CheckCircle2, Zap, CreditCard, Save, SunMedium, Moon, Smartphone, Palette } from 'lucide-react';
 import { authAPI, organizationAPI } from '../services/api';
 import { useAuthStore, useOrganizationStore } from '../store';
 import toast from 'react-hot-toast';
 import TeamMembers from '../components/settings/TeamMembers';
+import PWAInstallButton from '../components/common/PWAInstallButton';
+import { usePWAInstall } from '../hooks/usePWAInstall';
 
 export default function SettingsPage() {
   const { user, fetchUser } = useAuthStore();
   const { currentOrganization } = useOrganizationStore();
+  const { isInstalled } = usePWAInstall();
   const [isDark, setIsDark] = useState((localStorage.getItem('app-theme') || 'dark') === 'dark');
   
   // URL sync state
@@ -34,6 +37,21 @@ export default function SettingsPage() {
     window.addEventListener('app-theme-change', sync);
     return () => window.removeEventListener('app-theme-change', sync);
   }, []);
+
+  const handleSetTheme = (nextTheme) => {
+    const value = nextTheme === 'light' ? 'light' : 'dark';
+    setIsDark(value === 'dark');
+    document.documentElement.setAttribute('data-theme', value);
+    if (value === 'dark') {
+      document.documentElement.classList.add('dark');
+      document.documentElement.classList.remove('light');
+    } else {
+      document.documentElement.classList.remove('dark');
+      document.documentElement.classList.add('light');
+    }
+    localStorage.setItem('app-theme', value);
+    window.dispatchEvent(new CustomEvent('app-theme-change', { detail: { theme: value } }));
+  };
 
   const handleTabChange = (tabId) => {
     setActiveTab(tabId);
@@ -83,6 +101,7 @@ export default function SettingsPage() {
 
   const ALL_TABS = [
     { id: 'profile', label: 'My Profile', icon: User, minRole: 'viewer', desc: 'Manage your personal details' },
+    { id: 'appearance', label: 'Appearance & App', icon: Palette, minRole: 'viewer', desc: 'Theme mode & install app' },
     { id: 'security', label: 'Security', icon: Lock, minRole: 'viewer', desc: 'Update passwords and security' },
     { id: 'team', label: 'Team Members', icon: Shield, minRole: 'admin', desc: 'Manage access and roles' },
     { id: 'limits', label: 'Spend Limits', icon: Zap, minRole: 'owner', desc: 'Control AI & Automation usage' },
@@ -139,6 +158,55 @@ export default function SettingsPage() {
                 </button>
               );
             })}
+
+            {/* Quick Theme & App Install Card on Mobile Settings Menu */}
+            <div className={`lg:hidden mt-4 p-4 rounded-2xl border space-y-4 ${isDark ? 'bg-slate-900/50 border-white/10' : 'bg-white border-slate-200 shadow-sm'}`}>
+              <div className="flex items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <p className={`text-sm font-bold ${isDark ? 'text-white' : 'text-slate-900'}`}>Theme</p>
+                  <p className={`text-xs ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
+                    {isDark ? 'Dark mode active' : 'Light mode active'}
+                  </p>
+                </div>
+                <div className={`flex items-center gap-1 p-1 rounded-xl border ${isDark ? 'bg-slate-950/60 border-white/10' : 'bg-slate-100 border-slate-200'}`}>
+                  <button
+                    type="button"
+                    onClick={() => handleSetTheme('light')}
+                    className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-bold transition-all ${!isDark ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-400 hover:text-white'}`}
+                  >
+                    <SunMedium size={14} /> Light
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleSetTheme('dark')}
+                    className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-bold transition-all ${isDark ? 'bg-[#FF6A00] text-white shadow-sm' : 'text-slate-500 hover:text-slate-900'}`}
+                  >
+                    <Moon size={14} /> Dark
+                  </button>
+                </div>
+              </div>
+
+              <div className={`pt-3 border-t flex items-center justify-between gap-3 ${isDark ? 'border-white/10' : 'border-slate-100'}`}>
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <div className={`p-2 rounded-xl ${isDark ? 'bg-blue-500/15 text-blue-300' : 'bg-blue-50 text-blue-600'}`}>
+                    <Smartphone size={16} />
+                  </div>
+                  <div className="min-w-0">
+                    <p className={`text-sm font-bold truncate ${isDark ? 'text-white' : 'text-slate-900'}`}>Install App</p>
+                    <p className={`text-[11px] truncate ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
+                      {isInstalled ? 'App is already installed' : 'Add to home screen'}
+                    </p>
+                  </div>
+                </div>
+                {isInstalled ? (
+                  <span className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-xs font-bold bg-emerald-500/15 text-emerald-500 shrink-0">
+                    <CheckCircle2 size={14} /> Installed
+                  </span>
+                ) : (
+                  <PWAInstallButton variant="header" isDark={isDark} className="shrink-0" />
+                )}
+              </div>
+            </div>
           </div>
         </div>
 
@@ -209,6 +277,72 @@ export default function SettingsPage() {
                       </button>
                     </div>
                   </form>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {activeTab === 'appearance' && (
+            <div className="space-y-6 slide-in">
+              <div className={glassCard + ' p-8 space-y-6'}>
+                <div>
+                  <h2 className={`text-xl font-bold ${isDark ? 'text-white' : 'text-slate-900'}`}>Appearance & App</h2>
+                  <p className={`text-sm mt-1 ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>Customize your display theme and install Graxion Flow on your device.</p>
+                </div>
+
+                {/* Theme Mode Card */}
+                <div className={`p-5 rounded-2xl border flex flex-col sm:flex-row sm:items-center justify-between gap-4 ${isDark ? 'bg-slate-950/50 border-white/10' : 'bg-slate-50 border-slate-200'}`}>
+                  <div className="flex items-center gap-3.5">
+                    <div className={`p-3 rounded-xl ${isDark ? 'bg-[#FF6A00]/15 text-[#FF6A00]' : 'bg-white text-slate-700 border border-slate-200 shadow-xs'}`}>
+                      {isDark ? <Moon size={20} /> : <SunMedium size={20} />}
+                    </div>
+                    <div>
+                      <p className={`text-sm font-bold ${isDark ? 'text-white' : 'text-slate-900'}`}>Theme Mode</p>
+                      <p className={`text-xs mt-0.5 ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
+                        Switch between light and dark appearance across the workspace.
+                      </p>
+                    </div>
+                  </div>
+                  <div className={`flex items-center gap-1 p-1 rounded-xl border self-start sm:self-auto ${isDark ? 'bg-slate-900 border-white/10' : 'bg-white border-slate-200'}`}>
+                    <button
+                      type="button"
+                      onClick={() => handleSetTheme('light')}
+                      className={`flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-bold transition-all ${!isDark ? 'bg-slate-900 text-white shadow-sm' : 'text-slate-400 hover:text-white'}`}
+                    >
+                      <SunMedium size={15} /> Light
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleSetTheme('dark')}
+                      className={`flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-bold transition-all ${isDark ? 'bg-[#FF6A00] text-white shadow-sm' : 'text-slate-600 hover:text-slate-900'}`}
+                    >
+                      <Moon size={15} /> Dark
+                    </button>
+                  </div>
+                </div>
+
+                {/* Install App Card */}
+                <div className={`p-5 rounded-2xl border flex flex-col sm:flex-row sm:items-center justify-between gap-4 ${isDark ? 'bg-slate-950/50 border-white/10' : 'bg-slate-50 border-slate-200'}`}>
+                  <div className="flex items-center gap-3.5">
+                    <div className={`p-3 rounded-xl ${isDark ? 'bg-blue-500/15 text-blue-300' : 'bg-blue-50 text-blue-600 border border-blue-100'}`}>
+                      <Smartphone size={20} />
+                    </div>
+                    <div>
+                      <p className={`text-sm font-bold ${isDark ? 'text-white' : 'text-slate-900'}`}>Install Graxion Flow App</p>
+                      <p className={`text-xs mt-0.5 ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
+                        {isInstalled
+                          ? 'You are already using the installed app on this device.'
+                          : 'Add Graxion Flow to your home screen for faster, full-screen access.'}
+                      </p>
+                    </div>
+                  </div>
+                  {isInstalled ? (
+                    <span className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-emerald-500/15 text-emerald-500 border border-emerald-500/20 self-start sm:self-auto shrink-0">
+                      <CheckCircle2 size={15} /> Installed
+                    </span>
+                  ) : (
+                    <PWAInstallButton variant="header" isDark={isDark} className="self-start sm:self-auto shrink-0" />
+                  )}
                 </div>
               </div>
             </div>

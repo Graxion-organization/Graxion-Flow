@@ -341,13 +341,15 @@ async function processCommentForAutomation({
       } catch (dmErr) {
         dmStatus = 'failed';
         const metaErr = dmErr.response?.data?.error;
-        dmReason = metaErr?.message || dmErr.message || 'Meta API failed to send DM';
+        dmReason = InstagramService.formatPrivateReplyError(dmErr, igAccount.authMethod);
         logger.error(`[CommentDmEngine] Private reply failed for comment ${commentId}: ${dmReason}`, {
           service: 'instagram',
           provider: 'meta',
           stage: 'comment_dm_send',
           workspaceId: igAccount.organization,
           userId: igAccount.user,
+          authMethod: igAccount.authMethod || 'facebook_page',
+          pageId: igAccount.pageId || null,
           errorCode: metaErr?.code,
           statusCode: dmErr.response?.status,
           responseBody: dmErr.response?.data,

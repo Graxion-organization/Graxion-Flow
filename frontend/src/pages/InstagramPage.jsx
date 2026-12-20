@@ -191,7 +191,15 @@ export default function InstagramPage() {
     setAutoConnecting(true);
     try {
       const res = await instagramAPI.autoConnect({ accessToken });
-      toast.success(res.data.message || 'Instagram accounts connected!');
+      const missingPermissions = res.data?.data?.missingPermissions || [];
+      if (missingPermissions.length > 0) {
+        toast.error(
+          `Connected, but missing Meta permission(s): ${missingPermissions.join(', ')}. Reconnect and allow all messaging permissions to send Auto-DM private replies.`,
+          { duration: 7000 }
+        );
+      } else {
+        toast.success(res.data.message || 'Instagram accounts connected!');
+      }
       setAccounts((prev) => {
         const newAccounts = [...prev];
         res.data.data.accounts.forEach((acc) => {
@@ -221,7 +229,11 @@ export default function InstagramPage() {
         if (response.authResponse?.accessToken) handleAutoConnect(response.authResponse.accessToken);
         else toast.error('Facebook login cancelled.');
       },
-      { scope: 'instagram_basic,pages_show_list,instagram_manage_messages,instagram_manage_comments,pages_manage_metadata,pages_read_engagement,instagram_content_publish,pages_manage_posts', return_scopes: true }
+      {
+        scope: 'instagram_basic,pages_show_list,instagram_manage_messages,instagram_manage_comments,pages_manage_metadata,pages_read_engagement,pages_messaging,instagram_content_publish,pages_manage_posts',
+        auth_type: 'rerequest',
+        return_scopes: true,
+      }
     );
   };
 

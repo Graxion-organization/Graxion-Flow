@@ -547,13 +547,15 @@ exports.retryLog = async (req, res, next) => {
       logDoc.dmStatus = 'failed';
       logDoc.processingLockAt = null;
       const metaErr = dmErr.response?.data?.error;
-      logDoc.reason = metaErr?.message || dmErr.message || 'Meta API failed to send DM';
+      logDoc.reason = InstagramService.formatPrivateReplyError(dmErr, igAccount.authMethod);
       logger.error(`[retryLog] Failed private reply for comment ${logDoc.commentId}: ${logDoc.reason}`, {
         service: 'instagram',
         provider: 'meta',
         stage: 'retry_comment_dm',
         workspaceId: req.organization._id,
         userId: req.user?._id,
+        authMethod: igAccount.authMethod || 'facebook_page',
+        pageId: igAccount.pageId || null,
         errorCode: metaErr?.code,
         statusCode: dmErr.response?.status,
         responseBody: dmErr.response?.data,

@@ -31,6 +31,7 @@ async function upsertFacebookPageInstagramAccount({
   pageName,
   fbPagePictureUrl,
   pageAccessToken,
+  grantedScopes = [],
 }) {
   let existing = await InstagramAccount.findOne({
     $or: [
@@ -73,7 +74,7 @@ async function upsertFacebookPageInstagramAccount({
     ...(fbPagePictureUrl !== undefined && { fbPagePictureUrl }),
     pageAccessToken,
     instagramAccessToken: undefined,
-    grantedScopes: [],
+    grantedScopes: Array.isArray(grantedScopes) ? grantedScopes : [],
     tokenExpiry: null,
     tokenRefreshedAt: null,
     lastValidatedAt: new Date(),
@@ -198,6 +199,36 @@ exports.autoConnect = async (req, res, next) => {
       return next(new AppError('No Facebook Pages found for this account. Ensure you selected a Facebook Page linked to your Instagram account in the popup, and that your token has business_management permissions if the page is in a Business Manager.', 404));
     }
 
+    // Best-effort check of granted permissions so missing messaging scopes are caught immediately
+    let grantedScopes = [];
+    let missingPermissions = [];
+    try {
+      const permRes = await axios.get(`https://graph.facebook.com/${apiVersion}/me/permissions`, {
+        params: { access_token: finalUserToken },
+        timeout: 15000,
+      });
+      const permRows = Array.isArray(permRes.data?.data) ? permRes.data.data : [];
+      grantedScopes = permRows
+        .filter((row) => row.status === 'granted' && row.permission)
+        .map((row) => row.permission);
+      if (grantedScopes.length > 0) {
+        const requiredForPrivateReply = ['pages_messaging', 'instagram_manage_messages'];
+        missingPermissions = requiredForPrivateReply.filter((scope) => !grantedScopes.includes(scope));
+        if (missingPermissions.length > 0) {
+          logger.warn(`[InstagramAutoConnect] Connected token is missing required permission(s): ${missingPermissions.join(', ')}`, {
+            service: 'instagram',
+            provider: 'meta',
+            stage: 'auto_connect_permissions',
+            workspaceId: req.organization._id,
+            userId: req.user?._id,
+            missingPermissions,
+          });
+        }
+      }
+    } catch (permErr) {
+      logger.warn(`[InstagramAutoConnect] Could not verify /me/permissions: ${permErr.response?.data?.error?.message || permErr.message}`);
+    }
+
     const connectedAccounts = [];
 
     // 2. For each page, check for Instagram Business Account
@@ -246,6 +277,7 @@ exports.autoConnect = async (req, res, next) => {
             pageName: page.name || 'Facebook Page',
             fbPagePictureUrl,
             pageAccessToken: page.access_token,
+            grantedScopes,
           });
           
           connectedAccounts.push(account);
@@ -279,8 +311,11 @@ exports.autoConnect = async (req, res, next) => {
 
     res.status(200).json({
       status: 'success',
-      message: `Successfully connected ${connectedAccounts.length} Instagram account(s).`,
-      data: { accounts: cleanAccounts },
+      message:
+        missingPermissions.length > 0
+          ? `Connected ${connectedAccounts.length} Instagram account(s), but missing permission(s): ${missingPermissions.join(', ')}. Reconnect and grant all messaging permissions for Auto-DM private replies.`
+          : `Successfully connected ${connectedAccounts.length} Instagram account(s).`,
+      data: { accounts: cleanAccounts, missingPermissions, grantedScopes },
     });
   } catch (err) {
     next(err);

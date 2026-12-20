@@ -307,6 +307,24 @@ class InstagramService {
     return chunks;
   }
 
+  /**
+   * Format a Meta private-reply error with an actionable hint for common permission errors
+   * while preserving raw Meta error details in structured logs.
+   */
+  static formatPrivateReplyError(error, authMethod = 'facebook_page') {
+    const metaErr = error?.response?.data?.error;
+    const code = Number(metaErr?.code);
+    const rawMsg = metaErr?.message || error?.message || 'Meta API failed to send DM';
+
+    if (code === 230 || /pages_messaging/i.test(rawMsg)) {
+      return authMethod === 'instagram_login'
+        ? `${rawMsg} — Reconnect this account via Instagram Login (or Facebook Page Login with pages_messaging enabled).`
+        : `${rawMsg} — Reconnect this Instagram account via Facebook Page Login to grant the pages_messaging permission (or connect directly with Instagram Login). Ensure pages_messaging is approved/enabled on your Meta App.`;
+    }
+
+    return rawMsg;
+  }
+
   async sendAction(igAccountId, recipientId, action = 'typing_on') {
     try {
       await axios.post(
@@ -464,8 +482,8 @@ class InstagramService {
         });
       }
 
-      // Only attempt compatible interactive fallback for payload/template-rejection errors (not auth/rate-limit)
-      const isAuthOrRateError = [190, 102, 104, 4, 17, 32, 613].includes(Number(primaryCode));
+      // Only attempt compatible interactive fallback for payload/template-rejection errors (not auth/permission/rate-limit)
+      const isAuthOrRateError = [190, 102, 104, 10, 200, 230, 4, 17, 32, 613].includes(Number(primaryCode));
       if (isAuthOrRateError) {
         throw primaryErr;
       }

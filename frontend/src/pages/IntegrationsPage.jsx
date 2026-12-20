@@ -62,6 +62,7 @@ const INTEGRATIONS_CONFIG = [
     permissions: [
       { name: 'instagram_basic', purpose: 'Reads basic account information and media.' },
       { name: 'instagram_manage_messages', purpose: 'Allows the system to send and receive Instagram DMs.' },
+      { name: 'pages_messaging', purpose: 'Required by Meta to send private replies and DMs via connected Facebook Pages.' },
       { name: 'instagram_manage_comments', purpose: 'Required to read and reply to Instagram post and Reel comments.' },
       { name: 'instagram_manage_insights', purpose: 'Used to track message and interaction analytics.' }
     ]
@@ -470,15 +471,27 @@ export default function IntegrationsPage() {
           toast.error('Facebook login for Instagram cancelled.');
         }
       },
-      { scope: 'instagram_basic,instagram_manage_messages,instagram_manage_comments,instagram_manage_insights,pages_show_list,pages_read_engagement,pages_manage_metadata,public_profile,business_management', return_scopes: true }
+      {
+        scope: 'instagram_basic,instagram_manage_messages,instagram_manage_comments,instagram_manage_insights,pages_show_list,pages_read_engagement,pages_manage_metadata,pages_messaging,public_profile,business_management',
+        auth_type: 'rerequest',
+        return_scopes: true,
+      }
     );
   };
 
   const handleInstagramAutoConnect = async (token) => {
     setIsSubmitting(true);
     try {
-      await instagramAPI.autoConnect({ accessToken: token });
-      toast.success('Instagram Account connected successfully!');
+      const res = await instagramAPI.autoConnect({ accessToken: token });
+      const missingPermissions = res.data?.data?.missingPermissions || [];
+      if (missingPermissions.length > 0) {
+        toast.error(
+          `Connected, but missing Meta permission(s): ${missingPermissions.join(', ')}. Reconnect and allow all messaging permissions to send Auto-DM private replies.`,
+          { duration: 7000 }
+        );
+      } else {
+        toast.success('Instagram Account connected successfully!');
+      }
       closeModal();
       loadData();
     } catch (err) {
