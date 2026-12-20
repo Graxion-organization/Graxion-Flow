@@ -20,11 +20,19 @@ const isValidObjectId = (id) => mongoose.Types.ObjectId.isValid(String(id || '')
 const escapeRegex = (str) => String(str || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 async function getOrCreateConfig(orgId) {
-  let config = await FormBotConfiguration.findOne({ organization: orgId });
-  if (!config) {
-    config = await FormBotConfiguration.create({ organization: orgId });
+  try {
+    return await FormBotConfiguration.findOneAndUpdate(
+      { organization: orgId },
+      { $setOnInsert: { organization: orgId } },
+      { new: true, upsert: true, setDefaultsOnInsert: true }
+    );
+  } catch (err) {
+    if (err && err.code === 11000) {
+      const existing = await FormBotConfiguration.findOne({ organization: orgId });
+      if (existing) return existing;
+    }
+    throw err;
   }
-  return config;
 }
 
 exports.getMeta = async (req, res) => {
