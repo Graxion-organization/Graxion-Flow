@@ -656,22 +656,55 @@ class WhatsAppService {
                 contacts[i] ||
                 contacts[0];
 
+              const originalType = message.type || 'unknown';
+              const supportedTypes = new Set([
+                'text',
+                'image',
+                'audio',
+                'video',
+                'document',
+                'sticker',
+                'location',
+                'contacts',
+                'interactive',
+                'button',
+                'reaction',
+              ]);
+              const normalizedType = supportedTypes.has(originalType)
+                ? originalType
+                : originalType === 'unsupported' || originalType === 'system' || originalType === 'order'
+                  ? originalType
+                  : 'unknown';
+
               let text = '';
               let buttonReply = null;
               let listReply = null;
+              let nfmReply = null;
+              let templateButton = null;
+              let unsupportedErrors = null;
+              let systemInfo = null;
+              let orderInfo = null;
 
               const caption =
                 message.image?.caption ||
                 message.video?.caption ||
                 message.document?.caption ||
                 '';
-              const mimeType =
-                message.image?.mime_type ||
-                message.audio?.mime_type ||
-                message.video?.mime_type ||
-                message.document?.mime_type ||
-                message.sticker?.mime_type ||
-                null;
+              const mediaObject =
+                message.type === 'image'
+                  ? message.image
+                  : message.type === 'audio'
+                    ? message.audio
+                    : message.type === 'video'
+                      ? message.video
+                      : message.type === 'document'
+                        ? message.document
+                        : message.type === 'sticker'
+                          ? message.sticker
+                          : null;
+              const mimeType = mediaObject?.mime_type || null;
+              const mediaSha256 = mediaObject?.sha256 || null;
+              const mediaId = mediaObject?.id || null;
               const filename = message.document?.filename || null;
               const isVoice = message.type === 'audio' ? Boolean(message.audio?.voice) : false;
               const isAnimated =
@@ -689,34 +722,107 @@ class WhatsAppService {
                 text = caption;
               } else if (message.type === 'reaction' && message.reaction) {
                 text = message.reaction.emoji ? `Reacted ${message.reaction.emoji}` : '[Reaction removed]';
+              } else if (message.type === 'button' && message.button) {
+                templateButton = {
+                  text: message.button.text || '',
+                  payload: message.button.payload || '',
+                };
+                text = templateButton.text || templateButton.payload || '[Button reply]';
               } else if (message.type === 'interactive' && message.interactive) {
                 if (message.interactive.type === 'button_reply' && message.interactive.button_reply) {
                   buttonReply = message.interactive.button_reply;
-                  text = buttonReply.title || '';
+                  text = buttonReply.title || buttonReply.id || '[Button reply]';
                 } else if (message.interactive.type === 'list_reply' && message.interactive.list_reply) {
                   listReply = message.interactive.list_reply;
-                  text = listReply.title || '';
+                  text = listReply.title || listReply.id || '[List reply]';
+                } else if (message.interactive.type === 'nfm_reply' && message.interactive.nfm_reply) {
+                  nfmReply = message.interactive.nfm_reply;
+                  text = nfmReply.body || '[WhatsApp Flow response]';
+                } else {
+                  text = `[Interactive message: ${message.interactive.type || 'unknown'}]`;
                 }
+              } else if (message.type === 'location' && message.location) {
+                text = message.location.name
+                  ? `[Location: ${message.location.name}]`
+                  : `[Location: ${message.location.latitude}, ${message.location.longitude}]`;
+              } else if (message.type === 'contacts' && Array.isArray(message.contacts)) {
+                const primaryName =
+                  message.contacts[0]?.name?.formatted_name ||
+                  message.contacts[0]?.name?.first_name;
+                text = primaryName ? `[Contact: ${primaryName}]` : '[Contact shared]';
+              } else if (message.type === 'unsupported') {
+                unsupportedErrors = Array.isArray(message.errors)
+                  ? message.errors.map((e) => ({
+                      code: e?.code ?? null,
+                      title: e?.title || null,
+                      message: e?.message || null,
+                      details: e?.error_data?.details || null,
+                    }))
+                  : [];
+                const firstErr = unsupportedErrors[0];
+                const reasonText =
+                  firstErr?.title || firstErr?.details || firstErr?.message || 'Unsupported by WhatsApp Cloud API';
+                text = `[Unsupported WhatsApp message: ${reasonText}]`;
+              } else if (message.type === 'system' && message.system) {
+                systemInfo = {
+                  type: message.system.type || null,
+                  body: message.system.body || null,
+                  newWaId: message.system.new_wa_id || message.system.wa_id || null,
+                };
+                text = systemInfo.body || `[System message: ${systemInfo.type || 'update'}]`;
+              } else if (message.type === 'order' && message.order) {
+                orderInfo = message.order;
+                const itemCount = Array.isArray(message.order.product_items)
+                  ? message.order.product_items.length
+                  : 0;
+                text = message.order.text || `[Order received: ${itemCount} item(s)]`;
+              } else {
+                text = `[Unsupported message type: ${originalType}]`;
               }
 
-              logger.info(`[WhatsApp Webhook] Parsed incoming message ${message.id} (${message.type}) from ${message.from} on phoneId: ${phoneNumId}`);
+              const isSupported = supportedTypes.has(originalType);
+              const requiresAI =
+                isSupported &&
+                originalType !== 'reaction';
+              const webhookId = entry?.id && message.id ? `${entry.id}:${message.id}` : message.id || null;
+
+              logger.info(
+                `[WhatsApp Webhook] Parsed incoming message ${message.id} (${originalType}) on phoneId: ${phoneNumId}`,
+                {
+                  service: 'whatsapp',
+                  provider: 'meta',
+                  webhookId,
+                  messageId: message.id,
+                  messageType: normalizedType,
+                  originalType,
+                  phoneNumberId: phoneNumId,
+                  isSupported,
+                  errorCode: unsupportedErrors?.[0]?.code || undefined,
+                }
+              );
 
               events.push({
                 isStatusUpdate: false,
+                webhookId,
                 phoneNumberId: phoneNumId,
                 from: message.from,
                 customerName: matchedContact?.profile?.name || 'Unknown',
                 messageId: message.id,
                 replyToMessageId,
                 timestamp: message.timestamp,
-                type: message.type,
+                type: normalizedType,
+                originalType,
+                isSupported,
+                requiresAI,
                 text,
                 caption,
                 mimeType,
+                mediaSha256,
                 filename,
                 isVoice,
                 isAnimated,
                 isGif,
+                mediaId,
                 audioId: message.type === 'audio' ? message.audio?.id : null,
                 imageId: message.type === 'image' ? message.image?.id : null,
                 documentId: message.type === 'document' ? message.document?.id : null,
@@ -727,6 +833,32 @@ class WhatsAppService {
                 contacts: message.type === 'contacts' ? message.contacts : null,
                 buttonReply,
                 listReply,
+                nfmReply,
+                templateButton,
+                unsupportedErrors,
+                systemInfo,
+                orderInfo,
+                normalized: {
+                  type: normalizedType,
+                  originalType,
+                  text,
+                  mediaId,
+                  mimeType,
+                  sha256: mediaSha256,
+                  filename,
+                  caption,
+                  isSupported,
+                  requiresAI,
+                  errors: unsupportedErrors,
+                  metadata: {
+                    isVoice,
+                    isAnimated,
+                    isGif,
+                    replyToMessageId,
+                    interactiveType: message.interactive?.type || null,
+                    webhookId,
+                  },
+                },
               });
             }
           }

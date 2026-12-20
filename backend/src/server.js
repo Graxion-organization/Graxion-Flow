@@ -330,13 +330,16 @@ app.all('*', (req, res, next) => {
 // ─── Global Error Handler ─────────────────────────────────
 app.use(errorHandler);
 
-const { initSocket } = require('./utils/socket');
+const { initSocket, closeSocket } = require('./utils/socket');
 const { startSocialPostScheduler } = require('./services/socialPostScheduler');
 const { startDeletionScheduler } = require('./services/dataDeletionService');
 const { startInstagramWorker } = require('./jobs/instagramWorker');
 const { startCommentDmLiveEngine } = require('./services/commentDmEngine');
-require('./workers/instagramWebhookWorker');
-require('./queues/webhookQueue');
+const { instagramWebhookWorker, stopInstagramSweeper } = require('./workers/instagramWebhookWorker');
+const { instagramWebhookQueue } = require('./queues/instagramQueue');
+const { closeWebhookQueue } = require('./queues/webhookQueue');
+const mongoose = require('mongoose');
+const { redis, isRedisStub } = require('./config/redis');
 // ─── Start Server ─────────────────────────────────────────
 const PORT = process.env.PORT || 5000;
 const server = app.listen(PORT, () => {
@@ -363,9 +366,10 @@ startInstagramWorker();
 startCommentDmLiveEngine();
 
 // Initialize BullMQ broadcast worker in inline mode (for single-process hosts like Render)
+let inlineBroadcastModule = null;
 if (process.env.DISABLE_INLINE_WORKERS !== 'true') {
   try {
-    require('./workers/broadcastWorker');
+    inlineBroadcastModule = require('./workers/broadcastWorker');
     logger.info('BullMQ broadcast worker initialized in inline mode');
   } catch (err) {
     logger.error('Failed to initialize inline broadcast worker:', err.message);
@@ -379,6 +383,101 @@ startAutoScheduler();
 // Zoom Headless Bot Worker removed during Phase 13 cleanup
 // require('../workers/zoom-bot/index.js');
 
+const getMemorySnapshot = () => {
+  const mem = process.memoryUsage();
+  return {
+    rssMB: Math.round((mem.rss / 1024 / 1024) * 10) / 10,
+    heapUsedMB: Math.round((mem.heapUsed / 1024 / 1024) * 10) / 10,
+    heapTotalMB: Math.round((mem.heapTotal / 1024 / 1024) * 10) / 10,
+    uptimeSeconds: Math.round(process.uptime()),
+  };
+};
+
+let isShuttingDown = false;
+const SHUTDOWN_TIMEOUT_MS = Number(process.env.SHUTDOWN_TIMEOUT_MS) || 15000;
+
+async function gracefulShutdown(signal) {
+  if (isShuttingDown) return;
+  isShuttingDown = true;
+
+  logger.info(`[SHUTDOWN] ${signal} received. Starting graceful shutdown...`, {
+    service: 'server',
+    stage: 'graceful_shutdown_start',
+    signal,
+    ...getMemorySnapshot(),
+  });
+
+  const forceExitTimer = setTimeout(() => {
+    logger.warn(`[SHUTDOWN] Forced exit after ${SHUTDOWN_TIMEOUT_MS}ms timeout.`, {
+      service: 'server',
+      stage: 'graceful_shutdown_timeout',
+      signal,
+    });
+    process.exit(1);
+  }, SHUTDOWN_TIMEOUT_MS);
+  if (typeof forceExitTimer.unref === 'function') forceExitTimer.unref();
+
+  try {
+    // 1. Stop accepting new HTTP connections
+    await new Promise((resolve) => {
+      server.close(() => {
+        logger.info('[SHUTDOWN] HTTP server closed.');
+        resolve();
+      });
+    });
+
+    // 2. Stop background sweeper timers
+    if (typeof stopInstagramSweeper === 'function') {
+      stopInstagramSweeper();
+    }
+
+    // 3. Close BullMQ workers so active jobs finish cleanly before closing DB/Redis
+    await Promise.allSettled([
+      typeof closeWebhookQueue === 'function' ? closeWebhookQueue() : Promise.resolve(),
+      instagramWebhookWorker?.close?.(),
+      instagramWebhookQueue?.close?.(),
+      inlineBroadcastModule?.broadcastWorker?.close?.(),
+      inlineBroadcastModule?.broadcastQueue?.close?.(),
+    ]);
+    logger.info('[SHUTDOWN] BullMQ workers and queues closed.');
+
+    // 4. Close Socket.IO server
+    await closeSocket();
+    logger.info('[SHUTDOWN] Socket.IO server closed.');
+
+    // 5. Close Redis connection
+    if (!isRedisStub && redis && typeof redis.quit === 'function') {
+      await Promise.race([
+        redis.quit().catch(() => {}),
+        new Promise((resolve) => setTimeout(resolve, 3000)),
+      ]);
+      logger.info('[SHUTDOWN] Redis connection closed.');
+    }
+
+    // 6. Close MongoDB connection
+    if (mongoose.connection && mongoose.connection.readyState !== 0) {
+      await mongoose.connection.close(false);
+      logger.info('[SHUTDOWN] MongoDB connection closed.');
+    }
+
+    clearTimeout(forceExitTimer);
+    logger.info('[SHUTDOWN] Graceful shutdown completed cleanly.', {
+      service: 'server',
+      stage: 'graceful_shutdown_complete',
+      signal,
+    });
+    process.exit(0);
+  } catch (err) {
+    clearTimeout(forceExitTimer);
+    logger.error(`[SHUTDOWN] Error during graceful shutdown: ${err.message}`, {
+      service: 'server',
+      stage: 'graceful_shutdown_error',
+      signal,
+    });
+    process.exit(1);
+  }
+}
+
 process.on('unhandledRejection', (err) => {
   logger.error('UNHANDLED REJECTION! 💥', err);
   // Do NOT exit the process for a single unhandled promise. A crash here would
@@ -388,12 +487,10 @@ process.on('unhandledRejection', (err) => {
 
 process.on('uncaughtException', (err) => {
   logger.error('UNCAUGHT EXCEPTION! 💥 Shutting down...', err);
-  process.exit(1);
+  gracefulShutdown('uncaughtException');
 });
 
-process.on('SIGTERM', () => {
-  logger.info('SIGTERM received. Shutting down gracefully...');
-  server.close(() => logger.info('Process terminated.'));
-});
+process.on('SIGTERM', () => gracefulShutdown('SIGTERM'));
+process.on('SIGINT', () => gracefulShutdown('SIGINT'));
 
 module.exports = app;

@@ -26,7 +26,7 @@ const messageSchema = new mongoose.Schema({
   },
   type: {
     type: String,
-    enum: ['text', 'image', 'audio', 'document', 'location', 'interactive', 'button', 'list', 'template', 'video', 'sticker', 'reaction', 'contacts'],
+    enum: ['text', 'image', 'audio', 'document', 'location', 'interactive', 'button', 'list', 'template', 'video', 'sticker', 'reaction', 'contacts', 'unsupported', 'unknown', 'system', 'order'],
     default: 'text',
   },
   status: {

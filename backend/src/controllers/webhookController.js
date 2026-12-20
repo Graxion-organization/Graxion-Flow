@@ -372,7 +372,7 @@ async function processSingleWebhookEvent(parsed, options = {}) {
     return;
   }
 
-  // 4. Validate Allowed Message Types
+  // 4. Classify Supported vs Gracefully Handled Types (never discard valid Meta events)
   const allowedTypes = [
     'text',
     'audio',
@@ -384,13 +384,19 @@ async function processSingleWebhookEvent(parsed, options = {}) {
     'location',
     'contacts',
     'interactive',
+    'button',
   ];
-  if (!allowedTypes.includes(parsed.type)) {
-    logger.info(`[WEBHOOK_REJECTED] Unsupported message type: ${parsed.type}`, { reason: 'UNSUPPORTED_TYPE' });
-    return;
-  }
+  const nonAiPreservedTypes = ['unsupported', 'system', 'order', 'unknown'];
+  const isKnownType = allowedTypes.includes(parsed.type);
+  const effectiveType = isKnownType
+    ? parsed.type
+    : nonAiPreservedTypes.includes(parsed.type)
+      ? parsed.type
+      : 'unknown';
+  const isUnsupportedIncoming = !isKnownType;
 
   const {
+    webhookId,
     phoneNumberId,
     from,
     customerName,
@@ -399,12 +405,12 @@ async function processSingleWebhookEvent(parsed, options = {}) {
     text,
     caption,
     mimeType,
+    mediaSha256,
     filename,
     isVoice,
     isAnimated,
     isGif,
     timestamp,
-    type,
     audioId,
     imageId,
     documentId,
@@ -415,7 +421,32 @@ async function processSingleWebhookEvent(parsed, options = {}) {
     contacts,
     buttonReply,
     listReply,
+    nfmReply,
+    templateButton,
+    unsupportedErrors,
+    systemInfo,
+    orderInfo,
+    originalType,
   } = parsed;
+  const type = effectiveType;
+  const eventLogMeta = {
+    service: 'webhookController',
+    provider: 'whatsapp',
+    webhookId: webhookId || messageId || null,
+    messageId: messageId || null,
+    messageType: type,
+    originalType: originalType || parsed.type || 'unknown',
+    phoneNumberId: phoneNumberId || null,
+  };
+
+  if (isUnsupportedIncoming) {
+    logger.info(`[WEBHOOK_UNSUPPORTED_PRESERVED] Preserving non-standard WhatsApp message type in inbox: ${originalType || parsed.type}`, {
+      ...eventLogMeta,
+      processingStatus: 'skipped',
+      rejectionReason: 'UNSUPPORTED_TYPE',
+      errorCode: unsupportedErrors?.[0]?.code || undefined,
+    });
+  }
 
   let conversation = null;
   let waAccount = null;
@@ -423,13 +454,13 @@ async function processSingleWebhookEvent(parsed, options = {}) {
 
   // 5. In-memory and Database Deduplication (with incomplete AI retry resumption)
   if (isCompletedInMemory(messageId)) {
-    logger.info('[DEDUPLICATION_MEMORY_HIT] Message is already in memory cache. Skipping.', { messageId });
-    return;
+    logger.info('[DEDUPLICATION_MEMORY_HIT] Message is already in memory cache. Skipping.', { ...eventLogMeta, processingStatus: 'duplicate' });
+    return { outcome: 'duplicate', messageId, messageType: type };
   }
 
   if (messageId && inFlightMessageIds.has(messageId)) {
-    logger.info('[DEDUPLICATION_IN_FLIGHT] Message is currently being processed. Skipping concurrent duplicate.', { messageId });
-    return;
+    logger.info('[DEDUPLICATION_IN_FLIGHT] Message is currently being processed. Skipping concurrent duplicate.', { ...eventLogMeta, processingStatus: 'in_flight' });
+    return { outcome: 'duplicate', messageId, messageType: type };
   }
 
   if (messageId) {
@@ -446,8 +477,8 @@ async function processSingleWebhookEvent(parsed, options = {}) {
 
       if (!isIncomplete) {
         markMessageCompleted(messageId);
-        logger.info('[DEDUPLICATION_DB_HIT] Message already exists in Message collection. Skipping.', { messageId });
-        return;
+        logger.info('[DEDUPLICATION_DB_HIT] Message already exists in Message collection. Skipping.', { ...eventLogMeta, processingStatus: 'duplicate' });
+        return { outcome: 'duplicate', messageId, messageType: type };
       }
 
       persistedCustomerMessage = existingMessage;
@@ -478,10 +509,12 @@ async function processSingleWebhookEvent(parsed, options = {}) {
 
     if (!waAccount) {
       logger.warn(`[ACCOUNT_NOT_FOUND] No active WhatsApp account found for phoneNumberId: ${phoneNumberId}`, {
+        ...eventLogMeta,
+        processingStatus: 'failed',
+        rejectionReason: 'ACCOUNT_NOT_FOUND',
         reason: 'ACCOUNT_NOT_FOUND',
-        phoneNumberId
       });
-      return;
+      return { outcome: 'failed', reason: 'ACCOUNT_NOT_FOUND', messageId, messageType: type };
     }
 
     // Legacy accounts may also be missing `user`, which is required by the
@@ -509,11 +542,13 @@ async function processSingleWebhookEvent(parsed, options = {}) {
 
     if (!waAccount.user) {
       logger.error('[ACCOUNT_MISSING_OWNER] WhatsApp account has no user/owner; cannot persist conversation', {
+        ...eventLogMeta,
         accountId: waAccount._id,
-        phoneNumberId,
+        processingStatus: 'failed',
+        rejectionReason: 'ACCOUNT_MISSING_OWNER',
         reason: 'ACCOUNT_MISSING_OWNER',
       });
-      return;
+      return { outcome: 'failed', reason: 'ACCOUNT_MISSING_OWNER', messageId, messageType: type };
     }
 
     // Legacy accounts created before multi-tenancy may be missing `organization`.
@@ -532,12 +567,14 @@ async function processSingleWebhookEvent(parsed, options = {}) {
 
     if (!waAccount.organization) {
       logger.error('[ACCOUNT_MISSING_ORGANIZATION] WhatsApp account has no organization; cannot persist conversation', {
+        ...eventLogMeta,
         accountId: waAccount._id,
         userId: waAccount.user,
-        phoneNumberId,
+        processingStatus: 'failed',
+        rejectionReason: 'ACCOUNT_MISSING_ORGANIZATION',
         reason: 'ACCOUNT_MISSING_ORGANIZATION'
       });
-      return;
+      return { outcome: 'failed', reason: 'ACCOUNT_MISSING_ORGANIZATION', messageId, messageType: type };
     }
 
     logger.info('[ACCOUNT_MATCHED] WhatsApp account matched successfully', {
@@ -588,26 +625,37 @@ async function processSingleWebhookEvent(parsed, options = {}) {
       });
     }
 
-    // 7. Parse Media & Content
+    // 7. Parse Media & Content (preserving media IDs, SHA-256, and type metadata)
     let mediaData = null;
-    if (type === 'audio' && audioId) mediaData = { type: 'audio', id: audioId, audioId, mimeType, isVoice: Boolean(isVoice), requiresProxy: true };
-    if (type === 'image' && imageId) mediaData = { type: 'image', id: imageId, imageId, mimeType, caption: caption || null, isGif: Boolean(isGif), requiresProxy: true };
-    if (type === 'document' && documentId) mediaData = { type: 'document', id: documentId, documentId, mimeType, filename: filename || null, caption: caption || null, requiresProxy: true };
-    if (type === 'video' && videoId) mediaData = { type: 'video', id: videoId, videoId, mimeType, caption: caption || null, isGif: Boolean(isGif), isAnimated: Boolean(isAnimated), requiresProxy: true };
-    if (type === 'sticker' && stickerId) mediaData = { type: 'sticker', id: stickerId, stickerId, mimeType: mimeType || 'image/webp', isAnimated: Boolean(isAnimated), requiresProxy: true };
+    if (type === 'audio' && audioId) mediaData = { type: 'audio', id: audioId, audioId, mimeType, sha256: mediaSha256 || null, isVoice: Boolean(isVoice), requiresProxy: true };
+    if (type === 'image' && imageId) mediaData = { type: 'image', id: imageId, imageId, mimeType, sha256: mediaSha256 || null, caption: caption || null, isGif: Boolean(isGif), requiresProxy: true };
+    if (type === 'document' && documentId) mediaData = { type: 'document', id: documentId, documentId, mimeType, sha256: mediaSha256 || null, filename: filename || null, caption: caption || null, requiresProxy: true };
+    if (type === 'video' && videoId) mediaData = { type: 'video', id: videoId, videoId, mimeType, sha256: mediaSha256 || null, caption: caption || null, isGif: Boolean(isGif), isAnimated: Boolean(isAnimated), requiresProxy: true };
+    if (type === 'sticker' && stickerId) mediaData = { type: 'sticker', id: stickerId, stickerId, mimeType: mimeType || 'image/webp', sha256: mediaSha256 || null, isAnimated: Boolean(isAnimated), requiresProxy: true };
     if (type === 'reaction' && reaction) mediaData = { type: 'reaction', reaction };
     if (type === 'location' && location) mediaData = { type: 'location', data: location, location };
     if (type === 'contacts' && contacts) mediaData = { type: 'contacts', contacts };
+    if (type === 'button' && templateButton) mediaData = { type: 'button', templateButton };
     if (type === 'interactive') {
-      if (buttonReply) mediaData = { type: 'interactive', buttonReply };
-      if (listReply) mediaData = { type: 'interactive', listReply };
+      if (buttonReply) mediaData = { type: 'interactive', interactiveType: 'button_reply', buttonReply };
+      if (listReply) mediaData = { type: 'interactive', interactiveType: 'list_reply', listReply };
+      if (nfmReply) mediaData = { type: 'interactive', interactiveType: 'nfm_reply', nfmReply };
+    }
+    if (isUnsupportedIncoming) {
+      mediaData = {
+        type,
+        originalType: originalType || parsed.type || 'unknown',
+        errors: unsupportedErrors || null,
+        systemInfo: systemInfo || null,
+        orderInfo: orderInfo || null,
+      };
     }
 
     let userMessageText = text;
     let isAudioRequest = false;
 
     if (type === 'audio' && audioId) {
-      logger.info(`[MEDIA_AUDIO_INCOMING] Audio message from ${from}. Downloading, persisting, and transcribing...`);
+      logger.info(`[MEDIA_AUDIO_INCOMING] Audio message received (${messageId}). Downloading, persisting, and transcribing...`, eventLogMeta);
       let transcribedText = '';
       mediaData = await persistIncomingWhatsAppMedia({
         waService,
@@ -619,7 +667,10 @@ async function processSingleWebhookEvent(parsed, options = {}) {
           try {
             transcribedText = await transcribeAudio(tempAudioPath);
             if (transcribedText) {
-              logger.info(`[AUDIO_TRANSCRIBED] Transcribed audio text: ${transcribedText}`);
+              logger.info('[AUDIO_TRANSCRIBED] Audio transcription completed', {
+                ...eventLogMeta,
+                transcriptLength: transcribedText.length,
+              });
             }
           } catch (sttError) {
             logger.error(`[AUDIO_TRANSCRIPTION_FAILED] Failed to transcribe incoming audio: ${sttError.message}`, {
@@ -634,6 +685,7 @@ async function processSingleWebhookEvent(parsed, options = {}) {
         },
       });
       mediaData.audioId = audioId;
+      if (mediaSha256) mediaData.sha256 = mediaSha256;
       if (transcribedText) {
         userMessageText = transcribedText;
         isAudioRequest = true;
@@ -650,6 +702,7 @@ async function processSingleWebhookEvent(parsed, options = {}) {
         isGif,
       });
       mediaData.imageId = imageId;
+      if (mediaSha256) mediaData.sha256 = mediaSha256;
       userMessageText = caption || text || (mediaData.isGif ? '[GIF received]' : '[Image received]');
     } else if (type === 'sticker' && stickerId) {
       mediaData = await persistIncomingWhatsAppMedia({
@@ -660,6 +713,7 @@ async function processSingleWebhookEvent(parsed, options = {}) {
         isAnimated,
       });
       mediaData.stickerId = stickerId;
+      if (mediaSha256) mediaData.sha256 = mediaSha256;
       userMessageText = isAnimated ? '[Animated sticker received]' : '[Sticker received]';
     } else if (type === 'video' && videoId) {
       mediaData = await persistIncomingWhatsAppMedia({
@@ -672,6 +726,7 @@ async function processSingleWebhookEvent(parsed, options = {}) {
         isGif,
       });
       mediaData.videoId = videoId;
+      if (mediaSha256) mediaData.sha256 = mediaSha256;
       userMessageText = caption || text || (mediaData.isGif ? '[GIF received]' : '[Video received]');
     } else if (type === 'document' && documentId) {
       mediaData = await persistIncomingWhatsAppMedia({
@@ -683,6 +738,7 @@ async function processSingleWebhookEvent(parsed, options = {}) {
         caption,
       });
       mediaData.documentId = documentId;
+      if (mediaSha256) mediaData.sha256 = mediaSha256;
       userMessageText = caption || text || (filename ? `[Document: ${filename}]` : '[Document received]');
     } else if (type === 'location' && location) {
       userMessageText = location.name
@@ -696,15 +752,24 @@ async function processSingleWebhookEvent(parsed, options = {}) {
     } else if (type === 'reaction' && reaction) {
       userMessageText = reaction.emoji ? `Reacted ${reaction.emoji}` : '[Reaction removed]';
       mediaData = { type: 'reaction', reaction };
+    } else if (type === 'button' && templateButton) {
+      userMessageText = templateButton.text || templateButton.payload || '[Button reply]';
     } else if (type === 'interactive' && buttonReply) {
-      userMessageText = buttonReply.title;
+      userMessageText = buttonReply.title || buttonReply.id || '[Button reply]';
     } else if (type === 'interactive' && listReply) {
-      userMessageText = listReply.title;
+      userMessageText = listReply.title || listReply.id || '[List reply]';
+    } else if (type === 'interactive' && nfmReply) {
+      userMessageText = nfmReply.body || '[WhatsApp Flow response]';
     }
 
     if (!userMessageText && !mediaData) {
-      logger.warn('[REJECTED_EMPTY_CONTENT] Message has no text and no media', { reason: 'EMPTY_CONTENT' });
-      return;
+      logger.warn('[REJECTED_EMPTY_CONTENT] Message has no text and no media', {
+        ...eventLogMeta,
+        processingStatus: 'skipped',
+        rejectionReason: 'EMPTY_CONTENT',
+        reason: 'EMPTY_CONTENT',
+      });
+      return { outcome: 'skipped', reason: 'EMPTY_CONTENT', messageId, messageType: type };
     }
     if (!userMessageText) userMessageText = `[${type} received]`;
 
@@ -819,6 +884,18 @@ async function processSingleWebhookEvent(parsed, options = {}) {
       }, waAccount.organization?.toString());
     }
 
+    // If the message type is unsupported/system/order/unknown, it is already
+    // safely persisted to the Inbox above — mark skipped so AI does not reply
+    // and recovery does not replay it forever.
+    if (isUnsupportedIncoming) {
+      await updateMessageProcessingState(persistedCustomerMessage, {
+        processingStatus: 'skipped',
+        processingError: `UNSUPPORTED_TYPE:${originalType || type}`,
+      });
+      markMessageCompleted(messageId);
+      return { outcome: 'skipped', reason: 'UNSUPPORTED_TYPE', persisted: true, messageId, messageType: type };
+    }
+
     // If the token cannot be decrypted/used, the customer message is already
     // safely in the inbox. Stop here so a human can reply after reconnecting
     // the number, and leave the row retryable for a later Meta redelivery.
@@ -827,19 +904,20 @@ async function processSingleWebhookEvent(parsed, options = {}) {
         processingStatus: 'failed',
         processingError: tokenError?.message || 'TOKEN_UNAVAILABLE',
       });
-      return;
+      return { outcome: 'persisted', reason: 'TOKEN_UNAVAILABLE', messageId, messageType: type };
     }
 
     // Recovery/replay mode: restore the customer message to the inbox without
     // generating (or sending) a late AI reply.
     if (options.skipAI) {
       logger.info('[WEBHOOK_REPLAY_PERSIST_ONLY] Customer message restored to inbox without AI reply', {
+        ...eventLogMeta,
         conversationId: conversation._id,
-        messageId,
+        processingStatus: 'skipped',
       });
       await updateMessageProcessingState(persistedCustomerMessage, { processingStatus: 'skipped' });
       markMessageCompleted(messageId);
-      return;
+      return { outcome: 'persisted', messageId, messageType: type };
     }
 
     // 12. TRAI DND Opt-Out Check
@@ -1370,6 +1448,16 @@ async function processSingleWebhookEvent(parsed, options = {}) {
 
 // Process payload from BullMQ Worker or direct queue fallback
 exports.processWebhookPayload = async (payload, options = {}) => {
+  const summary = {
+    total: 0,
+    persisted: 0,
+    skipped: 0,
+    duplicates: 0,
+    failed: 0,
+    unsupportedIds: [],
+    lastRejectionReason: null,
+  };
+
   try {
     let events = [];
     if (typeof WhatsAppService.parseWebhookEvents === 'function') {
@@ -1383,15 +1471,40 @@ exports.processWebhookPayload = async (payload, options = {}) => {
     }
 
     if (!events || events.length === 0) {
-      logger.warn('[WEBHOOK_REJECTED] Unparsed or invalid Meta payload format', { reason: 'UNPARSED_PAYLOAD' });
-      return;
+      logger.warn('[WEBHOOK_REJECTED] Unparsed or invalid Meta payload format', {
+        service: 'webhookController',
+        provider: 'whatsapp',
+        processingStatus: 'rejected',
+        rejectionReason: 'UNPARSED_PAYLOAD',
+        reason: 'UNPARSED_PAYLOAD',
+      });
+      summary.skipped = 1;
+      summary.lastRejectionReason = 'UNPARSED_PAYLOAD';
+      return summary;
     }
 
+    summary.total = events.length;
     let firstError = null;
     for (const event of events) {
       try {
-        await processSingleWebhookEvent(event, options);
+        const res = await processSingleWebhookEvent(event, options);
+        if (res?.outcome === 'duplicate') {
+          summary.duplicates += 1;
+        } else if (res?.outcome === 'skipped') {
+          summary.skipped += 1;
+          if (res.reason) summary.lastRejectionReason = res.reason;
+          if (res.reason === 'UNSUPPORTED_TYPE' && res.messageId && !res.persisted) {
+            summary.unsupportedIds.push(res.messageId);
+          }
+        } else if (res?.outcome === 'failed') {
+          summary.failed += 1;
+          if (res.reason) summary.lastRejectionReason = res.reason;
+        } else {
+          summary.persisted += 1;
+        }
       } catch (eventErr) {
+        summary.failed += 1;
+        summary.lastRejectionReason = eventErr.message;
         if (!firstError) firstError = eventErr;
       }
     }
@@ -1399,6 +1512,8 @@ exports.processWebhookPayload = async (payload, options = {}) => {
     if (firstError && options.throwOnError) {
       throw firstError;
     }
+
+    return summary;
   } catch (err) {
     logger.error('[WEBHOOK_PAYLOAD_PARSE_ERROR] Webhook payload processing error:', {
       service: 'webhookController',

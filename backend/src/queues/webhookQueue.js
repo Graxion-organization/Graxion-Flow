@@ -39,33 +39,51 @@ const { isRedisReady } = require('../config/redis');
  * If Redis is offline, disconnected, or queue times out, it FALLS BACK IMMEDIATELY
  * to async direct inline processing so that messages and AI replies are NEVER lost!
  */
+const extractWebhookMeta = (platform, payload) => {
+  const messageIds = [];
+  if (Array.isArray(payload?.entry)) {
+    for (const entry of payload.entry) {
+      for (const change of entry?.changes || []) {
+        for (const msg of change?.value?.messages || []) {
+          if (msg?.id) messageIds.push(msg.id);
+        }
+      }
+      for (const m of entry?.messaging || []) {
+        if (m?.message?.mid) messageIds.push(m.message.mid);
+      }
+    }
+  }
+  const uniqueMessageIds = [...new Set(messageIds)];
+  const rawMsgId =
+    (uniqueMessageIds.length > 0 ? uniqueMessageIds.join('_') : null) ||
+    payload?.message?.message_id ||
+    payload?.update_id ||
+    payload?.messageId;
+  const webhookId = rawMsgId
+    ? `${platform}-${rawMsgId}`
+    : `${platform}-${payload?.entry?.[0]?.id || 'evt'}-${Date.now()}`;
+  return { messageIds: uniqueMessageIds, webhookId };
+};
+
+const resolveTerminalStatus = (result) => {
+  if (!result) return { status: 'PROCESSED', rejectionReason: null };
+  if (result.total > 0 && result.persisted === 0 && result.duplicates === 0 && result.failed === 0 && result.skipped > 0) {
+    return { status: 'SKIPPED', rejectionReason: result.lastRejectionReason || 'SKIPPED' };
+  }
+  if (result.failed > 0 && result.persisted === 0 && result.duplicates === 0) {
+    return { status: 'FAILED', rejectionReason: result.lastRejectionReason || 'PROCESSING_FAILED' };
+  }
+  return { status: 'PROCESSED', rejectionReason: null };
+};
+
 const enqueueWebhook = async (platform, eventType, payload) => {
   let enqueued = false;
+  const { messageIds, webhookId } = extractWebhookMeta(platform, payload);
+  let webhookLogId = null;
 
   if (isRedisReady()) {
     try {
-      const msgIds = [];
-      if (Array.isArray(payload?.entry)) {
-        for (const entry of payload.entry) {
-          for (const change of entry?.changes || []) {
-            for (const msg of change?.value?.messages || []) {
-              if (msg?.id) msgIds.push(msg.id);
-            }
-          }
-          for (const m of entry?.messaging || []) {
-            if (m?.message?.mid) msgIds.push(m.message.mid);
-          }
-        }
-      }
-      const rawMsgId =
-        (msgIds.length > 0 ? msgIds.join('_') : null) ||
-        payload?.message?.message_id ||
-        payload?.update_id ||
-        payload?.messageId;
-
-      const deterministicJobId = rawMsgId
-        ? `${platform}-${rawMsgId}`
-        : `${platform}-${payload?.entry?.[0]?.id || 'evt'}-${Date.now()}`;
+      const deterministicJobId = webhookId;
 
       // If a previous job with this deterministic ID is stuck in 'failed' state,
       // remove it first so duplicate webhook delivery can re-enqueue and resume incomplete processing
@@ -77,10 +95,23 @@ const enqueueWebhook = async (platform, eventType, payload) => {
         }
       }
 
+      // Create WebhookLog first so worker can update the exact document by _id
+      const createdLog = await WebhookLog.create({
+        platform,
+        eventType,
+        webhookId,
+        messageIds,
+        payload,
+        status: 'PENDING',
+      }).catch(() => null);
+      webhookLogId = createdLog?._id ? String(createdLog._id) : null;
+
       const addPromise = webhookQueue.add(`${platform}-${eventType}`, {
         platform,
         eventType,
-        payload
+        payload,
+        webhookId,
+        webhookLogId,
       }, {
         jobId: deterministicJobId
       });
@@ -93,22 +124,22 @@ const enqueueWebhook = async (platform, eventType, payload) => {
       await Promise.race([addPromise, timeoutPromise]);
       enqueued = true;
 
-      // Log to DB (DB-011)
-      await WebhookLog.create({
-        platform,
-        eventType,
-        payload,
-        status: 'PENDING'
-      }).catch(() => {});
-
     } catch (err) {
-      logger.warn(`[BullMQ] Enqueue skipped/failed (${err.message}). Processing inline immediately.`);
+      logger.warn(`[BullMQ] Enqueue skipped/failed (${err.message}). Processing inline immediately.`, {
+        service: 'webhookQueue',
+        provider: platform,
+        webhookId,
+      });
     }
   }
 
   // Fallback to inline processing if queue wasn't used or failed
   if (!enqueued) {
-    logger.info(`[Webhook Inline] Processing ${platform} (${eventType}) directly inline`);
+    logger.info(`[Webhook Inline] Processing ${platform} (${eventType}) directly inline`, {
+      service: 'webhookQueue',
+      provider: platform,
+      webhookId,
+    });
     setImmediate(async () => {
       const maxAttempts = 3;
       for (let attempt = 1; attempt <= maxAttempts; attempt++) {
@@ -118,9 +149,10 @@ const enqueueWebhook = async (platform, eventType, payload) => {
             queueName: `${WEBHOOK_QUEUE_NAME}-inline`,
             retryAttempt: attempt
           };
+          let result = null;
           if (platform === 'whatsapp') {
             const waController = require('../controllers/webhookController');
-            await waController.processWebhookPayload(payload, opts);
+            result = await waController.processWebhookPayload(payload, opts);
           } else if (platform === 'instagram') {
             const igController = require('../controllers/instagramWebhookController');
             await igController.processWebhookPayload(payload, opts);
@@ -132,29 +164,52 @@ const enqueueWebhook = async (platform, eventType, payload) => {
             await tgController.processWebhookPayload(payload, opts);
           }
 
-          await WebhookLog.create({
-            platform,
-            eventType,
-            payload,
-            status: 'PROCESSED'
-          }).catch(() => {});
+          const { status, rejectionReason } = resolveTerminalStatus(result);
+          if (webhookLogId) {
+            await WebhookLog.updateOne(
+              { _id: webhookLogId },
+              { $set: { status, rejectionReason, processedAt: new Date(), error: null } }
+            ).catch(() => {});
+          } else {
+            await WebhookLog.create({
+              platform,
+              eventType,
+              webhookId,
+              messageIds,
+              payload,
+              status,
+              rejectionReason,
+              processedAt: new Date(),
+            }).catch(() => {});
+          }
           break;
         } catch (inlineErr) {
           logger.error(`[Webhook Inline Error] Attempt ${attempt}/${maxAttempts} failed for ${platform} webhook: ${inlineErr.message}`, {
             service: 'webhookQueue',
             provider: platform,
+            webhookId,
             queueName: `${WEBHOOK_QUEUE_NAME}-inline`,
             retryAttempt: attempt,
             stage: 'inline_webhook_worker'
           });
           if (attempt === maxAttempts) {
-            await WebhookLog.create({
-              platform,
-              eventType,
-              payload,
-              status: 'FAILED',
-              error: inlineErr.message
-            }).catch(() => {});
+            if (webhookLogId) {
+              await WebhookLog.updateOne(
+                { _id: webhookLogId },
+                { $set: { status: 'DEAD_LETTER', rejectionReason: 'MAX_INLINE_RETRIES_EXCEEDED', error: inlineErr.message } }
+              ).catch(() => {});
+            } else {
+              await WebhookLog.create({
+                platform,
+                eventType,
+                webhookId,
+                messageIds,
+                payload,
+                status: 'DEAD_LETTER',
+                rejectionReason: 'MAX_INLINE_RETRIES_EXCEEDED',
+                error: inlineErr.message
+              }).catch(() => {});
+            }
           } else {
             await new Promise((r) => setTimeout(r, attempt * 1000));
           }
@@ -166,10 +221,17 @@ const enqueueWebhook = async (platform, eventType, payload) => {
 
 // Initialize the worker that actually processes the webhooks
 const webhookWorker = new Worker(WEBHOOK_QUEUE_NAME, async (job) => {
-  const { platform, eventType, payload } = job.data;
+  const { platform, eventType, payload, webhookLogId, webhookId } = job.data;
   const retryAttempt = (job.attemptsMade || 0) + 1;
+  const maxAttempts = job.opts?.attempts || 3;
 
-  logger.info(`[BullMQ] Processing webhook for ${platform} (${eventType}) [Job: ${job.id}, Attempt: ${retryAttempt}]`);
+  logger.info(`[BullMQ] Processing webhook for ${platform} (${eventType}) [Job: ${job.id}, Attempt: ${retryAttempt}]`, {
+    service: 'webhookQueue',
+    provider: platform,
+    webhookId: webhookId || job.id,
+    jobId: job.id ? String(job.id) : undefined,
+    retryAttempt,
+  });
 
   try {
     const workerOptions = {
@@ -179,10 +241,11 @@ const webhookWorker = new Worker(WEBHOOK_QUEUE_NAME, async (job) => {
       retryAttempt
     };
 
+    let result = null;
     // Import controllers dynamically to avoid circular dependencies
     if (platform === 'whatsapp') {
       const waController = require('../controllers/webhookController');
-      await waController.processWebhookPayload(payload, workerOptions);
+      result = await waController.processWebhookPayload(payload, workerOptions);
     } else if (platform === 'instagram') {
       const igController = require('../controllers/instagramWebhookController');
       await igController.processWebhookPayload(payload, workerOptions);
@@ -194,26 +257,43 @@ const webhookWorker = new Worker(WEBHOOK_QUEUE_NAME, async (job) => {
       await tgController.processWebhookPayload(payload, workerOptions);
     }
 
-    // Mark as processed in DB
+    const { status, rejectionReason } = resolveTerminalStatus(result);
+    const filter = webhookLogId
+      ? { _id: webhookLogId }
+      : { platform, eventType, 'payload.entry': payload.entry };
+
     await WebhookLog.updateOne(
-      { platform, eventType, 'payload.entry': payload.entry },
-      { $set: { status: 'PROCESSED', processedAt: new Date() } }
+      filter,
+      { $set: { status, rejectionReason, processedAt: new Date(), error: null } }
     ).catch(() => {});
 
   } catch (err) {
+    const isFinalAttempt = retryAttempt >= maxAttempts;
     logger.error(`[BullMQ] Webhook processing failed for ${platform}: ${err.message}`, {
       service: 'webhookQueue',
       provider: platform,
+      webhookId: webhookId || job.id,
       queueName: WEBHOOK_QUEUE_NAME,
       jobId: job.id ? String(job.id) : undefined,
       retryAttempt,
+      status: isFinalAttempt ? 'DEAD_LETTER' : 'FAILED',
       stage: 'worker_processing',
       stack: err.stack
     });
 
+    const filter = webhookLogId
+      ? { _id: webhookLogId }
+      : { platform, eventType, 'payload.entry': payload.entry };
+
     await WebhookLog.updateOne(
-      { platform, eventType, 'payload.entry': payload.entry },
-      { $set: { status: 'FAILED', error: err.message } }
+      filter,
+      {
+        $set: {
+          status: isFinalAttempt ? 'DEAD_LETTER' : 'FAILED',
+          rejectionReason: isFinalAttempt ? 'MAX_QUEUE_RETRIES_EXCEEDED' : 'WORKER_ERROR',
+          error: err.message,
+        },
+      }
     ).catch(() => {});
     throw err; // Trigger BullMQ retry
   }
@@ -244,8 +324,16 @@ webhookWorker.on('error', (err) => {
   });
 });
 
+const closeWebhookQueue = async () => {
+  await Promise.allSettled([
+    webhookWorker.close(),
+    webhookQueue.close(),
+  ]);
+};
+
 module.exports = {
   webhookQueue,
   webhookWorker,
-  enqueueWebhook
+  enqueueWebhook,
+  closeWebhookQueue,
 };

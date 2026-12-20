@@ -268,5 +268,6 @@ broadcastWorker.on('error', (err) => {
 
 module.exports = {
   broadcastQueue,
+  broadcastWorker,
   enqueueBroadcast,
 };

@@ -26,4 +26,4 @@ RUN if [ -f package-lock.json ]; then \
 
 COPY . .
 EXPOSE 5000
-CMD ["npm", "start"]
+CMD ["node", "src/server.js"]

@@ -182,9 +182,24 @@ const emitNotification = (userId, { type, title, message, conversationId, platfo
   }
 };
 
+const closeSocket = () =>
+  new Promise((resolve) => {
+    if (!io) return resolve();
+    try {
+      io.close(() => {
+        io = null;
+        resolve();
+      });
+    } catch (_) {
+      io = null;
+      resolve();
+    }
+  });
+
 module.exports = {
   initSocket,
   getIO,
+  closeSocket,
   emitToUser,
   emitNotification,
 };

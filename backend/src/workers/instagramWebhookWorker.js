@@ -819,12 +819,19 @@ async function sweepStalledInstagramEvents() {
   }
 }
 
-setInterval(sweepStalledInstagramEvents, 2 * 60 * 1000);
+const instagramSweepInterval = setInterval(sweepStalledInstagramEvents, 2 * 60 * 1000);
+if (typeof instagramSweepInterval.unref === 'function') instagramSweepInterval.unref();
 // Run once shortly after boot so a restart immediately rescues stuck events.
 const instagramSweepStartupTimer = setTimeout(sweepStalledInstagramEvents, 30000);
 if (typeof instagramSweepStartupTimer.unref === 'function') instagramSweepStartupTimer.unref();
 
+const stopInstagramSweeper = () => {
+  clearInterval(instagramSweepInterval);
+  clearTimeout(instagramSweepStartupTimer);
+};
+
 module.exports = {
   instagramWebhookWorker,
-  processWebhookEvent
+  processWebhookEvent,
+  stopInstagramSweeper
 };
