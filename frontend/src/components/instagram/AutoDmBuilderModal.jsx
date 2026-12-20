@@ -1,4 +1,4 @@
-import React, { useMemo, useState, useEffect } from 'react';
+import React, { useMemo, useState, useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   Bot,
@@ -96,18 +96,21 @@ export default function AutoDmBuilderModal({
     [config?.buttons]
   );
 
+  const latestOpenValuesRef = useRef({ testRecipientId: '', firstButtonId: null });
+  latestOpenValuesRef.current = {
+    testRecipientId: config?.testRecipientId || '',
+    firstButtonId: buttons.length > 0 ? buttons[0].buttonId : null,
+  };
+
   // Sync preview recipient convenience field when modal opens
   useEffect(() => {
     if (isOpen) {
       setPreviewHistory([]);
       setTestResult(null);
       setShowTestPanel(false);
-      setTestRecipientId(config?.testRecipientId || '');
-      if (buttons.length > 0 && !expandedId) {
-        setExpandedId(buttons[0].buttonId);
-      }
+      setTestRecipientId(latestOpenValuesRef.current.testRecipientId);
+      setExpandedId((prev) => prev || latestOpenValuesRef.current.firstButtonId);
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen, targetMedia?.id]);
 
   const effectiveFormat = useMemo(() => {

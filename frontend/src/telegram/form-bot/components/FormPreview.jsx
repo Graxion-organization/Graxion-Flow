@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { RotateCcw, Send, ArrowLeft, Check, X } from 'lucide-react';
 import { validatePreviewResponse } from '../utils/fieldTypes';
 
@@ -16,7 +16,10 @@ export default function FormPreview({ form, onClose }) {
   const [errorMsg, setErrorMsg] = useState('');
   const [transcript, setTranscript] = useState([]);
 
-  const resetPreview = () => {
+  const welcomeMessage = form?.welcomeMessage || 'Welcome! Please answer the questions below.';
+  const formTitle = form?.title;
+
+  const resetPreview = useCallback(() => {
     setStepIndex(0);
     setPhase(fields.length > 0 ? 'collecting' : 'empty');
     setAnswers({});
@@ -26,15 +29,14 @@ export default function FormPreview({ form, onClose }) {
     setTranscript([
       {
         role: 'bot',
-        text: form?.welcomeMessage || 'Welcome! Please answer the questions below.',
+        text: welcomeMessage,
       },
     ]);
-  };
+  }, [fields.length, welcomeMessage]);
 
   useEffect(() => {
     resetPreview();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [form?.title, fields.length]);
+  }, [resetPreview, formTitle]);
 
   const currentField = fields[stepIndex] || null;
 
