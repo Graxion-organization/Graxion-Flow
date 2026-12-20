@@ -36,7 +36,8 @@ import {
   Shield,
   DollarSign,
   Search,
-  Server
+  Server,
+  Send
 } from "lucide-react";
 import { getSocket } from "../../utils/socket";
 import { useAuthStore, useNotificationStore, useOrganizationStore, useBrandingStore } from "../../store";
@@ -99,6 +100,7 @@ const SIDEBAR_GROUPS = [
     title: "Connections",
     items: [
       { to: "/app/integrations", icon: Smartphone, label: "Integrations", minRole: "admin" },
+      { to: "/app/telegram", icon: Send, label: "Telegram", minRole: "viewer" },
       { to: "/app/quality", icon: ShieldCheck, label: "Meta Quality", minRole: "admin" },
     ]
   },

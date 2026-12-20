@@ -57,6 +57,7 @@ const extractWebhookMeta = (platform, payload) => {
   const rawMsgId =
     (uniqueMessageIds.length > 0 ? uniqueMessageIds.join('_') : null) ||
     payload?.message?.message_id ||
+    payload?.callback_query?.id ||
     payload?.update_id ||
     payload?.messageId;
   const webhookId = rawMsgId

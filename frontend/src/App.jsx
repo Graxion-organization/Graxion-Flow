@@ -78,6 +78,7 @@ const ConversationsPage = lazyWithRetry(() => import("./pages/ConversationsPage"
 const BillingPage = lazyWithRetry(() => import("./pages/BillingPage"));
 const SettingsPage = lazyWithRetry(() => import("./pages/SettingsPage"));
 const TelegramPage = lazyWithRetry(() => import("./pages/TelegramPage"));
+const TelegramHubPage = lazyWithRetry(() => import("./telegram/TelegramHubPage"));
 const InstagramPage = lazyWithRetry(() => import("./pages/InstagramPage"));
 const IntegrationsPage = lazyWithRetry(() => import("./pages/IntegrationsPage"));
 const SocialPublishingPage = lazyWithRetry(() => import("./pages/SocialPublishingPage"));
@@ -342,6 +343,9 @@ export default function App() {
             <Route path="facebook" element={<FacebookAnalyticsPage />} />
             <Route path="whatsapp" element={<WhatsAppAnalyticsPage />} />
             <Route path="whatsapp-marketing" element={<WhatsAppMarketingSetup />} />
+            <Route path="telegram" element={<Navigate to="/app/telegram/bot-management" replace />} />
+            <Route path="telegram/bot-management" element={<TelegramHubPage />} />
+            <Route path="telegram/form-bot" element={<TelegramHubPage />} />
             
             <Route path="billing" element={<BillingPage />} />
             <Route path="partner-dashboard" element={<SalesPartnerDashboard />} />

@@ -58,6 +58,23 @@ exports.processWebhookPayload = async (payload) => {
 
   try {
     const botUsername = payload?.botUsername;
+
+    // Isolated Form Bot dispatcher: intercepts ONLY Form Bot callbacks, trigger commands,
+    // or active Form Bot sessions. All normal messages continue untouched below.
+    try {
+      const formBotWebhookHandler = require('../telegram/form-bot/handlers/formBotWebhookHandler');
+      const formBotResult = await formBotWebhookHandler.tryHandleUpdate(payload);
+      if (formBotResult?.handled) {
+        logger.info('[FORM_BOT_HANDLED] Telegram update handled by Form Bot module', {
+          botUsername,
+          duplicate: Boolean(formBotResult.duplicate),
+        });
+        return;
+      }
+    } catch (formBotErr) {
+      logger.error(`[FORM_BOT_DISPATCH_ERROR] Isolated Form Bot error (continuing normal bot flow): ${formBotErr.message}`);
+    }
+
     const parsed = TelegramService.parseWebhookMessage(payload);
     if (!parsed || (!parsed.text && !parsed.contact)) {
       logger.info('[TELEGRAM_WEBHOOK_IGNORED] Non-message or unsupported update type', { reason: 'UNSUPPORTED_TYPE' });

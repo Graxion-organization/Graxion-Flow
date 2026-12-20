@@ -221,6 +221,79 @@ module.exports = function(app) {
     });
   });
 
+  // Telegram Bot Management & Form Bot read endpoints for dev preview
+  app.get('/api/telegram/accounts', (req, res) => {
+    res.status(200).json({
+      status: 'success',
+      data: { accounts: [] }
+    });
+  });
+
+  app.get('/api/telegram/form-bot/overview', (req, res) => {
+    res.status(200).json({
+      status: 'success',
+      data: {
+        stats: {
+          totalForms: 0,
+          publishedForms: 0,
+          totalSubmissions: 0,
+          activeSessions: 0,
+          connectedBots: 0,
+          botEnabled: false,
+        }
+      }
+    });
+  });
+
+  app.get('/api/telegram/form-bot/bots', (req, res) => {
+    res.status(200).json({
+      status: 'success',
+      data: { bots: [] }
+    });
+  });
+
+  app.get('/api/telegram/form-bot/config', (req, res) => {
+    res.status(200).json({
+      status: 'success',
+      data: {
+        config: {
+          enabled: false,
+          telegramAccount: null,
+          entryCommand: '/forms',
+          defaultFormId: null,
+          welcomeMessage: 'Welcome! Please choose a form below to get started.',
+          cancelMessage: 'Form cancelled. Send your form command anytime to start again.',
+          restartMessage: 'Restarting the form from the first question.',
+          fallbackInvalidMessage: 'Please provide a valid response to continue.',
+          sessionTimeoutMinutes: 60,
+          allowMultipleSubmissions: true,
+          notifyChatId: '',
+        }
+      }
+    });
+  });
+
+  app.get('/api/telegram/form-bot/forms', (req, res) => {
+    res.status(200).json({
+      status: 'success',
+      data: { forms: [] }
+    });
+  });
+
+  app.get('/api/telegram/form-bot/submissions', (req, res) => {
+    res.status(200).json({
+      status: 'success',
+      data: { submissions: [], total: 0 }
+    });
+  });
+
+  app.get('/api/telegram/form-bot/logs', (req, res) => {
+    res.status(200).json({
+      status: 'success',
+      data: { logs: [] }
+    });
+  });
+
   // Catch-all for any other /api/* route: ALWAYS return JSON, NEVER index.html!
   app.use('/api', (req, res) => {
     res.status(200).json({

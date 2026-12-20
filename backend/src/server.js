@@ -25,6 +25,7 @@ const conversationRoutes = require('./routes/conversations');
 const billingRoutes = require('./routes/billing');
 const telegramRoutes = require('./routes/telegramRoutes');
 const telegramWebhookRoutes = require('./routes/telegramWebhookRoutes');
+const telegramFormBotRoutes = require('./telegram/form-bot/routes/formBotRoutes');
 const instagramRoutes = require('./routes/instagramRoutes');
 const instagramWebhookRoutes = require('./routes/instagramWebhookRoutes');
 const facebookRoutes = require('./routes/facebookRoutes');
@@ -265,6 +266,7 @@ app.use('/api/webhook', webhookIpLimiter, whatsappRoutes); // Universal alias fo
 app.use('/api/webhooks/whatsapp', webhookIpLimiter, whatsappRoutes); // Alias for common Meta callback typo
 app.use('/webhook', webhookIpLimiter, whatsappRoutes); // Universal alias for /webhook
 app.use('/api/telegram/webhook', webhookIpLimiter, telegramWebhookRoutes);
+app.use('/api/telegram/form-bot', telegramFormBotRoutes);
 app.use('/api/telegram', telegramRoutes);
 app.use('/api/instagram/webhook', webhookIpLimiter, instagramWebhookRoutes);
 app.use('/api/instagram', instagramRoutes);
