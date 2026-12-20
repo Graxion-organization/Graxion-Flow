@@ -386,31 +386,208 @@ class InstagramService {
     }
   }
 
-  async sendPrivateReply(commentId, text) {
+  /**
+   * Low-level official Meta Messaging API sender with strict delivery confirmation check.
+   */
+  async _postMessage(recipient, messagePayload, context = 'sendMessage') {
+    const endpointId = this.authMethod === 'instagram_login' ? 'me' : (this.pageId || 'me');
+    const url = `${this.baseUrl}/${endpointId}/messages`;
+
+    const response = await axios.post(
+      url,
+      {
+        ...(recipient?.id ? { messaging_type: 'RESPONSE' } : {}),
+        recipient,
+        message: messagePayload,
+      },
+      {
+        params: { access_token: this.accessToken },
+        timeout: 15000,
+      }
+    );
+
+    const { isMetaDeliveryConfirmed } = require('../utils/instagramDmHelper');
+    const confirmation = isMetaDeliveryConfirmed(response?.data);
+    if (!confirmation.confirmed) {
+      const err = new Error(`Meta did not confirm delivery for ${context} (missing message_id/recipient_id).`);
+      err.response = { status: response?.status, data: response?.data };
+      throw err;
+    }
+
+    return {
+      ...response.data,
+      message_id: confirmation.messageId || response.data.message_id,
+      recipient_id: confirmation.recipientId || response.data.recipient_id,
+      confirmed: true,
+    };
+  }
+
+  /**
+   * Send an official Meta interactive message (Button Template, Generic Template, or Quick Replies)
+   * to a DM recipient ({ id }) or private reply ({ comment_id }).
+   * Never simulates buttons using plain text URLs.
+   */
+  async sendInteractiveMessage(recipient, plan, options = {}) {
+    const {
+      allowFallbackToPlainText = false,
+      plainTextFallback = '',
+      onMetaFormatRejected = null,
+    } = options;
+
+    if (!plan || !plan.message) {
+      throw new Error('Interactive message payload cannot be empty');
+    }
+
+    // 1. Try primary official interactive format
     try {
-      const endpointId = this.authMethod === 'instagram_login' ? 'me' : (this.pageId || 'me');
-      const cleanText = String(text || '').trim().slice(0, 990);
+      const data = await this._postMessage(recipient, plan.message, `interactive:${plan.format}`);
+      return {
+        ...data,
+        deliveryFormat: plan.format,
+        fallbackUsed: false,
+      };
+    } catch (primaryErr) {
+      const primaryMetaErr = primaryErr.response?.data?.error;
+      const primaryCode = primaryMetaErr?.code;
+      const primaryMsg = primaryMetaErr?.message || primaryErr.message;
+
+      logger.warn(
+        `[InstagramService] Interactive format "${plan.format}" rejected by Meta (code=${primaryCode ?? 'none'}): ${primaryMsg}`
+      );
+      if (typeof onMetaFormatRejected === 'function') {
+        onMetaFormatRejected({
+          format: plan.format,
+          errorCode: primaryCode,
+          errorMessage: primaryMsg,
+          statusCode: primaryErr.response?.status,
+          responseBody: primaryErr.response?.data,
+        });
+      }
+
+      // Only attempt compatible interactive fallback for payload/template-rejection errors (not auth/rate-limit)
+      const isAuthOrRateError = [190, 102, 104, 4, 17, 32, 613].includes(Number(primaryCode));
+      if (isAuthOrRateError) {
+        throw primaryErr;
+      }
+
+      // 2. Try compatible official interactive fallback (e.g. button_template -> quick_reply)
+      if (plan.fallbackFormat && plan.fallbackMessage) {
+        try {
+          const fbData = await this._postMessage(
+            recipient,
+            plan.fallbackMessage,
+            `interactive_fallback:${plan.fallbackFormat}`
+          );
+          return {
+            ...fbData,
+            deliveryFormat: plan.fallbackFormat,
+            fallbackUsed: true,
+            fallbackReason: primaryMsg,
+          };
+        } catch (fbErr) {
+          const fbMetaErr = fbErr.response?.data?.error;
+          const fbMsg = fbMetaErr?.message || fbErr.message;
+          logger.warn(
+            `[InstagramService] Interactive fallback "${plan.fallbackFormat}" rejected by Meta (code=${fbMetaErr?.code ?? 'none'}): ${fbMsg}`
+          );
+          if (typeof onMetaFormatRejected === 'function') {
+            onMetaFormatRejected({
+              format: plan.fallbackFormat,
+              errorCode: fbMetaErr?.code,
+              errorMessage: fbMsg,
+              statusCode: fbErr.response?.status,
+              responseBody: fbErr.response?.data,
+            });
+          }
+
+          if (!allowFallbackToPlainText || !plainTextFallback) {
+            throw fbErr;
+          }
+        }
+      }
+
+      // 3. Last-resort initial message text fallback ONLY when explicitly requested
+      // (Never appends plain-text fake buttons.)
+      if (allowFallbackToPlainText && plainTextFallback) {
+        const cleanText = String(plainTextFallback).trim().slice(0, 990);
+        const textData = await this._postMessage(
+          recipient,
+          { text: cleanText },
+          'text_fallback'
+        );
+        return {
+          ...textData,
+          deliveryFormat: 'text_fallback',
+          fallbackUsed: true,
+          fallbackReason: primaryMsg,
+        };
+      }
+
+      throw primaryErr;
+    }
+  }
+
+  /**
+   * Send a private reply to an Instagram comment (supports plain text or official interactive plan).
+   */
+  async sendPrivateReply(commentId, textOrPlan, options = {}) {
+    try {
+      // Interactive message plan path
+      if (textOrPlan && typeof textOrPlan === 'object' && textOrPlan.message) {
+        return await this.sendInteractiveMessage(
+          { comment_id: commentId },
+          textOrPlan,
+          options
+        );
+      }
+
+      // Standard plain-text private reply path (backward compatible)
+      const cleanText = String(textOrPlan || '').trim().slice(0, 990);
       if (!cleanText) {
         throw new Error('Private reply message cannot be empty');
       }
 
-      const response = await axios.post(
-        `${this.baseUrl}/${endpointId}/messages`,
-        {
-          recipient: { comment_id: commentId },
-          message: { text: cleanText }
-        },
-        {
-          params: { access_token: this.accessToken },
-          timeout: 15000,
-        }
+      const data = await this._postMessage(
+        { comment_id: commentId },
+        { text: cleanText },
+        'sendPrivateReply'
       );
-      return response.data;
+      return {
+        ...data,
+        deliveryFormat: 'text',
+        fallbackUsed: false,
+      };
     } catch (error) {
-      const errDetail = error.response?.data?.error?.message || error.message;
-      logger.error(`Instagram sendPrivateReply error: ${errDetail}`);
+      const metaErr = error.response?.data?.error;
+      const errDetail = metaErr?.message || error.message;
+      logger.error(`Instagram sendPrivateReply error: ${errDetail}`, {
+        service: 'instagram',
+        provider: 'meta',
+        stage: 'send_private_reply',
+        errorCode: metaErr?.code,
+        statusCode: error.response?.status,
+        responseBody: error.response?.data,
+      });
       throw error;
     }
+  }
+
+  /**
+   * Send a button follow-up DM (supports official web_url Button Template when a destination URL is set).
+   */
+  async sendButtonResponse(recipientId, responsePlan, options = {}) {
+    if (!responsePlan || !responsePlan.message) {
+      throw new Error('Button response payload cannot be empty');
+    }
+    return await this.sendInteractiveMessage(
+      { id: recipientId },
+      responsePlan,
+      {
+        allowFallbackToPlainText: Boolean(options.allowFallbackToPlainText),
+        plainTextFallback: responsePlan.fallbackText || '',
+        onMetaFormatRejected: options.onMetaFormatRejected,
+      }
+    );
   }
 
   async sendAudioMessage(igAccountId, recipientId, audioUrl) {

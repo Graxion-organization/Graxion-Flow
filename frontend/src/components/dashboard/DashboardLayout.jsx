@@ -348,7 +348,7 @@ export default function DashboardLayout() {
   useEffect(() => {
     if (location.pathname.includes("/social-hub")) {
       socialHubAPI.getAccounts().then((res) => {
-        const data = res.data?.data || [];
+        const data = Array.isArray(res.data?.data) ? res.data.data : [];
         const filteredData = data.filter(acc => acc.platform !== 'whatsapp' && acc.platform !== 'telegram');
         setSocialConnectedCount(filteredData.length);
       }).catch(() => {});

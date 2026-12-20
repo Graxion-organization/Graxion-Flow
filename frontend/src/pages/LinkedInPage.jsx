@@ -20,7 +20,7 @@ export default function LinkedInPage() {
     try {
       const res = await socialHubAPI.getAccounts();
       // Filter for linkedin accounts
-      const allAccounts = res.data.data || [];
+      const allAccounts = Array.isArray(res.data?.data) ? res.data.data : [];
       const linkedinAccs = allAccounts.filter(acc => acc.platform === 'linkedin');
       setAccounts(linkedinAccs);
     } catch (err) {

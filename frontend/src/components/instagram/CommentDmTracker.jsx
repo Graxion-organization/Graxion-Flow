@@ -549,6 +549,13 @@ export default function CommentDmTracker({
                       </p>
                       <p className="text-xs text-slate-500 dark:text-slate-400 line-clamp-1 mt-0.5">
                         <span className="font-semibold text-slate-600 dark:text-slate-300">DM:</span> {auto.dmMessage}
+                        {Array.isArray(auto.buttons) && auto.buttons.length > 0 && (
+                          <span className="text-slate-400 dark:text-slate-500">
+                            {' · '}
+                            <span className="tabular-nums">{auto.buttons.length}</span> {auto.buttons.length === 1 ? 'button' : 'buttons'}
+                            {auto.totalButtonClicks > 0 ? ` · ${auto.totalButtonClicks} clicks` : ''}
+                          </span>
+                        )}
                       </p>
                     </div>
                   </div>

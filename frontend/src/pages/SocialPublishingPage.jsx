@@ -388,7 +388,7 @@ export default function SocialPublishingPage() {
   const fetchAccounts = async () => {
     try {
       const res = await socialHubAPI.getAccounts();
-      const data = res.data.data || [];
+      const data = Array.isArray(res.data?.data) ? res.data.data : [];
       const filteredData = data.filter(acc => acc.platform !== 'whatsapp' && acc.platform !== 'telegram');
       setConnectedAccounts(filteredData);
       if (filteredData.length > 0) {

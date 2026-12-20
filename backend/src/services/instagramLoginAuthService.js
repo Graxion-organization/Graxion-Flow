@@ -573,25 +573,32 @@ const subscribeInstagramWebhooks = async (igUserId, accessToken) => {
   }
 
   const baseUrl = getInstagramGraphBaseUrl();
-  try {
-    const response = await axios.post(
-      `${baseUrl}/${igUserId}/subscribed_apps`,
-      null,
-      {
-        params: {
-          subscribed_fields: 'comments,messages',
-          access_token: accessToken,
-        },
-        timeout: 15000,
-      }
-    );
-    logger.info(`[InstagramLogin] Subscribed IG account ${igUserId} to webhooks (comments,messages).`);
-    return { subscribed: true, data: response.data };
-  } catch (err) {
-    const msg = err.response?.data?.error?.message || err.message;
-    logger.warn(`[InstagramLogin] Webhook auto-subscription warning for ${igUserId}: ${msg}`);
-    return { subscribed: false, error: msg };
+  const fieldSets = ['comments,messages,messaging_postbacks', 'comments,messages'];
+
+  let lastError = null;
+  for (const fields of fieldSets) {
+    try {
+      const response = await axios.post(
+        `${baseUrl}/${igUserId}/subscribed_apps`,
+        null,
+        {
+          params: {
+            subscribed_fields: fields,
+            access_token: accessToken,
+          },
+          timeout: 15000,
+        }
+      );
+      logger.info(`[InstagramLogin] Subscribed IG account ${igUserId} to webhooks (${fields}).`);
+      return { subscribed: true, fields, data: response.data };
+    } catch (err) {
+      const msg = err.response?.data?.error?.message || err.message;
+      lastError = msg;
+      logger.warn(`[InstagramLogin] Webhook subscription attempt (${fields}) warning for ${igUserId}: ${msg}`);
+    }
   }
+
+  return { subscribed: false, error: lastError };
 };
 
 /**

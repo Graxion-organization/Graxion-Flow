@@ -230,8 +230,8 @@ export default function IntegrationsPage() {
         integrationsAPI.getAll(),
         socialHubAPI.getAccounts()
       ]);
-      setIntegrations(integrationsRes.data?.data || []);
-      setSocialAccounts(socialAccountsRes.data?.data || []);
+      setIntegrations(Array.isArray(integrationsRes.data?.data) ? integrationsRes.data.data : []);
+      setSocialAccounts(Array.isArray(socialAccountsRes.data?.data) ? socialAccountsRes.data.data : []);
       
       if (user?.organizationId) {
         try {
@@ -522,8 +522,8 @@ export default function IntegrationsPage() {
     }
   };
 
-  const getIntegrationData = (id) => integrations.find(i => i.platform === id);
-  const getConnectedAccounts = (platform) => socialAccounts.filter(acc => acc.platform === platform);
+  const getIntegrationData = (id) => Array.isArray(integrations) ? integrations.find(i => i.platform === id) : undefined;
+  const getConnectedAccounts = (platform) => Array.isArray(socialAccounts) ? socialAccounts.filter(acc => acc.platform === platform) : [];
 
   const filteredConfig = useMemo(() => {
     return INTEGRATIONS_CONFIG.filter(int => {

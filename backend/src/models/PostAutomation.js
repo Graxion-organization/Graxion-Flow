@@ -1,5 +1,20 @@
 const mongoose = require('mongoose');
 
+const dmButtonSchema = new mongoose.Schema({
+  buttonId: { type: String, required: true, trim: true, maxlength: 64 },
+  title: { type: String, required: true, trim: true, maxlength: 40 },
+  actionType: {
+    type: String,
+    enum: ['send_message', 'open_url', 'open_telegram', 'open_custom_link'],
+    default: 'send_message',
+  },
+  responseMessage: { type: String, default: '', maxlength: 1000 },
+  url: { type: String, default: '', maxlength: 2048 },
+  urlButtonTitle: { type: String, default: '', maxlength: 40 },
+  order: { type: Number, default: 0 },
+  clickCount: { type: Number, default: 0 },
+}, { _id: false });
+
 const postAutomationSchema = new mongoose.Schema({
   organization: { type: mongoose.Schema.Types.ObjectId, ref: 'Organization', required: true, index: true },
   platform: { type: String, enum: ['instagram', 'facebook'], default: 'instagram' },
@@ -13,6 +28,14 @@ const postAutomationSchema = new mongoose.Schema({
   dmMessage: { type: String, required: true },
   commentReply: { type: String, required: true },
   isActive: { type: Boolean, default: true },
+  templateType: {
+    type: String,
+    enum: ['auto', 'button_template', 'quick_reply'],
+    default: 'auto',
+  },
+  buttons: { type: [dmButtonSchema], default: [] },
+  testRecipientId: { type: String, default: '' },
+  // Legacy single-button fields preserved for backward compatibility
   hasButton: { type: Boolean, default: false },
   buttonText: { type: String },
   buttonNextMessage: { type: String },

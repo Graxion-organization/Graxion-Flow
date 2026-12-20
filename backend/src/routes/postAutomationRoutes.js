@@ -11,6 +11,7 @@ router.use(requireOrganization);
 
 router.get('/', postAutomationController.listAutomations);
 router.post('/', postAutomationController.saveAutomation);
+router.post('/test', postAutomationController.testAutomation);
 router.post('/start-all', postAutomationController.startAllAndSync);
 router.get('/logs', postAutomationController.listLogs);
 router.post('/logs/:logId/retry', postAutomationController.retryLog);

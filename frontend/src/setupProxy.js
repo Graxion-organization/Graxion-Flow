@@ -213,6 +213,14 @@ module.exports = function(app) {
     });
   });
 
+  // Array-returning endpoints used by IntegrationsPage and Social Hub callers
+  app.get(['/api/social-hub/accounts', '/api/integrations'], (req, res) => {
+    res.status(200).json({
+      status: 'success',
+      data: []
+    });
+  });
+
   // Catch-all for any other /api/* route: ALWAYS return JSON, NEVER index.html!
   app.use('/api', (req, res) => {
     res.status(200).json({

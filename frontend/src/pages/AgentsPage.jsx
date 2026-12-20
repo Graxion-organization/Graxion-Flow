@@ -520,7 +520,7 @@ export default function AgentsPage() {
     } catch {}
     try {
       const hubRes = await socialHubAPI.getAccounts();
-      const hubAccounts = (hubRes.data?.data || [])
+      const hubAccounts = (Array.isArray(hubRes.data?.data) ? hubRes.data.data : [])
         .filter((acc) => acc.platform === 'whatsapp' && acc.status !== 'disconnected')
         .map((acc) => ({
           _id: acc.modelId || acc.id,

@@ -90,6 +90,22 @@ conversationSchema.methods.addMessage = async function(data) {
   const Message = require('./Message');
   const logger = require('../utils/logger');
 
+  // Idempotency guard: never insert a duplicate message when Meta replays the same message/event ID
+  if (data && data.waMessageId && typeof data.waMessageId === 'string' && data.waMessageId.trim()) {
+    try {
+      const existingMsg = await Message.findOne({
+        conversationId: this._id,
+        waMessageId: data.waMessageId.trim(),
+        role: data.role,
+      });
+      if (existingMsg) {
+        return existingMsg;
+      }
+    } catch (dedupErr) {
+      logger.warn(`[CONVERSATION_DEDUP_CHECK_FAILED] ${dedupErr.message}`);
+    }
+  }
+
   // Persist the message first: it must never be lost because conversation
   // counters/validation failed.
   const msg = await Message.create({ conversationId: this._id, ...data });

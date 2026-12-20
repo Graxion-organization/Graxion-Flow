@@ -13,7 +13,18 @@ const {
   sanitizeHttpUrl,
   ensurePageWebhookSubscribed,
   syncAutomationComments,
+  sendAutomationInitialDm,
+  recordInstagramAdminEvent,
 } = require('../services/commentDmEngine');
+
+const {
+  normalizeAutomationButtons,
+  validateAndNormalizeButtonsInput,
+  buildInteractiveDmPlan,
+  buildButtonResponseMessage,
+  isMetaDeliveryConfirmed,
+  META_LIMITS,
+} = require('../utils/instagramDmHelper');
 
 const escapeRegex = (str) => String(str).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
@@ -70,8 +81,13 @@ exports.listAutomations = async (req, res, next) => {
         notStartedCount: 0,
         lastTriggeredAt: null,
       };
+      const normalizedButtons = normalizeAutomationButtons(auto);
+      const totalButtonClicks = normalizedButtons.reduce((acc, b) => acc + (b.clickCount || 0), 0);
       return {
         ...auto,
+        buttons: normalizedButtons,
+        templateType: auto.templateType || 'auto',
+        totalButtonClicks,
         runStatus: auto.isActive ? 'active' : 'not_started',
         stats: {
           total: s.total,
@@ -180,6 +196,9 @@ exports.saveAutomation = async (req, res, next) => {
       dmMessage,
       commentReply,
       isActive,
+      templateType = 'auto',
+      buttons,
+      testRecipientId = '',
       hasButton,
       buttonText,
       buttonNextMessage,
@@ -199,6 +218,10 @@ exports.saveAutomation = async (req, res, next) => {
       return next(new AppError('Invalid trigger type', 400));
     }
 
+    const validTemplateType = ['auto', 'button_template', 'quick_reply'].includes(templateType)
+      ? templateType
+      : 'auto';
+
     if (platform === 'instagram') {
       const ownsAccount = await InstagramAccount.exists({
         _id: accountId,
@@ -213,10 +236,43 @@ exports.saveAutomation = async (req, res, next) => {
       ? keywords.map((k) => String(k).trim()).filter(Boolean).slice(0, 50)
       : [];
 
-    const safeNextLink = sanitizeHttpUrl(buttonNextLink);
-    if (buttonNextLink && buttonNextLink.trim() && !safeNextLink) {
-      return next(new AppError('Button link must be a valid http:// or https:// URL', 400));
+    // Validate & normalize buttons[] (or migrate legacy single-button input)
+    let normalizedButtons = [];
+    if (Array.isArray(buttons)) {
+      const { buttons: validated, errors } = validateAndNormalizeButtonsInput(
+        buttons,
+        META_LIMITS.QUICK_REPLY_MAX
+      );
+      if (errors.length > 0) {
+        return next(new AppError(errors[0], 400));
+      }
+      normalizedButtons = validated;
+    } else if (hasButton) {
+      const safeLegacyLink = sanitizeHttpUrl(buttonNextLink);
+      if (buttonNextLink && String(buttonNextLink).trim() && !safeLegacyLink) {
+        return next(new AppError('Button link must be a valid http:// or https:// URL', 400));
+      }
+      const legacyTitle = typeof buttonText === 'string' ? buttonText.trim().slice(0, META_LIMITS.BUTTON_TITLE_MAX) : '';
+      const legacyMsg = typeof buttonNextMessage === 'string' ? buttonNextMessage.trim() : '';
+      if (legacyTitle || legacyMsg || safeLegacyLink) {
+        normalizedButtons = normalizeAutomationButtons({
+          hasButton: true,
+          buttonText: legacyTitle || 'Learn More',
+          buttonNextMessage: legacyMsg,
+          buttonNextLink: safeLegacyLink,
+        });
+      }
     }
+
+    // Sync legacy single-button fields from first button for backward compatibility
+    const firstBtn = normalizedButtons[0] || null;
+    const syncedHasButton = normalizedButtons.length > 0;
+    const syncedButtonText = firstBtn ? firstBtn.title : '';
+    const syncedButtonNextMessage = firstBtn ? firstBtn.responseMessage : '';
+    const syncedButtonNextLink = firstBtn ? firstBtn.url : '';
+    const safeTestRecipient = typeof testRecipientId === 'string'
+      ? testRecipientId.trim().replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 128)
+      : '';
 
     const safeThumb = sanitizeHttpUrl(mediaThumbnail);
 
@@ -228,15 +284,28 @@ exports.saveAutomation = async (req, res, next) => {
     });
 
     if (automation) {
+      // Preserve historical clickCount for existing buttons matched by buttonId
+      const existingClicks = new Map(
+        (automation.buttons || []).map((b) => [b.buttonId, b.clickCount || 0])
+      );
+      normalizedButtons = normalizedButtons.map((b, idx) => ({
+        ...b,
+        order: idx,
+        clickCount: existingClicks.get(b.buttonId) ?? b.clickCount ?? 0,
+      }));
+
       automation.triggerType = triggerType;
       automation.keywords = cleanKeywords;
       automation.dmMessage = String(dmMessage).trim();
       automation.commentReply = String(commentReply).trim();
       automation.isActive = isActive !== undefined ? Boolean(isActive) : automation.isActive;
-      automation.hasButton = Boolean(hasButton);
-      automation.buttonText = typeof buttonText === 'string' ? buttonText.trim().slice(0, 80) : '';
-      automation.buttonNextMessage = typeof buttonNextMessage === 'string' ? buttonNextMessage.trim() : '';
-      automation.buttonNextLink = safeNextLink;
+      automation.templateType = validTemplateType;
+      automation.buttons = normalizedButtons;
+      automation.testRecipientId = safeTestRecipient || automation.testRecipientId || '';
+      automation.hasButton = syncedHasButton;
+      automation.buttonText = syncedButtonText;
+      automation.buttonNextMessage = syncedButtonNextMessage;
+      automation.buttonNextLink = syncedButtonNextLink;
       if (typeof mediaCaption === 'string' && mediaCaption.trim()) automation.mediaCaption = mediaCaption.trim().slice(0, 300);
       if (safeThumb) automation.mediaThumbnail = safeThumb;
       if (typeof mediaType === 'string' && mediaType.trim()) automation.mediaType = mediaType.trim().slice(0, 40);
@@ -255,10 +324,13 @@ exports.saveAutomation = async (req, res, next) => {
         dmMessage: String(dmMessage).trim(),
         commentReply: String(commentReply).trim(),
         isActive: isActive !== undefined ? Boolean(isActive) : true,
-        hasButton: Boolean(hasButton),
-        buttonText: typeof buttonText === 'string' ? buttonText.trim().slice(0, 80) : '',
-        buttonNextMessage: typeof buttonNextMessage === 'string' ? buttonNextMessage.trim() : '',
-        buttonNextLink: safeNextLink,
+        templateType: validTemplateType,
+        buttons: normalizedButtons,
+        testRecipientId: safeTestRecipient,
+        hasButton: syncedHasButton,
+        buttonText: syncedButtonText,
+        buttonNextMessage: syncedButtonNextMessage,
+        buttonNextLink: syncedButtonNextLink,
       });
     }
 
@@ -456,13 +528,38 @@ exports.retryLog = async (req, res, next) => {
     logDoc.automationId = automation._id;
 
     try {
-      await igService.sendPrivateReply(logDoc.commentId, dmBody);
+      const outcome = await sendAutomationInitialDm({
+        igService,
+        igAccount,
+        commentId: logDoc.commentId,
+        postAutomation: automation,
+      });
       logDoc.dmStatus = 'success';
+      logDoc.processingLockAt = null;
       logDoc.dmMessageSent = dmBody;
-      logDoc.reason = 'DM sent successfully';
+      logDoc.metaMessageId = outcome.confirmation.messageId;
+      logDoc.deliveryFormat = outcome.deliveryFormat;
+      logDoc.buttonsSentCount = outcome.buttonsSentCount;
+      logDoc.reason = outcome.fallbackUsed
+        ? `DM sent via ${outcome.deliveryFormat} fallback`
+        : `DM sent successfully (${outcome.deliveryFormat})`;
     } catch (dmErr) {
       logDoc.dmStatus = 'failed';
-      logDoc.reason = dmErr.response?.data?.error?.message || dmErr.message || 'Meta API failed to send DM';
+      logDoc.processingLockAt = null;
+      const metaErr = dmErr.response?.data?.error;
+      logDoc.reason = metaErr?.message || dmErr.message || 'Meta API failed to send DM';
+      logger.error(`[retryLog] Failed private reply for comment ${logDoc.commentId}: ${logDoc.reason}`, {
+        service: 'instagram',
+        provider: 'meta',
+        stage: 'retry_comment_dm',
+        workspaceId: req.organization._id,
+        userId: req.user?._id,
+        errorCode: metaErr?.code,
+        statusCode: dmErr.response?.status,
+        responseBody: dmErr.response?.data,
+        commentId: logDoc.commentId,
+        automationId: automation._id,
+      });
     }
 
     if (automation.commentReply && logDoc.commentReplyStatus !== 'success') {
@@ -507,14 +604,186 @@ exports.getAutomation = async (req, res, next) => {
       platform,
       accountId,
       mediaId,
-    });
+    }).lean();
+
+    if (!automation) {
+      return res.status(200).json({
+        status: 'success',
+        data: null,
+      });
+    }
 
     res.status(200).json({
       status: 'success',
-      data: automation || null,
+      data: {
+        ...automation,
+        templateType: automation.templateType || 'auto',
+        buttons: normalizeAutomationButtons(automation),
+      },
     });
   } catch (err) {
     logger.error('Error in getAutomation:', err);
+    next(err);
+  }
+};
+
+/**
+ * Preview the exact Meta interactive API payload (dry run) or send a real test Auto-DM
+ * to a specified Instagram-scoped recipient ID (IGSID).
+ */
+exports.testAutomation = async (req, res, next) => {
+  try {
+    const {
+      accountId,
+      dmMessage,
+      templateType = 'auto',
+      buttons = [],
+      mediaThumbnail = '',
+      recipientId = '',
+      automationId = null,
+      buttonId = null,
+    } = req.body || {};
+
+    if (!accountId || !mongoose.Types.ObjectId.isValid(accountId)) {
+      return next(new AppError('Valid Instagram accountId is required.', 400));
+    }
+    if (!dmMessage || !String(dmMessage).trim()) {
+      return next(new AppError('DM message content is required to test.', 400));
+    }
+
+    const { buttons: normalizedButtons, errors } = validateAndNormalizeButtonsInput(
+      Array.isArray(buttons) ? buttons : [],
+      META_LIMITS.QUICK_REPLY_MAX
+    );
+    if (errors.length > 0) {
+      return next(new AppError(errors[0], 400));
+    }
+
+    const previewAutomation = {
+      _id: automationId && mongoose.Types.ObjectId.isValid(automationId) ? automationId : 'preview',
+      dmMessage: String(dmMessage).trim(),
+      templateType: ['auto', 'button_template', 'quick_reply'].includes(templateType) ? templateType : 'auto',
+      buttons: normalizedButtons,
+      mediaThumbnail: sanitizeHttpUrl(mediaThumbnail),
+    };
+
+    const plan = buildInteractiveDmPlan(previewAutomation);
+    const buttonPayloads = normalizedButtons.map((btn) => ({
+      buttonId: btn.buttonId,
+      title: btn.title,
+      actionType: btn.actionType,
+      responsePlan: buildButtonResponseMessage(btn),
+    }));
+
+    const cleanRecipient = String(recipientId || '').trim();
+    // Dry-run payload preview mode when no recipientId is supplied
+    if (!cleanRecipient) {
+      return res.status(200).json({
+        status: 'success',
+        mode: 'preview',
+        data: {
+          format: plan.format,
+          fallbackFormat: plan.fallbackFormat || null,
+          initialPayload: plan.message,
+          buttonPayloads,
+          metaLimits: META_LIMITS,
+        },
+      });
+    }
+
+    // Live test send mode (requires recipient IGSID from a real recent Instagram DM thread)
+    const igAccount = await InstagramAccount.findOne({
+      _id: accountId,
+      organization: req.organization._id,
+      isActive: true,
+    }).select('+pageAccessToken +instagramAccessToken');
+
+    const creds = resolveAccountCredentials(igAccount);
+    if (!igAccount || !creds.accessToken) {
+      return next(new AppError('Connected Instagram account or valid access token not found.', 404));
+    }
+
+    const igService = InstagramService.fromAccount(igAccount);
+    let targetPlan = plan;
+    let testTargetLabel = 'initial_dm';
+
+    if (buttonId) {
+      const targetBtn = normalizedButtons.find((b) => b.buttonId === String(buttonId));
+      if (!targetBtn) {
+        return next(new AppError('Selected button not found in configuration.', 404));
+      }
+      const btnResp = buildButtonResponseMessage(targetBtn);
+      if (!btnResp) {
+        return next(new AppError('Selected button has no response or URL configured.', 400));
+      }
+      targetPlan = btnResp;
+      testTargetLabel = `button:${targetBtn.title}`;
+    }
+
+    try {
+      const sendResult = await igService.sendInteractiveMessage(
+        { id: cleanRecipient },
+        targetPlan,
+        {
+          allowFallbackToPlainText: false,
+          onMetaFormatRejected: (info) => {
+            recordInstagramAdminEvent(
+              `[Instagram Test DM] Meta rejected ${info.format}: ${info.errorMessage}`,
+              {
+                workspaceId: req.organization._id,
+                userId: req.user?._id,
+                stage: 'auto_dm_test_rejected',
+                errorCode: info.errorCode,
+                statusCode: info.statusCode,
+                responseBody: info.responseBody,
+              },
+              'WARNING'
+            );
+          },
+        }
+      );
+
+      const confirmation = isMetaDeliveryConfirmed(sendResult);
+      if (!confirmation.confirmed) {
+        return res.status(502).json({
+          status: 'fail',
+          message: 'Meta API did not confirm delivery of the test DM.',
+        });
+      }
+
+      return res.status(200).json({
+        status: 'success',
+        mode: 'sent',
+        data: {
+          confirmed: true,
+          testTarget: testTargetLabel,
+          deliveryFormat: sendResult.deliveryFormat || targetPlan.format,
+          fallbackUsed: Boolean(sendResult.fallbackUsed),
+          messageId: confirmation.messageId,
+          recipientId: confirmation.recipientId || cleanRecipient,
+        },
+      });
+    } catch (sendErr) {
+      const metaErr = sendErr.response?.data?.error;
+      const errMsg = metaErr?.message || sendErr.message || 'Meta API rejected test DM';
+      logger.error(`[testAutomation] Test DM failed: ${errMsg}`, {
+        service: 'instagram',
+        provider: 'meta',
+        stage: 'auto_dm_test_send',
+        workspaceId: req.organization._id,
+        userId: req.user?._id,
+        errorCode: metaErr?.code,
+        statusCode: sendErr.response?.status,
+        responseBody: sendErr.response?.data,
+      });
+      return res.status(502).json({
+        status: 'fail',
+        message: `Meta API error: ${errMsg}`,
+        code: metaErr?.code || null,
+      });
+    }
+  } catch (err) {
+    logger.error('Error in testAutomation:', err);
     next(err);
   }
 };

@@ -1,7 +1,9 @@
+const crypto = require('crypto');
 const InstagramAccount = require('../models/InstagramAccount');
 const Organization = require('../models/Organization');
 const InstagramWebhookEvent = require('../models/InstagramWebhookEvent');
 const { enqueueInstagramWebhook } = require('../queues/instagramQueue');
+const { decodeButtonPayload } = require('../utils/instagramDmHelper');
 const logger = require('../utils/logger');
 const { redis } = require('../config/redis');
 const { resolveUserOrganization } = require('../utils/organizationResolver');
@@ -108,12 +110,14 @@ async function persistAndEnqueueEvent(igAccount, eventType, eventId, senderId, p
       throw createErr;
     }
 
-    if (eventType === 'comment') {
-      // Direct server processing without BullMQ for comments
+    if (eventType === 'comment' || eventType === 'postback' || eventType === 'quick_reply') {
+      // Direct server processing without BullMQ latency for comments and interactive button taps.
+      // Atomic DB claim ensures duplicate webhook deliveries never execute twice.
       const { processWebhookEvent } = require('../workers/instagramWebhookWorker');
       
       event.status = 'processing';
       event.processingStartedAt = new Date();
+      event.attempts = (event.attempts || 0) + 1;
       await event.save();
 
       event.instagramAccountId = igAccount; 
@@ -123,17 +127,17 @@ async function persistAndEnqueueEvent(igAccount, eventType, eventId, senderId, p
           event.status = 'processed';
           event.processedAt = new Date();
           await event.save();
-          logger.info(`[INSTAGRAM_INLINE_SUCCESS] Comment event ${eventId} processed successfully.`);
+          logger.info(`[INSTAGRAM_INLINE_SUCCESS] ${eventType} event ${eventId} processed successfully.`);
         })
         .catch(async (err) => {
-          logger.error(`[INSTAGRAM_INLINE_FAILED] Comment event ${eventId} failed: ${err.message}`);
+          logger.error(`[INSTAGRAM_INLINE_FAILED] ${eventType} event ${eventId} failed: ${err.message}`);
           event.status = 'failed';
           event.lastError = err.message;
           event.failedAt = new Date();
           await event.save();
         });
       
-      return;
+      return { deduplicated: false, eventId, eventType };
     }
 
     try {
@@ -265,7 +269,48 @@ exports.processWebhookPayload = async (body) => {
 
     if (messaging) {
       for (const event of messaging) {
-        if (event.message && !event.message.is_echo) {
+        if (event.postback && event.postback.payload) {
+          const senderId = event.sender?.id;
+          const postbackPayload = String(event.postback.payload);
+          const mid = event.postback.mid || '';
+          const ts = event.timestamp || '';
+          const hash = crypto
+            .createHash('sha1')
+            .update(`${igAccount._id}:${senderId}:${postbackPayload}:${mid || ts}`)
+            .digest('hex')
+            .slice(0, 16);
+          const eventId = mid ? `ig_pb_${mid}` : `ig_pb_${hash}`;
+          const decoded = decodeButtonPayload(postbackPayload);
+          if (senderId) {
+            await persistAndEnqueueEvent(igAccount, 'postback', eventId, senderId, event, {
+              messageId: mid || undefined,
+              postbackPayload,
+              buttonId: decoded?.buttonId || undefined,
+              automationId: decoded?.automationId && /^[a-f\d]{24}$/i.test(decoded.automationId)
+                ? decoded.automationId
+                : undefined,
+            });
+            successCount++;
+          }
+        } else if (event.message && event.message.quick_reply && event.message.quick_reply.payload && !event.message.is_echo) {
+          const messageId = event.message.mid;
+          const senderId = event.sender?.id;
+          const qrPayload = String(event.message.quick_reply.payload);
+          const decoded = decodeButtonPayload(qrPayload);
+          if (senderId && messageId) {
+            const eventType = decoded ? 'quick_reply' : 'message';
+            const eventId = decoded ? `ig_qr_${messageId}` : `ig_msg_${messageId}`;
+            await persistAndEnqueueEvent(igAccount, eventType, eventId, senderId, event, {
+              messageId,
+              postbackPayload: qrPayload,
+              buttonId: decoded?.buttonId || undefined,
+              automationId: decoded?.automationId && /^[a-f\d]{24}$/i.test(decoded.automationId)
+                ? decoded.automationId
+                : undefined,
+            });
+            successCount++;
+          }
+        } else if (event.message && !event.message.is_echo) {
           const messageId = event.message.mid;
           const senderId = event.sender?.id;
           if (messageId && senderId) {

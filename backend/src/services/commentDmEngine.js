@@ -2,52 +2,52 @@ const axios = require('axios');
 const PostAutomation = require('../models/PostAutomation');
 const CommentDmLog = require('../models/CommentDmLog');
 const InstagramAccount = require('../models/InstagramAccount');
+const InstagramActionLog = require('../models/InstagramActionLog');
+const Conversation = require('../models/Conversation');
 const InstagramService = require('./instagramService');
 const {
   resolveAccountCredentials,
   subscribeInstagramWebhooks,
 } = require('./instagramLoginAuthService');
+const {
+  sanitizeHttpUrl,
+  normalizeAutomationButtons,
+  buildInteractiveDmPlan,
+  buildButtonResponseMessage,
+  decodeButtonPayload,
+  isMetaDeliveryConfirmed,
+} = require('../utils/instagramDmHelper');
 const logger = require('../utils/logger');
 const { emitToUser } = require('../utils/socket');
 const { getMetaApiVersion } = require('../utils/metaApi');
 
-// In-memory lock to prevent webhook + live poller + manual sync from ever double-sending the same comment
+// In-memory lock (fast local guard) + atomic MongoDB lock (cross-process guard)
 const activeCommentLocks = new Set();
+const PROCESSING_LOCK_TTL_MS = 90 * 1000;
 let livePollerTimer = null;
 let isPollCycleRunning = false;
 
-const sanitizeHttpUrl = (raw) => {
-  if (!raw || typeof raw !== 'string') return '';
-  const trimmed = raw.trim();
-  if (!trimmed) return '';
-  try {
-    const parsed = new URL(trimmed);
-    if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
-      return parsed.toString();
-    }
-    return '';
-  } catch {
-    return '';
-  }
+/**
+ * Returns the initial DM message text WITHOUT merging button responses or links into plain text.
+ * Interactive buttons are sent via official Meta templates by buildInteractiveDmPlan().
+ */
+const composeDmBody = (automation) => {
+  return String(automation?.dmMessage || '').trim();
 };
 
-const composeDmBody = (automation) => {
-  let msg = (automation?.dmMessage || '').trim();
-  if (automation?.hasButton) {
-    const extraParts = [];
-    if (automation.buttonNextMessage && automation.buttonNextMessage.trim()) {
-      extraParts.push(automation.buttonNextMessage.trim());
+const recordInstagramAdminEvent = (message, metadata = {}, severity = 'INFO') => {
+  try {
+    if (typeof logger.recordAdminLog === 'function') {
+      logger.recordAdminLog(message, {
+        service: 'instagram',
+        provider: 'meta',
+        severity,
+        ...metadata,
+      }, severity);
     }
-    const safeLink = sanitizeHttpUrl(automation.buttonNextLink);
-    if (safeLink) {
-      const label = (automation.buttonText || 'Open Link').trim();
-      extraParts.push(`${label}: ${safeLink}`);
-    }
-    if (extraParts.length > 0) {
-      msg = `${msg}\n\n${extraParts.join('\n')}`;
-    }
+  } catch (err) {
+    logger.debug(`[CommentDmEngine] Admin log write skipped: ${err.message}`);
   }
-  return msg;
 };
 
 const doesCommentMatchAutomation = (automation, commentText) => {
@@ -124,8 +124,109 @@ const upsertCommentDmLog = async ({ igAccount, mediaId, commentId, commenterId, 
 };
 
 /**
+ * Atomically claim a comment for sending so concurrent webhook + poller + retry
+ * executions across one or more server instances can NEVER double-send the same DM.
+ */
+const claimCommentForSending = async ({ igAccount, postAutomation, commentId, commenterId, commenterUsername, commentText }) => {
+  const now = new Date();
+  const staleLockCutoff = new Date(Date.now() - PROCESSING_LOCK_TTL_MS);
+
+  try {
+    const claimed = await CommentDmLog.findOneAndUpdate(
+      {
+        organization: igAccount.organization,
+        commentId,
+        dmStatus: { $nin: ['success'] },
+        $or: [
+          { dmStatus: { $ne: 'processing' } },
+          { processingLockAt: null },
+          { processingLockAt: { $lte: staleLockCutoff } },
+        ],
+      },
+      {
+        $set: {
+          platform: 'instagram',
+          accountId: igAccount._id,
+          automationId: postAutomation._id,
+          mediaId: String(postAutomation.mediaId || 'unknown'),
+          mediaCaption: postAutomation.mediaCaption || '',
+          mediaThumbnail: postAutomation.mediaThumbnail || '',
+          commenterId: String(commenterId || ''),
+          commenterUsername: String(commenterUsername || 'instagram_user'),
+          commentText: String(commentText || ''),
+          dmStatus: 'processing',
+          processingLockAt: now,
+          lastAttemptAt: now,
+        },
+        $inc: { attempts: 1 },
+      },
+      { upsert: true, new: true }
+    ).lean();
+
+    return { acquired: true, log: claimed };
+  } catch (err) {
+    // Duplicate key error means another concurrent worker just inserted & claimed this comment
+    if (err && (err.code === 11000 || err.code === 11001)) {
+      return { acquired: false, log: null };
+    }
+    throw err;
+  }
+};
+
+/**
+ * Send an automation's initial DM using official Meta interactive formats (Button Template /
+ * Generic Template / Quick Replies) with strict delivery confirmation & zero fake text buttons.
+ */
+async function sendAutomationInitialDm({ igService, igAccount, commentId, postAutomation }) {
+  const plan = buildInteractiveDmPlan(postAutomation);
+  const baseText = composeDmBody(postAutomation);
+  const rejectedFormats = [];
+
+  const sendResult = await igService.sendPrivateReply(
+    commentId,
+    plan.format === 'text' ? baseText : plan,
+    {
+      allowFallbackToPlainText: true,
+      plainTextFallback: baseText,
+      onMetaFormatRejected: (info) => {
+        rejectedFormats.push(info);
+        recordInstagramAdminEvent(
+          `[Instagram Auto-DM] Meta rejected ${info.format} format for comment ${commentId}: ${info.errorMessage}`,
+          {
+            workspaceId: igAccount.organization,
+            userId: igAccount.user,
+            stage: 'auto_dm_template_rejected',
+            errorCode: info.errorCode,
+            statusCode: info.statusCode,
+            responseBody: info.responseBody,
+            commentId,
+            automationId: postAutomation._id,
+            format: info.format,
+          },
+          'WARNING'
+        );
+      },
+    }
+  );
+
+  const confirmation = isMetaDeliveryConfirmed(sendResult);
+  if (!confirmation.confirmed) {
+    throw new Error('Meta API did not confirm DM delivery (missing message_id/recipient_id).');
+  }
+
+  return {
+    sendResult,
+    confirmation,
+    deliveryFormat: sendResult.deliveryFormat || plan.format,
+    fallbackUsed: Boolean(sendResult.fallbackUsed),
+    buttonsSentCount: sendResult.deliveryFormat === 'text_fallback' ? 0 : plan.buttons.length,
+    rejectedFormats,
+  };
+}
+
+/**
  * Process a single Instagram comment against a PostAutomation rule.
- * Safe against concurrent webhook + poller execution via activeCommentLocks & DB idempotency.
+ * Safe against concurrent webhook + poller + manual retry execution via local lock + atomic DB claim.
  */
 async function processCommentForAutomation({
   igAccount,
@@ -170,6 +271,7 @@ async function processCommentForAutomation({
           mediaCaption: postAutomation.mediaCaption || '',
           mediaThumbnail: postAutomation.mediaThumbnail || '',
           dmStatus: 'not_started',
+          processingLockAt: null,
           commentReplyStatus: existingLog?.commentReplyStatus || 'not_started',
           reason: 'Automation is paused (not started)',
         },
@@ -190,6 +292,7 @@ async function processCommentForAutomation({
           mediaCaption: postAutomation.mediaCaption || '',
           mediaThumbnail: postAutomation.mediaThumbnail || '',
           dmStatus: 'not_started',
+          processingLockAt: null,
           commentReplyStatus: existingLog?.commentReplyStatus || 'not_started',
           reason: `Comment did not match keywords (${(postAutomation.keywords || []).join(', ')})`,
         },
@@ -197,23 +300,60 @@ async function processCommentForAutomation({
       return { status: 'not_started', log };
     }
 
+    // Atomic DB claim prevents duplicate DMs across concurrent webhook/poller/process invocations
+    const claim = await claimCommentForSending({
+      igAccount,
+      postAutomation,
+      commentId,
+      commenterId,
+      commenterUsername,
+      commentText,
+    });
+    if (!claim.acquired) {
+      return { status: 'locked' };
+    }
+
     const dmBody = composeDmBody(postAutomation);
     const igService = InstagramService.fromAccount(igAccount);
 
     let dmStatus = 'failed';
     let dmReason = 'No DM message configured';
+    let metaMessageId = '';
+    let deliveryFormat = '';
+    let buttonsSentCount = 0;
     let commentReplyStatus = existingLog?.commentReplyStatus || 'not_started';
-    const nextAttempts = (existingLog?.attempts || 0) + 1;
 
     if (dmBody) {
       try {
-        await igService.sendPrivateReply(commentId, dmBody);
+        const outcome = await sendAutomationInitialDm({
+          igService,
+          igAccount,
+          commentId,
+          postAutomation,
+        });
         dmStatus = 'success';
-        dmReason = 'DM sent successfully';
+        metaMessageId = outcome.confirmation.messageId;
+        deliveryFormat = outcome.deliveryFormat;
+        buttonsSentCount = outcome.buttonsSentCount;
+        dmReason = outcome.fallbackUsed
+          ? `DM sent via ${outcome.deliveryFormat} fallback`
+          : `DM sent successfully (${outcome.deliveryFormat})`;
       } catch (dmErr) {
         dmStatus = 'failed';
-        dmReason = dmErr.response?.data?.error?.message || dmErr.message || 'Meta API failed to send DM';
-        logger.error(`[CommentDmEngine] Private reply failed for comment ${commentId}: ${dmReason}`);
+        const metaErr = dmErr.response?.data?.error;
+        dmReason = metaErr?.message || dmErr.message || 'Meta API failed to send DM';
+        logger.error(`[CommentDmEngine] Private reply failed for comment ${commentId}: ${dmReason}`, {
+          service: 'instagram',
+          provider: 'meta',
+          stage: 'comment_dm_send',
+          workspaceId: igAccount.organization,
+          userId: igAccount.user,
+          errorCode: metaErr?.code,
+          statusCode: dmErr.response?.status,
+          responseBody: dmErr.response?.data,
+          commentId,
+          automationId: postAutomation._id,
+        });
       }
     }
 
@@ -223,7 +363,15 @@ async function processCommentForAutomation({
         commentReplyStatus = 'success';
       } catch (replyErr) {
         commentReplyStatus = 'failed';
-        logger.error(`[CommentDmEngine] Public comment reply failed for comment ${commentId}: ${replyErr.message}`);
+        logger.error(`[CommentDmEngine] Public comment reply failed for comment ${commentId}: ${replyErr.message}`, {
+          service: 'instagram',
+          provider: 'meta',
+          stage: 'comment_public_reply',
+          workspaceId: igAccount.organization,
+          userId: igAccount.user,
+          commentId,
+          automationId: postAutomation._id,
+        });
       }
     }
 
@@ -239,10 +387,13 @@ async function processCommentForAutomation({
         mediaCaption: postAutomation.mediaCaption || '',
         mediaThumbnail: postAutomation.mediaThumbnail || '',
         dmStatus,
+        processingLockAt: null,
         commentReplyStatus,
         reason: dmReason,
         dmMessageSent: dmStatus === 'success' ? dmBody : '',
-        attempts: nextAttempts,
+        metaMessageId,
+        deliveryFormat,
+        buttonsSentCount,
         lastAttemptAt: new Date(),
       },
     });
@@ -251,6 +402,324 @@ async function processCommentForAutomation({
   } finally {
     activeCommentLocks.delete(lockKey);
   }
+}
+
+/**
+ * Handle a single Instagram interactive button tap (postback or quick_reply).
+ * Executes ONLY the clicked button's configured action, with strict idempotency & admin logging.
+ */
+async function handleInstagramButtonInteraction({
+  event,
+  igAccount,
+  senderId,
+  payloadString,
+  eventType = 'postback',
+}) {
+  const decoded = decodeButtonPayload(payloadString);
+  if (!decoded) {
+    logger.info(`[CommentDmEngine] Ignoring unrecognized IG button payload format (event=${event?.eventId || 'unknown'}).`);
+    return { handled: false, reason: 'unrecognized_payload' };
+  }
+
+  const { automationId, buttonId } = decoded;
+  if (!senderId || !igAccount) {
+    return { handled: false, reason: 'missing_sender_or_account' };
+  }
+
+  const automation = await PostAutomation.findOne({
+    _id: automationId,
+    organization: igAccount.organization,
+    accountId: igAccount._id,
+  }).lean();
+
+  if (!automation) {
+    logger.warn(`[CommentDmEngine] Button click for missing/unauthorized automation ${automationId}`);
+    recordInstagramAdminEvent(
+      `[Instagram Button] Automation ${automationId} not found for button ${buttonId}`,
+      {
+        workspaceId: igAccount.organization,
+        userId: igAccount.user,
+        stage: 'button_interaction',
+        buttonId,
+        automationId,
+        eventType,
+        senderId,
+      },
+      'WARNING'
+    );
+    return { handled: false, reason: 'automation_not_found' };
+  }
+
+  const buttons = normalizeAutomationButtons(automation);
+  const button = buttons.find((b) => b.buttonId === buttonId);
+  if (!button) {
+    logger.warn(`[CommentDmEngine] Button ${buttonId} not found in automation ${automationId}`);
+    recordInstagramAdminEvent(
+      `[Instagram Button] Button ${buttonId} not found in automation ${automationId}`,
+      {
+        workspaceId: igAccount.organization,
+        userId: igAccount.user,
+        stage: 'button_interaction',
+        buttonId,
+        automationId,
+        eventType,
+        senderId,
+      },
+      'WARNING'
+    );
+    return { handled: false, reason: 'button_not_found' };
+  }
+
+  const actionId = `ig_action_btn_${event?.eventId || `${senderId}_${Date.now()}`}_${buttonId}`;
+  const existingAction = await InstagramActionLog.findOne({ actionId }).lean();
+  if (existingAction && existingAction.status === 'success') {
+    logger.info(`[CommentDmEngine] Duplicate button action ${actionId} already completed. Skipping.`);
+    return { handled: true, deduplicated: true, buttonId, automationId };
+  }
+
+  const responsePlan = buildButtonResponseMessage(button);
+  if (!responsePlan) {
+    logger.warn(`[CommentDmEngine] Button ${button.title} (${buttonId}) has no response or URL configured.`);
+    return { handled: true, status: 'no_action_configured', buttonId, automationId };
+  }
+
+  // Claim action atomically in InstagramActionLog
+  try {
+    await InstagramActionLog.findOneAndUpdate(
+      { actionId },
+      {
+        $set: {
+          webhookEventId: event?._id || null,
+          instagramAccountId: igAccount._id,
+          actionType: `button_${button.actionType}`,
+          recipientId: senderId,
+          payload: { automationId, buttonId, buttonTitle: button.title, eventType },
+          status: 'pending',
+          createdAt: new Date(),
+        },
+      },
+      { upsert: true, new: true }
+    );
+  } catch (claimErr) {
+    if (claimErr && (claimErr.code === 11000 || claimErr.code === 11001)) {
+      return { handled: true, deduplicated: true, buttonId, automationId };
+    }
+    throw claimErr;
+  }
+
+  const igService = InstagramService.fromAccount(igAccount);
+  let sendResult = null;
+  let metaMessageId = '';
+  let deliveryFormat = responsePlan.format;
+  let status = 'failed';
+  let errorMessage = '';
+
+  try {
+    sendResult = await igService.sendButtonResponse(senderId, responsePlan, {
+      allowFallbackToPlainText: false, // keep official web_url button integrity
+      onMetaFormatRejected: (info) => {
+        recordInstagramAdminEvent(
+          `[Instagram Button] Meta rejected ${info.format} for button "${button.title}": ${info.errorMessage}`,
+          {
+            workspaceId: igAccount.organization,
+            userId: igAccount.user,
+            stage: 'button_template_rejected',
+            errorCode: info.errorCode,
+            statusCode: info.statusCode,
+            responseBody: info.responseBody,
+            automationId,
+            buttonId,
+            senderId,
+          },
+          'ERROR'
+        );
+      },
+    });
+    const confirmation = isMetaDeliveryConfirmed(sendResult);
+    if (!confirmation.confirmed) {
+      throw new Error('Meta API did not confirm button response delivery.');
+    }
+    status = 'success';
+    metaMessageId = confirmation.messageId;
+    deliveryFormat = sendResult.deliveryFormat || responsePlan.format;
+  } catch (err) {
+    status = 'failed';
+    const metaErr = err.response?.data?.error;
+    errorMessage = metaErr?.message || err.message || 'Meta API failed to send button response';
+    logger.error(`[CommentDmEngine] Button response failed for "${button.title}" (${buttonId}): ${errorMessage}`, {
+      service: 'instagram',
+      provider: 'meta',
+      stage: 'button_response_send',
+      workspaceId: igAccount.organization,
+      userId: igAccount.user,
+      errorCode: metaErr?.code,
+      statusCode: err.response?.status,
+      responseBody: err.response?.data,
+      automationId,
+      buttonId,
+      senderId,
+    });
+  }
+
+  await InstagramActionLog.updateOne(
+    { actionId },
+    {
+      $set: {
+        status,
+        response: status === 'success'
+          ? { message_id: metaMessageId, deliveryFormat, confirmed: true }
+          : { error: errorMessage },
+        completedAt: new Date(),
+      },
+    }
+  );
+
+  // Admin audit log for button interaction event
+  recordInstagramAdminEvent(
+    `[Instagram Button Click] "${button.title}" (${button.actionType}) -> ${status}`,
+    {
+      workspaceId: igAccount.organization,
+      userId: igAccount.user,
+      stage: 'button_interaction',
+      automationId,
+      buttonId,
+      buttonTitle: button.title,
+      actionType: button.actionType,
+      eventType,
+      deliveryFormat,
+      metaMessageId,
+      status,
+      senderId,
+      ...(errorMessage ? { errorMessage } : {}),
+    },
+    status === 'success' ? 'INFO' : 'ERROR'
+  );
+
+  // Increment click count on PostAutomation button subdoc
+  if (status === 'success') {
+    PostAutomation.updateOne(
+      { _id: automation._id, 'buttons.buttonId': buttonId },
+      { $inc: { 'buttons.$.clickCount': 1 } }
+    ).catch((incErr) => {
+      logger.debug(`[CommentDmEngine] Could not increment clickCount: ${incErr.message}`);
+    });
+  }
+
+  // Record click inside matching CommentDmLog if this user came from a comment-to-DM
+  try {
+    const matchedLog = await CommentDmLog.findOne({
+      organization: igAccount.organization,
+      accountId: igAccount._id,
+      automationId: automation._id,
+      commenterId: String(senderId),
+    }).sort({ createdAt: -1 });
+
+    if (matchedLog) {
+      const clickEventId = String(event?.eventId || actionId);
+      const alreadyLogged = (matchedLog.buttonClicks || []).some((c) => c.eventId === clickEventId);
+      if (!alreadyLogged) {
+        matchedLog.buttonClicks.push({
+          buttonId,
+          buttonTitle: button.title,
+          actionType: button.actionType,
+          eventId: clickEventId,
+          clickedAt: new Date(),
+          responseStatus: status,
+          metaMessageId,
+        });
+        await matchedLog.save();
+        emitCommentDmUpdate(igAccount, matchedLog.toObject());
+      }
+    }
+  } catch (logErr) {
+    logger.debug(`[CommentDmEngine] Could not append buttonClick to CommentDmLog: ${logErr.message}`);
+  }
+
+  // Mirror the button interaction + response into the Inbox conversation
+  try {
+    let conversation = await Conversation.findOne({
+      organization: igAccount.organization,
+      platform: 'instagram',
+      customerIgId: String(senderId),
+    }).sort({ createdAt: -1 });
+
+    if (!conversation) {
+      conversation = await Conversation.create({
+        user: igAccount.user,
+        organization: igAccount.organization,
+        instagramAccount: igAccount._id,
+        platform: 'instagram',
+        customerIgId: String(senderId),
+        customerName: String(senderId),
+        status: 'active',
+        lastMessageAt: event?.providerTimestamp || new Date(),
+      });
+    }
+
+    await conversation.addMessage({
+      role: 'user',
+      content: button.title,
+      waMessageId: event?.messageId || event?.eventId || undefined,
+      type: eventType === 'quick_reply' ? 'button' : 'interactive',
+      media: {
+        interactiveType: eventType,
+        buttonId,
+        buttonTitle: button.title,
+        actionType: button.actionType,
+        automationId: String(automation._id),
+      },
+      timestamp: event?.providerTimestamp || new Date(),
+    });
+
+    if (status === 'success') {
+      await conversation.addMessage({
+        role: 'assistant',
+        content: responsePlan.responseText || button.title,
+        waMessageId: metaMessageId || `ig_btn_resp_${actionId}`,
+        type: responsePlan.hasUrlButton ? 'interactive' : 'text',
+        status: 'sent',
+        media: responsePlan.hasUrlButton
+          ? {
+              interactiveType: 'button_template',
+              buttonId,
+              url: responsePlan.url,
+              buttonTitle: button.urlButtonTitle || button.title,
+            }
+          : undefined,
+        timestamp: new Date(),
+      });
+    }
+
+    const recentMessages = await conversation.getRecentMessages();
+    if (igAccount.user) {
+      emitToUser(
+        igAccount.user.toString(),
+        'conversation_updated',
+        {
+          conversationId: conversation._id,
+          messages: recentMessages,
+          platform: 'instagram',
+          customerIgId: String(senderId),
+          customerName: conversation.customerName,
+        },
+        igAccount.organization?.toString()
+      );
+    }
+  } catch (convErr) {
+    logger.debug(`[CommentDmEngine] Could not record button click in conversation: ${convErr.message}`);
+  }
+
+  return {
+    handled: true,
+    status,
+    buttonId,
+    buttonTitle: button.title,
+    actionType: button.actionType,
+    automationId: String(automation._id),
+    deliveryFormat,
+    metaMessageId,
+    ...(errorMessage ? { error: errorMessage } : {}),
+  };
 }
 
 /**
@@ -313,8 +782,8 @@ async function syncAutomationComments(automation, { lookbackHours = 24, retryNot
 
     const existing = logMap.get(commentId);
     if (existing) {
-      // Skip already succeeded or already failed (failed rows are retried manually by user)
-      if (existing.dmStatus === 'success' || existing.dmStatus === 'failed') {
+      // Skip already succeeded, actively processing, or already failed (failed rows are retried manually by user)
+      if (existing.dmStatus === 'success' || existing.dmStatus === 'failed' || existing.dmStatus === 'processing') {
         result.skipped++;
         continue;
       }
@@ -415,6 +884,9 @@ module.exports = {
   sanitizeHttpUrl,
   doesCommentMatchAutomation,
   ensurePageWebhookSubscribed,
+  sendAutomationInitialDm,
+  handleInstagramButtonInteraction,
+  recordInstagramAdminEvent,
   processCommentForAutomation,
   syncAutomationComments,
   pollActiveCommentAutomations,

@@ -639,6 +639,24 @@ function isVoiceRequest(text) {
   return lower.includes('send voice') || lower.includes('voice message') || lower.includes('send audio') || lower.includes('voice note');
 }
 
+async function handleInstagramButtonClick(event, igAccount) {
+  const payloadString =
+    event.postbackPayload ||
+    event.payload?.postback?.payload ||
+    event.payload?.message?.quick_reply?.payload ||
+    '';
+  const senderId = event.senderId || event.payload?.sender?.id;
+
+  const { handleInstagramButtonInteraction } = require('../services/commentDmEngine');
+  return await handleInstagramButtonInteraction({
+    event,
+    igAccount,
+    senderId,
+    payloadString,
+    eventType: event.eventType === 'quick_reply' ? 'quick_reply' : 'postback',
+  });
+}
+
 async function processWebhookEvent(event) {
     const igAccount = event.instagramAccountId;
     let agent = await Agent.findOne({ instagramAccount: igAccount._id, isActive: true }) ||
@@ -647,7 +665,13 @@ async function processWebhookEvent(event) {
                 await Agent.findOne({ organization: igAccount.organization, isActive: true }) ||
                 await Agent.findOne({ user: igAccount.user, isActive: true });
     
-    if (event.eventType === 'message') {
+    if (event.eventType === 'postback' || event.eventType === 'quick_reply') {
+        const result = await handleInstagramButtonClick(event, igAccount);
+        // If quick_reply payload wasn't an Auto-DM button, fall back gracefully to normal DM handling
+        if (!result?.handled && event.eventType === 'quick_reply' && event.payload?.message?.text) {
+            await handleInstagramDM(event, igAccount, agent);
+        }
+    } else if (event.eventType === 'message') {
         await handleInstagramDM(event, igAccount, agent);
     } else if (event.eventType === 'message_edit') {
         await handleInstagramMessageEdit(event, igAccount, agent);
@@ -686,33 +710,46 @@ const instagramWebhookWorker = new Worker(IG_WEBHOOK_QUEUE_NAME, async (job) => 
     // Lock TTL to 300s (5 minutes) to safely handle long AI generation and OpenRouter fallbacks
     await withLock(lockKey, 300, async () => {
       
-      // P0 Fix: Find ALL pending events for this sender to process sequentially in strict FIFO order
+      // P0 Fix: Find ONLY queued/retrying events (never re-claim actively processing events!)
+      // and atomically transition each event to 'processing' before executing to prevent duplicates.
       const pendingEvents = await InstagramWebhookEvent.find({
         instagramAccountId,
         senderId: triggerEvent.senderId, // Matches either the DM sender or the commenter
-        status: { $in: ['queued', 'processing', 'retrying'] }
+        status: { $in: ['queued', 'retrying'] }
       }).sort({ providerTimestamp: 1 }).populate({ path: 'instagramAccountId', select: '+pageAccessToken +instagramAccessToken' });
       
       if (pendingEvents.length === 0) return;
 
-      for (const event of pendingEvents) {
+      for (const candidate of pendingEvents) {
+        const claimed = await InstagramWebhookEvent.findOneAndUpdate(
+          {
+            _id: candidate._id,
+            status: { $in: ['queued', 'retrying'] },
+          },
+          {
+            $set: { status: 'processing', processingStartedAt: new Date() },
+            $inc: { attempts: 1 },
+          },
+          { new: true }
+        ).populate({ path: 'instagramAccountId', select: '+pageAccessToken +instagramAccessToken' });
+
+        if (!claimed) {
+          logger.info(`[InstagramWorker] Event ${candidate._id} already claimed by another worker. Skipping duplicate.`);
+          continue;
+        }
+
         try {
-          event.status = 'processing';
-          event.processingStartedAt = new Date();
-          event.attempts += 1;
-          await event.save();
+          await processWebhookEvent(claimed);
 
-          await processWebhookEvent(event);
-
-          event.status = 'processed';
-          event.processedAt = new Date();
-          await event.save();
-          logger.info(`[InstagramWorker] Event ${event._id} processed successfully in batch.`);
+          claimed.status = 'processed';
+          claimed.processedAt = new Date();
+          await claimed.save();
+          logger.info(`[InstagramWorker] Event ${claimed._id} processed successfully in batch.`);
         } catch (eventErr) {
-          logger.error(`[InstagramWorker] Failed processing event ${event._id} in batch: ${eventErr.message}`);
-          event.status = 'retrying';
-          event.lastError = eventErr.message;
-          await event.save();
+          logger.error(`[InstagramWorker] Failed processing event ${claimed._id} in batch: ${eventErr.message}`);
+          claimed.status = 'retrying';
+          claimed.lastError = eventErr.message;
+          await claimed.save();
           throw eventErr; // Rethrow to let BullMQ handle retry for this batch
         }
       }

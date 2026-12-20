@@ -56,7 +56,7 @@ const commentDmLogSchema = new mongoose.Schema({
   },
   dmStatus: {
     type: String,
-    enum: ['success', 'failed', 'not_started'],
+    enum: ['success', 'failed', 'not_started', 'processing'],
     default: 'not_started',
     index: true,
   },
@@ -72,6 +72,35 @@ const commentDmLogSchema = new mongoose.Schema({
   dmMessageSent: {
     type: String,
     default: '',
+  },
+  metaMessageId: {
+    type: String,
+    default: '',
+    index: true,
+  },
+  deliveryFormat: {
+    type: String,
+    default: '',
+  },
+  buttonsSentCount: {
+    type: Number,
+    default: 0,
+  },
+  buttonClicks: {
+    type: [{
+      buttonId: { type: String, default: '' },
+      buttonTitle: { type: String, default: '' },
+      actionType: { type: String, default: '' },
+      eventId: { type: String, default: '' },
+      clickedAt: { type: Date, default: Date.now },
+      responseStatus: { type: String, default: 'sent' },
+      metaMessageId: { type: String, default: '' },
+    }],
+    default: [],
+  },
+  processingLockAt: {
+    type: Date,
+    default: null,
   },
   attempts: {
     type: Number,
