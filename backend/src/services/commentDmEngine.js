@@ -102,6 +102,130 @@ const emitCommentDmUpdate = (igAccount, logDoc) => {
   }
 };
 
+/**
+ * Persist an outbound Instagram Auto-DM (initial private reply, retry, or test DM)
+ * into the Inbox Conversation/Message collections and emit a live socket update.
+ * Non-blocking: failures are logged and never interrupt DM sending or status logging.
+ */
+async function mirrorAutoDmToInbox({
+  igAccount,
+  recipientId,
+  recipientName = '',
+  content,
+  messageId = '',
+  deliveryFormat = 'text',
+  buttons = [],
+  automationId = null,
+  commentId = '',
+  isTest = false,
+}) {
+  if (!igAccount?.organization || !recipientId || !content) return null;
+
+  const cleanRecipientId = String(recipientId).trim();
+  const cleanContent = String(content).trim();
+  if (!cleanRecipientId || !cleanContent) return null;
+
+  try {
+    let conversation = await Conversation.findOne({
+      organization: igAccount.organization,
+      platform: 'instagram',
+      customerIgId: cleanRecipientId,
+    }).sort({ createdAt: -1 });
+
+    const cleanName = String(recipientName || '').trim();
+    if (!conversation) {
+      conversation = await Conversation.create({
+        user: igAccount.user,
+        organization: igAccount.organization,
+        instagramAccount: igAccount._id,
+        platform: 'instagram',
+        customerIgId: cleanRecipientId,
+        customerName: cleanName || cleanRecipientId,
+        status: 'active',
+        lastMessageAt: new Date(),
+      });
+    } else {
+      let dirty = false;
+      if (!conversation.instagramAccount && igAccount._id) {
+        conversation.instagramAccount = igAccount._id;
+        dirty = true;
+      }
+      // Avoid overwriting an existing real display name with a raw numeric ID
+      if (
+        cleanName &&
+        cleanName !== cleanRecipientId &&
+        (!conversation.customerName || conversation.customerName === cleanRecipientId)
+      ) {
+        conversation.customerName = cleanName;
+        dirty = true;
+      }
+      if (dirty) {
+        await conversation.save().catch(() => {});
+      }
+    }
+
+    const isInteractive = Boolean(
+      deliveryFormat && deliveryFormat !== 'text' && deliveryFormat !== 'text_fallback'
+    );
+    const normalizedBtns = Array.isArray(buttons)
+      ? buttons
+          .filter((b) => b && b.title)
+          .map((b) => ({
+            title: b.title,
+            actionType: b.actionType,
+            url: b.url || undefined,
+          }))
+      : [];
+
+    const now = new Date();
+    await conversation.addMessage({
+      role: 'assistant',
+      content: cleanContent,
+      waMessageId: messageId ? String(messageId) : undefined,
+      type: isInteractive ? 'interactive' : 'text',
+      status: 'sent',
+      media: {
+        interactiveType: deliveryFormat || 'text',
+        isAutoDm: true,
+        isTest: Boolean(isTest),
+        automationId: automationId ? String(automationId) : undefined,
+        commentId: commentId ? String(commentId) : undefined,
+        buttons: normalizedBtns,
+      },
+      timestamp: now,
+    });
+
+    // Keep totalMessages in sync alongside messageCount updated inside addMessage()
+    const currentTotal = Number(conversation.totalMessages);
+    conversation.totalMessages = (Number.isFinite(currentTotal) ? currentTotal : 0) + 1;
+    conversation.lastMessageAt = now;
+    await conversation.save().catch(() => {});
+
+    const recentMessages = await conversation.getRecentMessages();
+    if (igAccount.user) {
+      emitToUser(
+        igAccount.user.toString(),
+        'conversation_updated',
+        {
+          conversationId: conversation._id,
+          messages: recentMessages,
+          platform: 'instagram',
+          status: conversation.status,
+          lastMessageAt: conversation.lastMessageAt,
+          customerIgId: cleanRecipientId,
+          customerName: conversation.customerName,
+        },
+        igAccount.organization?.toString()
+      );
+    }
+
+    return conversation;
+  } catch (err) {
+    logger.debug(`[CommentDmEngine] Could not mirror Auto-DM to inbox: ${err.message}`);
+    return null;
+  }
+}
+
 const upsertCommentDmLog = async ({ igAccount, mediaId, commentId, commenterId, commenterUsername, commentText, fields }) => {
   const logDoc = await CommentDmLog.findOneAndUpdate(
     { organization: igAccount.organization, commentId },
@@ -338,6 +462,19 @@ async function processCommentForAutomation({
         dmReason = outcome.fallbackUsed
           ? `DM sent via ${outcome.deliveryFormat} fallback`
           : `DM sent successfully (${outcome.deliveryFormat})`;
+
+        await mirrorAutoDmToInbox({
+          igAccount,
+          recipientId: outcome.confirmation.recipientId || commenterId,
+          recipientName: commenterUsername,
+          content: dmBody,
+          messageId: outcome.confirmation.messageId,
+          deliveryFormat: outcome.deliveryFormat,
+          buttons: normalizeAutomationButtons(postAutomation),
+          automationId: postAutomation._id,
+          commentId,
+          isTest: false,
+        });
       } catch (dmErr) {
         dmStatus = 'failed';
         const metaErr = dmErr.response?.data?.error;
@@ -887,6 +1024,7 @@ module.exports = {
   doesCommentMatchAutomation,
   ensurePageWebhookSubscribed,
   sendAutomationInitialDm,
+  mirrorAutoDmToInbox,
   handleInstagramButtonInteraction,
   recordInstagramAdminEvent,
   processCommentForAutomation,

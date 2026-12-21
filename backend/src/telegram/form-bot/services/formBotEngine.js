@@ -176,7 +176,85 @@ async function findPublishedFormsForBot(orgId, tgAccountId) {
   }).sort({ updatedAt: -1 });
 }
 
-async function sendPrompt({ client, chatId, form, session, tgUser, errorText = '', editMessageId = null }) {
+async function mirrorFormBotDmToInbox({
+  tgAccount,
+  chatId,
+  tgUser = {},
+  content,
+  sentMsg = null,
+  formId = null,
+  role = 'assistant',
+  messageId = null,
+}) {
+  if (!tgAccount?.organization || !tgAccount?.user || !chatId || !content) return;
+  try {
+    const Conversation = require('../../../models/Conversation');
+    const { emitToUser } = require('../../../utils/socket');
+
+    const cleanChatId = String(chatId);
+    const displayName = [tgUser?.firstName, tgUser?.username ? `(@${tgUser.username})` : ''].filter(Boolean).join(' ').trim();
+
+    let conversation = await Conversation.findOne({
+      organization: tgAccount.organization,
+      platform: 'telegram',
+      customerTgId: cleanChatId,
+    }).sort({ createdAt: -1 });
+
+    if (!conversation) {
+      // Do NOT attach an agent reference so Form Bot stays isolated from AI Bot Management
+      conversation = await Conversation.create({
+        user: tgAccount.user,
+        organization: tgAccount.organization,
+        telegramAccount: tgAccount._id,
+        platform: 'telegram',
+        customerTgId: cleanChatId,
+        customerName: displayName || cleanChatId,
+        customerUsername: tgUser?.username || '',
+        status: 'active',
+        lastMessageAt: new Date(),
+      });
+    }
+
+    const rawMsgId = messageId ?? sentMsg?.result?.message_id ?? null;
+    const msgId = rawMsgId !== null && rawMsgId !== undefined
+      ? `tg:${tgAccount._id}:${cleanChatId}:${rawMsgId}`
+      : undefined;
+
+    await conversation.addMessage({
+      role: role === 'user' ? 'user' : 'assistant',
+      content: String(content),
+      waMessageId: msgId,
+      type: 'text',
+      status: role === 'user' ? 'delivered' : 'sent',
+      media: {
+        source: 'telegram_form_bot',
+        formId: formId ? String(formId) : undefined,
+      },
+      tokens: 0,
+      timestamp: new Date(),
+    });
+
+    const recentMessages = await conversation.getRecentMessages();
+    emitToUser(
+      tgAccount.user.toString(),
+      'conversation_updated',
+      {
+        conversationId: conversation._id,
+        messages: recentMessages,
+        platform: 'telegram',
+        status: conversation.status,
+        lastMessageAt: conversation.lastMessageAt,
+        customerTgId: cleanChatId,
+        customerName: conversation.customerName,
+      },
+      tgAccount.organization?.toString()
+    );
+  } catch (err) {
+    // Non-blocking: Form Bot flow must succeed even if Inbox mirror fails
+  }
+}
+
+async function sendPrompt({ client, chatId, form, session, tgUser, tgAccount = null, errorText = '', editMessageId = null }) {
   const fields = getOrderedFields(form);
   if (fields.length === 0) {
     await client.sendMessage(chatId, 'This form does not have any questions configured yet.');
@@ -198,10 +276,11 @@ async function sendPrompt({ client, chatId, form, session, tgUser, errorText = '
   if (msgId && session) {
     session.lastMessageId = msgId;
   }
+  await mirrorFormBotDmToInbox({ tgAccount, chatId, tgUser, content: text, sentMsg: sent, formId: form._id });
   return sent;
 }
 
-async function sendSummary({ client, chatId, form, session, editMessageId = null }) {
+async function sendSummary({ client, chatId, form, session, tgAccount = null, tgUser = {}, editMessageId = null }) {
   const text = formatSummaryMessage(form, session.answers || {});
   const replyMarkup = buildSummaryKeyboard(form);
 
@@ -213,6 +292,7 @@ async function sendSummary({ client, chatId, form, session, editMessageId = null
   if (sent?.result?.message_id && session) {
     session.lastMessageId = sent.result.message_id;
   }
+  await mirrorFormBotDmToInbox({ tgAccount, chatId, tgUser, content: text, sentMsg: sent, formId: form._id });
   return sent;
 }
 
@@ -273,7 +353,7 @@ async function finalizeSubmission({ client, config, form, session, tgAccount, ch
   });
 
   const confirmText = form.confirmationMessage || 'Thank you! Your submission has been received.';
-  await client.sendMessage(chatId, confirmText, {
+  const sentConfirm = await client.sendMessage(chatId, confirmText, {
     reply_markup: {
       inline_keyboard: [
         [
@@ -285,6 +365,7 @@ async function finalizeSubmission({ client, config, form, session, tgAccount, ch
       ],
     },
   });
+  await mirrorFormBotDmToInbox({ tgAccount, chatId, tgUser, content: confirmText, sentMsg: sentConfirm, formId: form._id });
 
   // Optional admin notification chat
   if (config?.notifyChatId && String(config.notifyChatId) !== String(chatId)) {
@@ -321,7 +402,7 @@ async function advanceAfterValidAnswer({ client, config, form, session, tgAccoun
     session.currentStepIndex = nextIndex;
     session.status = 'collecting';
     await session.save();
-    await sendPrompt({ client, chatId, form, session, tgUser, editMessageId });
+    await sendPrompt({ client, chatId, form, session, tgUser, tgAccount, editMessageId });
     return;
   }
 
@@ -329,7 +410,7 @@ async function advanceAfterValidAnswer({ client, config, form, session, tgAccoun
     session.currentStepIndex = fields.length;
     session.status = 'confirming';
     await session.save();
-    await sendSummary({ client, chatId, form, session, editMessageId });
+    await sendSummary({ client, chatId, form, session, tgAccount, tgUser, editMessageId });
     return;
   }
 
@@ -400,8 +481,9 @@ async function startFormSession({ client, config, form, tgAccount, chatId, tgUse
   const intro = isRestart
     ? (config?.restartMessage || 'Restarting the form from the first question.')
     : (form.welcomeMessage || config?.welcomeMessage || 'Welcome! Please answer the questions below.');
-  await client.sendMessage(chatId, intro);
-  await sendPrompt({ client, chatId, form, session, tgUser });
+  const sentIntro = await client.sendMessage(chatId, intro);
+  await mirrorFormBotDmToInbox({ tgAccount, chatId, tgUser, content: intro, sentMsg: sentIntro, formId: form._id });
+  await sendPrompt({ client, chatId, form, session, tgUser, tgAccount });
 }
 
 async function handleCallbackQuery({ payload, tgAccount, config }) {
@@ -471,10 +553,9 @@ async function handleCallbackQuery({ payload, tgAccount, config }) {
         message: `User cancelled form "${form.title}"`,
       });
     }
-    await client.sendMessage(
-      chatId,
-      config?.cancelMessage || 'Form cancelled. Send your form command anytime to start again.'
-    );
+    const cancelCbText = config?.cancelMessage || 'Form cancelled. Send your form command anytime to start again.';
+    const sentCbCancel = await client.sendMessage(chatId, cancelCbText);
+    await mirrorFormBotDmToInbox({ tgAccount, chatId, tgUser, content: cancelCbText, sentMsg: sentCbCancel, formId: form._id });
     return { handled: true };
   }
 
@@ -517,7 +598,7 @@ async function handleCallbackQuery({ payload, tgAccount, config }) {
 
   const stepIndex = Number(parts[2]);
   if (!Number.isFinite(stepIndex) || stepIndex !== session.currentStepIndex || session.status !== 'collecting') {
-    await sendPrompt({ client, chatId, form, session, tgUser });
+    await sendPrompt({ client, chatId, form, session, tgUser, tgAccount });
     return { handled: true };
   }
 
@@ -602,13 +683,14 @@ async function handleCallbackQuery({ payload, tgAccount, config }) {
 
 async function handleTextMessage({ payload, tgAccount, config }) {
   const msg = payload.message;
-  if (!msg || !msg.chat?.id || !msg.from?.id) return { handled: false };
+  if (!msg || !msg.chat?.id || !(msg.from?.id || msg.chat?.id)) return { handled: false };
 
   const chatId = msg.chat.id;
+  const from = msg.from || msg.chat;
   const tgUser = {
-    id: String(msg.from.id),
-    username: msg.from.username || '',
-    firstName: [msg.from.first_name, msg.from.last_name].filter(Boolean).join(' '),
+    id: String(from.id),
+    username: from.username || '',
+    firstName: [from.first_name, from.last_name].filter(Boolean).join(' '),
   };
   const rawText = typeof msg.text === 'string' ? msg.text.trim() : '';
   const contactPhone = msg.contact?.phone_number ? String(msg.contact.phone_number) : '';
@@ -617,38 +699,84 @@ async function handleTextMessage({ payload, tgAccount, config }) {
   if (!effectiveInput) return { handled: false };
 
   const client = new FormBotTelegramClient(tgAccount.botToken);
-  const cmdToken = rawText.startsWith('/') ? normalizeCommand(rawText.split(/\s+/)[0]) : '';
+  const parts = rawText.split(/\s+/);
+  // Strip optional @BotUsername suffix (e.g. /forms@MyBot -> /forms)
+  const rawCmdPart = rawText.startsWith('/') ? parts[0].split('@')[0] : '';
+  const cmdToken = rawCmdPart ? normalizeCommand(rawCmdPart) : '';
+  const cmdArg = parts.length > 1 ? parts.slice(1).join(' ').trim() : '';
   const configuredEntry = normalizeCommand(config?.entryCommand || '/forms');
 
-  // Check if message matches Form Bot entry command or a specific published form's trigger command
-  if (isBotEligible(config, tgAccount) && cmdToken) {
-    if (cmdToken === configuredEntry || cmdToken === '/form' || cmdToken === '/forms') {
-      const forms = await findPublishedFormsForBot(tgAccount.organization, tgAccount._id);
-      if (forms.length === 0) {
-        await client.sendMessage(chatId, 'No forms are published yet. Please check back later.');
-        return { handled: true };
-      }
-      if (forms.length === 1) {
-        await startFormSession({ client, config, form: forms[0], tgAccount, chatId, tgUser });
-        return { handled: true };
-      }
-      await client.sendMessage(
-        chatId,
-        config.welcomeMessage || 'Welcome! Please choose a form below to get started.',
-        { reply_markup: buildFormPickerKeyboard(forms) }
-      );
-      return { handled: true };
-    }
-
-    const matchingForm = await FormBotForm.findOne({
+  // Support unambiguous Telegram deep-links: https://t.me/<bot>?start=form_<slug>
+  if (cmdToken === '/start' && /^form_[a-z0-9-]+$/i.test(cmdArg)) {
+    const slug = cmdArg.slice(5).toLowerCase();
+    const deepLinkForm = await FormBotForm.findOne({
       organization: tgAccount.organization,
       status: 'published',
-      triggerCommand: cmdToken,
+      slug,
       $or: [{ telegramAccount: null }, { telegramAccount: tgAccount._id }],
     });
-    if (matchingForm) {
-      await startFormSession({ client, config, form: matchingForm, tgAccount, chatId, tgUser });
+    if (deepLinkForm) {
+      await mirrorFormBotDmToInbox({
+        tgAccount, chatId, tgUser, content: effectiveInput, role: 'user', messageId: msg.message_id, formId: deepLinkForm._id,
+      });
+      await startFormSession({ client, config, form: deepLinkForm, tgAccount, chatId, tgUser });
       return { handled: true };
+    }
+  }
+
+  // Check if message matches Form Bot entry command or a specific published form's trigger command
+  if (cmdToken) {
+    const isEntryCmd = cmdToken === configuredEntry || cmdToken === '/form' || cmdToken === '/forms';
+    if (!isBotEligible(config, tgAccount)) {
+      if (isEntryCmd) {
+        await logFormBotActivity({
+          organization: tgAccount.organization,
+          telegramAccount: tgAccount._id,
+          telegramUserId: tgUser.id,
+          telegramUsername: tgUser.username,
+          action: 'form_bot_disabled_ignored',
+          message: `Ignored "${cmdToken}" because Form Bot is disabled or linked to another bot`,
+        });
+      }
+    } else {
+      if (isEntryCmd) {
+        await mirrorFormBotDmToInbox({
+          tgAccount, chatId, tgUser, content: effectiveInput, role: 'user', messageId: msg.message_id,
+        });
+        const forms = await findPublishedFormsForBot(tgAccount.organization, tgAccount._id);
+        if (forms.length === 0) {
+          const emptyText = 'No forms are published yet. Please check back later.';
+          const sentEmpty = await client.sendMessage(chatId, emptyText);
+          await mirrorFormBotDmToInbox({ tgAccount, chatId, tgUser, content: emptyText, sentMsg: sentEmpty });
+          return { handled: true };
+        }
+        if (forms.length === 1) {
+          await startFormSession({ client, config, form: forms[0], tgAccount, chatId, tgUser });
+          return { handled: true };
+        }
+        const pickerText = config.welcomeMessage || 'Welcome! Please choose a form below to get started.';
+        const sentPicker = await client.sendMessage(
+          chatId,
+          pickerText,
+          { reply_markup: buildFormPickerKeyboard(forms) }
+        );
+        await mirrorFormBotDmToInbox({ tgAccount, chatId, tgUser, content: pickerText, sentMsg: sentPicker });
+        return { handled: true };
+      }
+
+      const matchingForm = await FormBotForm.findOne({
+        organization: tgAccount.organization,
+        status: 'published',
+        triggerCommand: cmdToken,
+        $or: [{ telegramAccount: null }, { telegramAccount: tgAccount._id }],
+      });
+      if (matchingForm) {
+        await mirrorFormBotDmToInbox({
+          tgAccount, chatId, tgUser, content: effectiveInput, role: 'user', messageId: msg.message_id, formId: matchingForm._id,
+        });
+        await startFormSession({ client, config, form: matchingForm, tgAccount, chatId, tgUser });
+        return { handled: true };
+      }
     }
   }
 
@@ -665,6 +793,11 @@ async function handleTextMessage({ payload, tgAccount, config }) {
     // NOT a Form Bot message — hand back to existing Bot Management untouched!
     return { handled: false };
   }
+
+  // Mirror inbound user response into Inbox for active Form Bot session
+  await mirrorFormBotDmToInbox({
+    tgAccount, chatId, tgUser, content: effectiveInput, role: 'user', messageId: msg.message_id, formId: activeSession.formId,
+  });
 
   // Prevent duplicate webhook processing
   const updateId = payload.update_id ? String(payload.update_id) : '';
@@ -689,7 +822,9 @@ async function handleTextMessage({ payload, tgAccount, config }) {
     activeSession.status = 'cancelled';
     activeSession.multiSelectDraft = [];
     await activeSession.save();
-    await client.sendMessage(chatId, config?.cancelMessage || 'Form cancelled.');
+    const cancelText = config?.cancelMessage || 'Form cancelled.';
+    const sentCancel = await client.sendMessage(chatId, cancelText);
+    await mirrorFormBotDmToInbox({ tgAccount, chatId, tgUser, content: cancelText, sentMsg: sentCancel, formId: form._id });
     return { handled: true };
   }
   if (lower === '/restart' || lower === 'restart') {
@@ -703,7 +838,7 @@ async function handleTextMessage({ payload, tgAccount, config }) {
     activeSession.status = 'collecting';
     activeSession.expiresAt = buildExpiryDate(config);
     await activeSession.save();
-    await sendPrompt({ client, chatId, form, session: activeSession, tgUser });
+    await sendPrompt({ client, chatId, form, session: activeSession, tgUser, tgAccount });
     return { handled: true };
   }
 
@@ -712,7 +847,7 @@ async function handleTextMessage({ payload, tgAccount, config }) {
       await finalizeSubmission({ client, config, form, session: activeSession, tgAccount, chatId, tgUser });
       return { handled: true };
     }
-    await sendSummary({ client, chatId, form, session: activeSession });
+    await sendSummary({ client, chatId, form, session: activeSession, tgAccount, tgUser });
     return { handled: true };
   }
 
@@ -739,6 +874,7 @@ async function handleTextMessage({ payload, tgAccount, config }) {
       form,
       session: activeSession,
       tgUser,
+      tgAccount,
       errorText: result.error || config?.fallbackInvalidMessage || 'Invalid response.',
     });
     await activeSession.save();

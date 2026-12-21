@@ -6,9 +6,11 @@ const { CALLBACK_PREFIX } = require('../utils/formBotConstants');
 const { logFormBotActivity } = require('../services/formBotActivityService');
 const logger = require('../../../utils/logger');
 
+const escapeRegex = (str) => String(str || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
 // Fast in-memory duplicate update guard (keeps Form Bot idempotent under retries)
 const recentFormBotUpdates = new Map();
-function isDuplicateUpdate(key) {
+function hasRecentUpdate(key) {
   if (!key) return false;
   const now = Date.now();
   if (recentFormBotUpdates.size > 3000) {
@@ -16,21 +18,25 @@ function isDuplicateUpdate(key) {
       if (now - ts > 1800000) recentFormBotUpdates.delete(k);
     }
   }
-  if (recentFormBotUpdates.has(key)) return true;
-  recentFormBotUpdates.set(key, now);
-  return false;
+  return recentFormBotUpdates.has(key);
+}
+function markRecentUpdate(key) {
+  if (!key) return;
+  recentFormBotUpdates.set(key, Date.now());
 }
 
 async function resolveTelegramAccount(botUsername) {
   let tgAccount = null;
-  if (botUsername) {
+  const cleanUsername = String(botUsername || '').trim().replace(/^@+/, '');
+  if (cleanUsername) {
+    const botRegex = new RegExp(`^${escapeRegex(cleanUsername)}$`, 'i');
     tgAccount = await TelegramAccount.findOne({
-      botUsername,
+      botUsername: botRegex,
       status: 'connected',
       isActive: true,
     }).select('+botToken');
     if (!tgAccount) {
-      tgAccount = await TelegramAccount.findOne({ botUsername }).select('+botToken');
+      tgAccount = await TelegramAccount.findOne({ botUsername: botRegex }).select('+botToken');
     }
   }
   if (!tgAccount) {
@@ -51,26 +57,29 @@ async function tryHandleUpdate(payload) {
     Boolean(payload.callback_query?.data) &&
     String(payload.callback_query.data).startsWith(CALLBACK_PREFIX);
 
-  const hasMessage = Boolean(payload.message?.chat?.id && payload.message?.from?.id);
+  const hasMessage = Boolean(
+    payload.message?.chat?.id && (payload.message?.from?.id || payload.message?.chat?.id)
+  );
 
   // Fast exit: neither a Form Bot callback nor a Telegram message
   if (!isFormCallback && !hasMessage) {
     return { handled: false };
   }
 
-  const updateKey = payload.update_id
-    ? `u:${payload.botUsername || 'default'}:${payload.update_id}`
-    : isFormCallback && payload.callback_query?.id
-      ? `cq:${payload.callback_query.id}`
-      : hasMessage && payload.message?.message_id
-        ? `m:${payload.message.chat.id}:${payload.message.message_id}`
-        : '';
-
   // Only reserve dedup slot AFTER confirming Form Bot actually claims the update
   const tgAccount = await resolveTelegramAccount(payload.botUsername);
   if (!tgAccount || !tgAccount.botToken) {
     return { handled: false };
   }
+
+  const updateKey =
+    payload.update_id !== undefined && payload.update_id !== null
+      ? `u:${String(tgAccount._id)}:${payload.update_id}`
+      : isFormCallback && payload.callback_query?.id
+        ? `cq:${String(tgAccount._id)}:${payload.callback_query.id}`
+        : hasMessage && payload.message?.message_id !== undefined
+          ? `m:${String(tgAccount._id)}:${payload.message.chat.id}:${payload.message.message_id}`
+          : '';
 
   const org = await Organization.findOne({
     _id: tgAccount.organization,
@@ -91,11 +100,13 @@ async function tryHandleUpdate(payload) {
 
   // Fast check: if this is a Form Bot callback or has an active session/command
   if (isFormCallback) {
-    if (updateKey && isDuplicateUpdate(updateKey)) {
+    if (updateKey && hasRecentUpdate(updateKey)) {
       return { handled: true, duplicate: true };
     }
     try {
-      return await handleCallbackQuery({ payload, tgAccount, config });
+      const result = await handleCallbackQuery({ payload, tgAccount, config });
+      if (result?.handled && updateKey) markRecentUpdate(updateKey);
+      return result;
     } catch (err) {
       logger.error(`[FormBot] Callback handler failed: ${err.message}`);
       await logFormBotActivity({
@@ -108,12 +119,14 @@ async function tryHandleUpdate(payload) {
     }
   }
 
+  if (updateKey && hasRecentUpdate(updateKey)) {
+    return { handled: true, duplicate: true };
+  }
+
   try {
     const result = await handleTextMessage({ payload, tgAccount, config });
     if (result?.handled && updateKey) {
-      if (isDuplicateUpdate(updateKey)) {
-        return { handled: true, duplicate: true };
-      }
+      markRecentUpdate(updateKey);
     }
     return result || { handled: false };
   } catch (err) {

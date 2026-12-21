@@ -213,10 +213,29 @@ async function handleInstagramDM(event, igAccount, agent) {
       text = userMessageText; 
     } catch (sttError) {
       logger.error(`Failed to transcribe incoming IG audio: ${sttError.message}`);
-      await executeActionIdempotent(
+      const audioErrorText = "Sorry, I couldn't properly hear your audio message. Could you please send it as text?";
+      const audioErrSend = await executeActionIdempotent(
         `ig_action_err_${event._id}`, event._id, igAccount._id, 'send_text', senderId, {},
-        () => igService.sendTextMessage(igAccount.igAccountId, senderId, "Sorry, I couldn't properly hear your audio message. Could you please send it as text?")
+        () => igService.sendTextMessage(igAccount.igAccountId, senderId, audioErrorText)
       );
+      if (audioErrSend) {
+        await conversation.addMessage({
+          role: 'assistant',
+          content: audioErrorText,
+          waMessageId: audioErrSend?.message_id || `ig_action_err_${event._id}`,
+          type: 'text',
+          status: 'sent',
+          timestamp: new Date(),
+        }).catch(() => {});
+        const errMsgs = await conversation.getRecentMessages();
+        emitToUser(igAccount.user.toString(), 'conversation_updated', {
+          conversationId: conversation._id,
+          messages: errMsgs,
+          platform: 'instagram',
+          customerIgId: senderId,
+          customerName: conversation.customerName,
+        }, igAccount.organization?.toString());
+      }
       return;
     }
   }
@@ -282,10 +301,30 @@ async function handleInstagramDM(event, igAccount, agent) {
       platform: 'instagram',
     }, igAccount.organization?.toString());
     
-    await executeActionIdempotent(
+    const handoffReplyText = agent.humanHandoffMessage || "Connecting you to a human agent.";
+    const handoffSend = await executeActionIdempotent(
       `ig_action_handoff_${event._id}`, event._id, igAccount._id, 'send_text', senderId, {},
-      () => igService.sendTextMessage(igAccount.igAccountId, senderId, agent.humanHandoffMessage || "Connecting you to a human agent.")
+      () => igService.sendTextMessage(igAccount.igAccountId, senderId, handoffReplyText)
     );
+    if (handoffSend) {
+      await conversation.addMessage({
+        role: 'assistant',
+        content: handoffReplyText,
+        waMessageId: handoffSend?.message_id || `ig_action_handoff_${event._id}`,
+        type: 'text',
+        status: 'sent',
+        timestamp: new Date(),
+      }).catch(() => {});
+      const updatedHandoffMsgs = await conversation.getRecentMessages();
+      emitToUser(igAccount.user.toString(), 'conversation_updated', {
+        conversationId: conversation._id,
+        messages: updatedHandoffMsgs,
+        platform: 'instagram',
+        status: conversation.status,
+        customerIgId: senderId,
+        customerName: conversation.customerName,
+      }, igAccount.organization?.toString());
+    }
     return;
   }
 

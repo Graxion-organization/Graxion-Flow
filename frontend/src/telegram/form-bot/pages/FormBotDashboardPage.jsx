@@ -15,6 +15,8 @@ import {
   ScrollText,
   AlertCircle,
   X,
+  Link2,
+  Power,
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { useFormBotData } from '../hooks/useFormBot';
@@ -57,6 +59,7 @@ export default function FormBotDashboardPage({ onOpenBotManagement }) {
 
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
+  const [enablingBot, setEnablingBot] = useState(false);
 
   const filteredForms = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -108,12 +111,51 @@ export default function FormBotDashboardPage({ onOpenBotManagement }) {
     setBusyFormId(form._id);
     try {
       await formBotApi.togglePublish(form._id, nextStatus);
-      toast.success(nextStatus === 'published' ? 'Form published' : 'Form unpublished (moved to Draft)');
+      if (nextStatus === 'published' && config && !config.enabled) {
+        toast.success('Form published! Click Enable Form Bot above to receive Telegram responses.');
+      } else {
+        toast.success(nextStatus === 'published' ? 'Form published' : 'Form unpublished (moved to Draft)');
+      }
       await refreshAll();
     } catch (err) {
       toast.error(err?.response?.data?.message || 'Could not update form status');
     } finally {
       setBusyFormId(null);
+    }
+  };
+
+  const handleEnableFormBot = async () => {
+    setEnablingBot(true);
+    try {
+      const res = await formBotApi.updateConfig({ enabled: true });
+      if (res.data?.data?.config) {
+        setConfig(res.data.data.config);
+      }
+      toast.success(`Form Bot enabled! Send ${config?.entryCommand || '/forms'} on Telegram to test.`);
+      await refreshAll();
+    } catch (err) {
+      toast.error(err?.response?.data?.message || 'Could not enable Form Bot');
+    } finally {
+      setEnablingBot(false);
+    }
+  };
+
+  const handleCopyFormLink = async (form) => {
+    const assignedBotObj =
+      typeof form.telegramAccount === 'object' && form.telegramAccount
+        ? form.telegramAccount
+        : bots.find((b) => String(b._id) === String(config?.telegramAccount || '')) || bots[0];
+    if (!assignedBotObj?.botUsername || !form.slug) {
+      toast.error('Connect a Telegram bot first to generate a share link.');
+      return;
+    }
+    const cleanUser = String(assignedBotObj.botUsername).replace(/^@+/, '');
+    const url = `https://t.me/${cleanUser}?start=form_${form.slug}`;
+    try {
+      await navigator.clipboard.writeText(url);
+      toast.success('Telegram form link copied!');
+    } catch {
+      toast.success(`Link: ${url}`);
     }
   };
 
@@ -212,6 +254,31 @@ export default function FormBotDashboardPage({ onOpenBotManagement }) {
               Open Bot Management
             </button>
           )}
+        </div>
+      )}
+
+      {/* Calm action notice when Form Bot is disabled so users know why /forms does not reply */}
+      {!loading && bots.length > 0 && config && !config.enabled && (
+        <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 rounded-xl border border-amber-200 dark:border-amber-500/25 bg-amber-50 dark:bg-amber-500/10 text-sm text-amber-800 dark:text-amber-200">
+          <div className="flex items-center gap-2.5">
+            <Power size={16} className="shrink-0" />
+            <span>
+              Form Bot is currently paused. Enable it to respond to{' '}
+              <code className="font-mono text-xs px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-500/20">
+                {config.entryCommand || '/forms'}
+              </code>{' '}
+              and form trigger commands on Telegram.
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={handleEnableFormBot}
+            disabled={enablingBot}
+            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-[#FF6A00] hover:bg-[#e55f00] text-white text-xs font-semibold disabled:opacity-60 shrink-0"
+          >
+            {enablingBot && <Loader2 size={13} className="animate-spin" />}
+            Enable Form Bot
+          </button>
         </div>
       )}
 
@@ -362,6 +429,16 @@ export default function FormBotDashboardPage({ onOpenBotManagement }) {
                           </td>
                           <td className="py-3.5 px-5">
                             <div className="flex items-center justify-end gap-1">
+                              {form.status === 'published' && bots.length > 0 && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleCopyFormLink(form)}
+                                  title="Copy Telegram deep link"
+                                  className="p-2 rounded-lg text-slate-500 hover:text-[#FF6A00] dark:text-slate-400 dark:hover:text-[#FF6A00] hover:bg-slate-100 dark:hover:bg-white/10 transition-colors"
+                                >
+                                  <Link2 size={15} />
+                                </button>
+                              )}
                               <button
                                 type="button"
                                 onClick={() => setPreviewForm(form)}

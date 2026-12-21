@@ -367,6 +367,17 @@ startDeletionScheduler();
 startInstagramWorker();
 startCommentDmLiveEngine();
 
+// Verify and repair Telegram webhooks on startup when public backend URL env var is configured
+try {
+  const { syncConnectedTelegramWebhooksOnStartup } = require('./controllers/telegramController');
+  const tgSyncTimer = setTimeout(() => {
+    syncConnectedTelegramWebhooksOnStartup().catch(() => {});
+  }, 5000);
+  if (typeof tgSyncTimer.unref === 'function') tgSyncTimer.unref();
+} catch (err) {
+  logger.warn('Telegram startup webhook sync skipped:', err.message);
+}
+
 // Initialize BullMQ broadcast worker in inline mode (for single-process hosts like Render)
 let inlineBroadcastModule = null;
 if (process.env.DISABLE_INLINE_WORKERS !== 'true') {

@@ -229,6 +229,27 @@ export default function TelegramPage() {
                         Last Telegram Error: {wh.lastErrorMessage}
                       </p>
                     )}
+                    {wh.diagnostics && (
+                      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 pt-1 text-[11px] text-gray-500 dark:text-slate-400">
+                        <span className="tabular-nums">
+                          Received (24h): {wh.diagnostics.receivedLast24h ?? 0}
+                        </span>
+                        {wh.diagnostics.lastReceivedAt && (
+                          <>
+                            <span>·</span>
+                            <span>
+                              Last received: {new Date(wh.diagnostics.lastReceivedAt).toLocaleString()}
+                              {wh.diagnostics.lastStatus ? ` (${wh.diagnostics.lastStatus})` : ''}
+                            </span>
+                          </>
+                        )}
+                      </div>
+                    )}
+                    {wh.diagnostics?.lastProcessingError && (
+                      <p className="text-rose-600 dark:text-rose-400 text-[11px]">
+                        Last Backend Error: {wh.diagnostics.lastProcessingError}
+                      </p>
+                    )}
                   </div>
                 )}
               </div>

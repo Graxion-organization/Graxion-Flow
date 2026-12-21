@@ -31,12 +31,48 @@ function markRecentTgMessage(msgKey) {
   recentTgMessageIds.set(msgKey, Date.now());
 }
 
+async function persistAndEmitTelegramReply({ tgAccount, conversation, chatId, content, sentMsg }) {
+  if (!conversation || !content) return;
+  try {
+    const waMessageId = sentMsg?.result?.message_id
+      ? `tg:${tgAccount._id}:${chatId}:${sentMsg.result.message_id}`
+      : undefined;
+    await conversation.addMessage({
+      role: 'assistant',
+      content: String(content),
+      waMessageId,
+      type: 'text',
+      status: 'sent',
+      tokens: 0,
+      timestamp: new Date(),
+    });
+    const updatedMessages = await conversation.getRecentMessages();
+    emitToUser(
+      tgAccount.user.toString(),
+      'conversation_updated',
+      {
+        conversationId: conversation._id,
+        messages: updatedMessages,
+        platform: 'telegram',
+        status: conversation.status,
+        lastMessageAt: conversation.lastMessageAt,
+        customerTgId: conversation.customerTgId || String(chatId),
+        customerName: conversation.customerName,
+      },
+      tgAccount.organization?.toString()
+    );
+  } catch (err) {
+    logger.debug(`[TELEGRAM_REPLY_MIRROR_SKIPPED] ${err.message}`);
+  }
+}
+
 // POST - Telegram Webhook Receiver
 // Immediately acknowledges HTTP 200 to Telegram, records WebhookLog, and processes
 // directly with bounded retry so stalled BullMQ/Redis workers cannot silently drop messages.
 exports.receiveMessage = async (req, res) => {
   try {
-    const botUsername = req.params.botUsername || req.query.botUsername || '';
+    const rawBotUsername = req.params.botUsername || req.query.botUsername || '';
+    const botUsername = String(rawBotUsername).trim().replace(/^@+/, '');
     const payload = {
       ...req.body,
       botUsername,
@@ -256,10 +292,14 @@ exports.processWebhookPayload = async (payload) => {
     }
 
     // 4. Conversation-scoped DB deduplication (supports both new namespaced ID and legacy bare message_id)
+    const candidateIds = [scopedTgMsgId];
+    if (messageId !== undefined && messageId !== null && String(messageId).trim() !== '') {
+      candidateIds.push(String(messageId));
+    }
     const existingMessage = await Message.findOne({
       conversationId: conversation._id,
       role: 'user',
-      waMessageId: { $in: [scopedTgMsgId, messageId.toString()] },
+      waMessageId: { $in: candidateIds },
     });
     if (existingMessage) {
       markRecentTgMessage(scopedTgMsgId);
@@ -324,7 +364,9 @@ exports.processWebhookPayload = async (payload) => {
     // 7. Handle Contact Sharing
     if (contact) {
       logger.info(`[CONTACT_SHARED] Handled contact share for Telegram user ${fromId}`);
-      await tgService.sendTextMessage(chatId, "Thank you! Your phone number has been verified. How can we assist you today?").catch(() => {});
+      const contactReply = "Thank you! Your phone number has been verified. How can we assist you today?";
+      const sentContact = await tgService.sendTextMessage(chatId, contactReply).catch(() => null);
+      await persistAndEmitTelegramReply({ tgAccount, conversation, chatId, content: contactReply, sentMsg: sentContact });
       return;
     }
 
@@ -404,7 +446,8 @@ exports.processWebhookPayload = async (payload) => {
       }, tgAccount.organization?.toString());
 
       const handoffMsg = agent.humanHandoffMessage || "Connecting you to a human agent. Please hold on...";
-      await tgService.sendTextMessage(chatId, handoffMsg).catch(() => {});
+      const sentHandoff = await tgService.sendTextMessage(chatId, handoffMsg).catch(() => null);
+      await persistAndEmitTelegramReply({ tgAccount, conversation, chatId, content: handoffMsg, sentMsg: sentHandoff });
       return;
     }
 
@@ -461,7 +504,8 @@ exports.processWebhookPayload = async (payload) => {
     const withinHours = AIService.isWithinBusinessHours(agent.businessHours);
     if (!withinHours && agent.outOfHoursMessage) {
       logger.info('[OUT_OF_HOURS] Telegram message received outside business hours', { conversationId: conversation._id });
-      await tgService.sendTextMessage(chatId, agent.outOfHoursMessage).catch(() => {});
+      const sentOoh = await tgService.sendTextMessage(chatId, agent.outOfHoursMessage).catch(() => null);
+      await persistAndEmitTelegramReply({ tgAccount, conversation, chatId, content: agent.outOfHoursMessage, sentMsg: sentOoh });
       return;
     }
 

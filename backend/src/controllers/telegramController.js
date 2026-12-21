@@ -3,6 +3,27 @@ const AppError = require('../utils/AppError');
 const TelegramService = require('../services/telegramService');
 const logger = require('../utils/logger');
 
+const WebhookLog = require('../models/WebhookLog');
+
+function getHostname(urlStr) {
+  try {
+    return new URL(urlStr).hostname.toLowerCase();
+  } catch {
+    return '';
+  }
+}
+
+function isFrontendOrLocalHost(host) {
+  const clean = String(host || '').toLowerCase().split(':')[0].trim();
+  if (!clean) return true;
+  if (clean === 'localhost' || clean === '127.0.0.1' || clean === '0.0.0.0') return true;
+  if (clean.endsWith('.vercel.app')) return true;
+  const frontendHost = getHostname(process.env.FRONTEND_URL);
+  if (frontendHost && clean === frontendHost) return true;
+  if (clean === 'flow.graxion.in' || clean === 'www.flow.graxion.in') return true;
+  return false;
+}
+
 function resolveWebhookBaseUrl(req) {
   const candidates = [
     process.env.BACKEND_URL,
@@ -12,20 +33,75 @@ function resolveWebhookBaseUrl(req) {
   ];
   for (const raw of candidates) {
     const cleaned = String(raw || '').trim().replace(/\/+$/, '');
-    if (cleaned && /^https?:\/\//i.test(cleaned)) {
+    if (cleaned && /^https?:\/\//i.test(cleaned) && !isFrontendOrLocalHost(getHostname(cleaned))) {
       return cleaned;
     }
   }
-  const forwardedProto = String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim();
-  const proto = forwardedProto || req.protocol || 'https';
-  const forwardedHost = String(req.headers['x-forwarded-host'] || '').split(',')[0].trim();
-  const host = forwardedHost || req.get('host');
-  return `${proto}://${host}`.replace(/\/+$/, '');
+  const directHost = String(req?.get?.('host') || '').trim();
+  const forwardedHost = String(req?.headers?.['x-forwarded-host'] || '').split(',')[0].trim();
+  const chosenHost =
+    directHost && !isFrontendOrLocalHost(directHost)
+      ? directHost
+      : forwardedHost && !isFrontendOrLocalHost(forwardedHost)
+        ? forwardedHost
+        : directHost || forwardedHost;
+
+  const isLocal = isFrontendOrLocalHost(chosenHost) && /localhost|127\.0\.0\.1/i.test(chosenHost);
+  const forwardedProto = String(req?.headers?.['x-forwarded-proto'] || '').split(',')[0].trim();
+  const proto = isLocal ? 'http' : (forwardedProto === 'https' || !forwardedProto ? 'https' : req?.protocol || 'https');
+  return `${proto}://${chosenHost}`.replace(/\/+$/, '');
+}
+
+function resolveEnvWebhookBaseUrl() {
+  const candidates = [
+    process.env.BACKEND_URL,
+    process.env.BASE_URL,
+    process.env.RENDER_EXTERNAL_URL,
+    process.env.API_URL,
+  ];
+  for (const raw of candidates) {
+    const cleaned = String(raw || '').trim().replace(/\/+$/, '');
+    if (cleaned && /^https?:\/\//i.test(cleaned) && !isFrontendOrLocalHost(getHostname(cleaned))) {
+      return cleaned;
+    }
+  }
+  return '';
 }
 
 function buildWebhookUrl(req, botUsername) {
+  const cleanUser = String(botUsername || '').trim().replace(/^@+/, '');
   const baseUrl = resolveWebhookBaseUrl(req);
-  return `${baseUrl}/api/telegram/webhook/${encodeURIComponent(botUsername)}`;
+  return `${baseUrl}/api/telegram/webhook/${encodeURIComponent(cleanUser)}`;
+}
+
+async function getRecentWebhookDiagnostics(botUsername) {
+  try {
+    const botKey = String(botUsername || '').trim().replace(/^@+/, '').toLowerCase().replace(/[^a-z0-9_]/g, '');
+    const filter = { platform: 'telegram' };
+    if (botKey) {
+      filter.webhookId = new RegExp(`^telegram-${botKey}-`, 'i');
+    }
+    const [totalRecent, lastLog, lastError] = await Promise.all([
+      WebhookLog.countDocuments({
+        ...filter,
+        createdAt: { $gte: new Date(Date.now() - 24 * 60 * 60 * 1000) },
+      }),
+      WebhookLog.findOne(filter).sort({ createdAt: -1 }).select('status eventType createdAt processedAt error rejectionReason').lean(),
+      WebhookLog.findOne({ ...filter, status: { $in: ['FAILED', 'DEAD_LETTER'] } })
+        .sort({ createdAt: -1 })
+        .select('error rejectionReason createdAt')
+        .lean(),
+    ]);
+    return {
+      receivedLast24h: totalRecent,
+      lastReceivedAt: lastLog?.createdAt || null,
+      lastEventType: lastLog?.eventType || null,
+      lastStatus: lastLog?.status || null,
+      lastProcessingError: lastError?.error || lastError?.rejectionReason || null,
+    };
+  } catch {
+    return null;
+  }
 }
 
 exports.connectAccount = async (req, res, next) => {
@@ -131,6 +207,8 @@ exports.getWebhookStatus = async (req, res, next) => {
       allowedUpdates.length === 0 ||
       (allowedUpdates.includes('message') && allowedUpdates.includes('callback_query'));
 
+    const diagnostics = await getRecentWebhookDiagnostics(account.botUsername);
+
     res.status(200).json({
       status: 'success',
       data: {
@@ -143,6 +221,7 @@ exports.getWebhookStatus = async (req, res, next) => {
         lastErrorMessage: info.last_error_message || null,
         allowedUpdates,
         hasRequiredUpdates,
+        diagnostics,
       },
     });
   } catch (err) {
@@ -179,6 +258,8 @@ exports.syncWebhook = async (req, res, next) => {
       pendingUpdateCount: Number(info.pending_update_count || 0),
     });
 
+    const diagnostics = await getRecentWebhookDiagnostics(account.botUsername);
+
     res.status(200).json({
       status: 'success',
       message: 'Webhook synced successfully',
@@ -192,6 +273,7 @@ exports.syncWebhook = async (req, res, next) => {
         lastErrorMessage: info.last_error_message || null,
         allowedUpdates: Array.isArray(info.allowed_updates) ? info.allowed_updates : [],
         hasRequiredUpdates: true,
+        diagnostics,
       },
     });
   } catch (err) {
@@ -216,5 +298,45 @@ exports.disconnectAccount = async (req, res, next) => {
     res.status(200).json({ status: 'success', message: 'Account disconnected' });
   } catch (err) {
     next(err);
+  }
+};
+
+exports.syncConnectedTelegramWebhooksOnStartup = async () => {
+  const baseUrl = resolveEnvWebhookBaseUrl();
+  if (!baseUrl) {
+    logger.warn('[TELEGRAM_STARTUP_SYNC] Skipped auto-sync because BACKEND_URL/RENDER_EXTERNAL_URL/API_URL is not configured.');
+    return;
+  }
+  try {
+    const accounts = await TelegramAccount.find({ status: 'connected', isActive: true }).select('+botToken');
+    for (const acc of accounts) {
+      if (!acc?.botToken || !acc?.botUsername) continue;
+      const cleanUser = String(acc.botUsername).trim().replace(/^@+/, '');
+      const expectedUrl = `${baseUrl}/api/telegram/webhook/${encodeURIComponent(cleanUser)}`;
+      try {
+        const tgService = new TelegramService(acc.botToken);
+        const infoRes = await tgService.getWebhookInfo();
+        const info = infoRes?.result || {};
+        const allowed = Array.isArray(info.allowed_updates) ? info.allowed_updates : [];
+        const hasRequired =
+          allowed.length === 0 || (allowed.includes('message') && allowed.includes('callback_query'));
+        const matches = String(info.url || '').toLowerCase() === expectedUrl.toLowerCase();
+        if (!matches || !hasRequired) {
+          await tgService.setWebhook(expectedUrl, {
+            allowed_updates: ['message', 'edited_message', 'callback_query'],
+            drop_pending_updates: false,
+          });
+          logger.info('[TELEGRAM_STARTUP_SYNC] Repaired Telegram webhook', {
+            botUsername: acc.botUsername,
+            previousUrl: info.url || '',
+            expectedUrl,
+          });
+        }
+      } catch (botErr) {
+        logger.warn(`[TELEGRAM_STARTUP_SYNC] Could not verify webhook for @${acc.botUsername}: ${botErr.message}`);
+      }
+    }
+  } catch (err) {
+    logger.warn(`[TELEGRAM_STARTUP_SYNC] Startup webhook verification failed: ${err.message}`);
   }
 };

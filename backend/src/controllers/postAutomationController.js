@@ -14,6 +14,7 @@ const {
   ensurePageWebhookSubscribed,
   syncAutomationComments,
   sendAutomationInitialDm,
+  mirrorAutoDmToInbox,
   recordInstagramAdminEvent,
 } = require('../services/commentDmEngine');
 
@@ -543,6 +544,19 @@ exports.retryLog = async (req, res, next) => {
       logDoc.reason = outcome.fallbackUsed
         ? `DM sent via ${outcome.deliveryFormat} fallback`
         : `DM sent successfully (${outcome.deliveryFormat})`;
+
+      await mirrorAutoDmToInbox({
+        igAccount,
+        recipientId: outcome.confirmation.recipientId || logDoc.commenterId,
+        recipientName: logDoc.commenterUsername,
+        content: dmBody,
+        messageId: outcome.confirmation.messageId,
+        deliveryFormat: outcome.deliveryFormat,
+        buttons: normalizeAutomationButtons(automation),
+        automationId: automation._id,
+        commentId: logDoc.commentId,
+        isTest: false,
+      });
     } catch (dmErr) {
       logDoc.dmStatus = 'failed';
       logDoc.processingLockAt = null;
@@ -753,16 +767,33 @@ exports.testAutomation = async (req, res, next) => {
         });
       }
 
+      const deliveredRecipientId = confirmation.recipientId || cleanRecipient;
+      const deliveredFormat = sendResult.deliveryFormat || targetPlan.format;
+      const deliveredContent = buttonId
+        ? String(targetPlan.responseText || targetPlan.text || dmMessage).trim()
+        : String(dmMessage).trim();
+
+      await mirrorAutoDmToInbox({
+        igAccount,
+        recipientId: deliveredRecipientId,
+        content: deliveredContent,
+        messageId: confirmation.messageId,
+        deliveryFormat: deliveredFormat,
+        buttons: buttonId ? [] : normalizedButtons,
+        automationId: automationId && mongoose.Types.ObjectId.isValid(automationId) ? automationId : null,
+        isTest: true,
+      });
+
       return res.status(200).json({
         status: 'success',
         mode: 'sent',
         data: {
           confirmed: true,
           testTarget: testTargetLabel,
-          deliveryFormat: sendResult.deliveryFormat || targetPlan.format,
+          deliveryFormat: deliveredFormat,
           fallbackUsed: Boolean(sendResult.fallbackUsed),
           messageId: confirmation.messageId,
-          recipientId: confirmation.recipientId || cleanRecipient,
+          recipientId: deliveredRecipientId,
         },
       });
     } catch (sendErr) {
