@@ -60,6 +60,7 @@ export default function FormBotDashboardPage({ onOpenBotManagement }) {
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
   const [enablingBot, setEnablingBot] = useState(false);
+  const [togglingFormOnly, setTogglingFormOnly] = useState(false);
 
   const filteredForms = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -137,6 +138,30 @@ export default function FormBotDashboardPage({ onOpenBotManagement }) {
       toast.error(err?.response?.data?.message || 'Could not enable Form Bot');
     } finally {
       setEnablingBot(false);
+    }
+  };
+
+  const handleToggleFormOnly = async () => {
+    const nextVal = !Boolean(config?.formOnlyMode);
+    setTogglingFormOnly(true);
+    try {
+      const res = await formBotApi.updateConfig({
+        formOnlyMode: nextVal,
+        ...(nextVal ? { enabled: true } : {}),
+      });
+      if (res.data?.data?.config) {
+        setConfig(res.data.data.config);
+      }
+      toast.success(
+        nextVal
+          ? 'Form-Only Mode ON: AI replies stopped. Send /start on Telegram to open the form.'
+          : 'Form-Only Mode OFF: Normal bot replies resumed.'
+      );
+      await refreshAll();
+    } catch (err) {
+      toast.error(err?.response?.data?.message || 'Could not update Form-Only Mode');
+    } finally {
+      setTogglingFormOnly(false);
     }
   };
 
@@ -278,6 +303,39 @@ export default function FormBotDashboardPage({ onOpenBotManagement }) {
           >
             {enablingBot && <Loader2 size={13} className="animate-spin" />}
             Enable Form Bot
+          </button>
+        </div>
+      )}
+
+      {/* Quick Form-Only Mode Toggle Bar */}
+      {!loading && bots.length > 0 && config && (
+        <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 rounded-xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#111827]">
+          <div className="min-w-0 flex-1">
+            <p className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+              Form-Only Mode (No AI replies)
+            </p>
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+              {config.formOnlyMode
+                ? 'Active — AI replies are off. Sending /start on Telegram opens your form again; other messages stay silent and go to Inbox.'
+                : 'Turn on to stop AI replies on this Telegram bot so only /start and form commands respond.'}
+            </p>
+          </div>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={Boolean(config.formOnlyMode)}
+            aria-label="Toggle Form-Only Mode"
+            disabled={togglingFormOnly}
+            onClick={handleToggleFormOnly}
+            className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full transition-colors disabled:opacity-60 focus:outline-none focus:ring-2 focus:ring-[#FF6A00]/40 ${
+              config.formOnlyMode ? 'bg-[#FF6A00]' : 'bg-slate-300 dark:bg-slate-600'
+            }`}
+          >
+            <span
+              className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
+                config.formOnlyMode ? 'translate-x-6' : 'translate-x-1'
+              }`}
+            />
           </button>
         </div>
       )}

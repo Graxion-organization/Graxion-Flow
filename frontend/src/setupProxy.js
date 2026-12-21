@@ -272,6 +272,7 @@ module.exports = function(app) {
       data: {
         config: {
           enabled: false,
+          formOnlyMode: false,
           telegramAccount: null,
           entryCommand: '/forms',
           defaultFormId: null,

@@ -18,6 +18,10 @@ const formBotConfigurationSchema = new mongoose.Schema(
       type: Boolean,
       default: false,
     },
+    formOnlyMode: {
+      type: Boolean,
+      default: false,
+    },
     entryCommand: {
       type: String,
       default: '/forms',

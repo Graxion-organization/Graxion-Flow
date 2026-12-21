@@ -142,6 +142,12 @@ exports.updateConfig = async (req, res, next) => {
     }
 
     if (typeof body.enabled === 'boolean') config.enabled = body.enabled;
+    if (typeof body.formOnlyMode === 'boolean') {
+      config.formOnlyMode = body.formOnlyMode;
+      if (body.formOnlyMode && body.enabled === undefined) {
+        config.enabled = true;
+      }
+    }
     if (typeof body.entryCommand === 'string') {
       config.entryCommand = normalizeCommand(body.entryCommand) || '/forms';
     }
@@ -178,7 +184,7 @@ exports.updateConfig = async (req, res, next) => {
       telegramAccount: config.telegramAccount,
       actorUserId: req.user._id,
       action: 'config_updated',
-      message: `Form Bot settings updated (${config.enabled ? 'Enabled' : 'Disabled'}, entry: ${config.entryCommand})`,
+      message: `Form Bot settings updated (${config.enabled ? 'Enabled' : 'Disabled'}, form-only: ${config.formOnlyMode ? 'ON' : 'OFF'}, entry: ${config.entryCommand})`,
     });
 
     res.status(200).json({

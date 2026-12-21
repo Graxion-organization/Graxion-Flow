@@ -6,6 +6,7 @@ import { formBotApi } from '../services/formBotApi';
 export default function FormBotSettingsPanel({ config, bots = [], forms = [], onSaved }) {
   const [state, setState] = useState({
     enabled: false,
+    formOnlyMode: false,
     telegramAccount: '',
     entryCommand: '/forms',
     defaultFormId: '',
@@ -23,6 +24,7 @@ export default function FormBotSettingsPanel({ config, bots = [], forms = [], on
     if (!config) return;
     setState({
       enabled: Boolean(config.enabled),
+      formOnlyMode: Boolean(config.formOnlyMode),
       telegramAccount: config.telegramAccount || '',
       entryCommand: config.entryCommand || '/forms',
       defaultFormId: config.defaultFormId || '',
@@ -81,6 +83,41 @@ export default function FormBotSettingsPanel({ config, bots = [], forms = [], on
           />
           {state.enabled ? 'Enabled' : 'Disabled'}
         </label>
+      </div>
+
+      {/* Form-Only Mode Toggle (stops AI/auto-replies on connected Telegram bot) */}
+      <div className="flex flex-wrap items-center justify-between gap-4 p-4 rounded-xl border border-slate-200 dark:border-white/10 bg-slate-50/70 dark:bg-[#0b101e]">
+        <div className="min-w-0 flex-1">
+          <p className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+            Form-Only Mode (Disable AI Replies)
+          </p>
+          <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+            Stops AI and keyword auto-replies on the linked Telegram bot. Only{' '}
+            <code className="font-mono text-[11px] px-1 py-0.5 rounded bg-slate-200/70 dark:bg-white/10">/start</code>{' '}
+            (opens your form again), form commands, and active form steps will respond. Other messages are still saved in Inbox.
+          </p>
+        </div>
+        <button
+          type="button"
+          role="switch"
+          aria-checked={state.formOnlyMode}
+          aria-label="Toggle Form-Only Mode"
+          onClick={() =>
+            setState((s) => {
+              const next = !s.formOnlyMode;
+              return { ...s, formOnlyMode: next, enabled: next ? true : s.enabled };
+            })
+          }
+          className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full transition-colors focus:outline-none focus:ring-2 focus:ring-[#FF6A00]/40 ${
+            state.formOnlyMode ? 'bg-[#FF6A00]' : 'bg-slate-300 dark:bg-slate-600'
+          }`}
+        >
+          <span
+            className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
+              state.formOnlyMode ? 'translate-x-6' : 'translate-x-1'
+            }`}
+          />
+        </button>
       </div>
 
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">

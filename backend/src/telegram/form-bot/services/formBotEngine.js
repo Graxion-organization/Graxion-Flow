@@ -695,8 +695,14 @@ async function handleTextMessage({ payload, tgAccount, config }) {
   const rawText = typeof msg.text === 'string' ? msg.text.trim() : '';
   const contactPhone = msg.contact?.phone_number ? String(msg.contact.phone_number) : '';
   const effectiveInput = rawText || contactPhone;
+  const formOnlyActive = Boolean(config?.formOnlyMode) && isBotEligible(config, tgAccount);
 
-  if (!effectiveInput) return { handled: false };
+  if (!effectiveInput) {
+    if (formOnlyActive) {
+      return { handled: true, suppressedByFormOnly: true };
+    }
+    return { handled: false };
+  }
 
   const client = new FormBotTelegramClient(tgAccount.botToken);
   const parts = rawText.split(/\s+/);
@@ -724,9 +730,15 @@ async function handleTextMessage({ payload, tgAccount, config }) {
     }
   }
 
-  // Check if message matches Form Bot entry command or a specific published form's trigger command
+  // Check if message matches Form Bot entry command, /start (in Form-Only Mode), or a published form's trigger command
   if (cmdToken) {
-    const isEntryCmd = cmdToken === configuredEntry || cmdToken === '/form' || cmdToken === '/forms';
+    const isStartCmd = cmdToken === '/start';
+    const isEntryCmd =
+      cmdToken === configuredEntry ||
+      cmdToken === '/form' ||
+      cmdToken === '/forms' ||
+      (formOnlyActive && isStartCmd);
+
     if (!isBotEligible(config, tgAccount)) {
       if (isEntryCmd) {
         await logFormBotActivity({
@@ -743,6 +755,21 @@ async function handleTextMessage({ payload, tgAccount, config }) {
         await mirrorFormBotDmToInbox({
           tgAccount, chatId, tgUser, content: effectiveInput, role: 'user', messageId: msg.message_id,
         });
+
+        // In Form-Only Mode on /start, prefer defaultFormId if configured & published
+        if (formOnlyActive && isStartCmd && config?.defaultFormId) {
+          const defaultForm = await FormBotForm.findOne({
+            _id: config.defaultFormId,
+            organization: tgAccount.organization,
+            status: 'published',
+            $or: [{ telegramAccount: null }, { telegramAccount: tgAccount._id }],
+          });
+          if (defaultForm) {
+            await startFormSession({ client, config, form: defaultForm, tgAccount, chatId, tgUser });
+            return { handled: true };
+          }
+        }
+
         const forms = await findPublishedFormsForBot(tgAccount.organization, tgAccount._id);
         if (forms.length === 0) {
           const emptyText = 'No forms are published yet. Please check back later.';
@@ -790,6 +817,13 @@ async function handleTextMessage({ payload, tgAccount, config }) {
   }).sort({ updatedAt: -1 });
 
   if (!activeSession) {
+    if (formOnlyActive) {
+      // Form-Only Mode: mirror the user's message to Inbox without triggering AI / auto-replies
+      await mirrorFormBotDmToInbox({
+        tgAccount, chatId, tgUser, content: effectiveInput, role: 'user', messageId: msg.message_id,
+      });
+      return { handled: true, suppressedByFormOnly: true };
+    }
     // NOT a Form Bot message — hand back to existing Bot Management untouched!
     return { handled: false };
   }
