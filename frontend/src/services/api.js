@@ -187,6 +187,8 @@ export const whatsappAPI = {
 export const telegramAPI = {
   getAll: () => api.get('/telegram/accounts'),
   connect: (data) => api.post('/telegram/connect', data),
+  getWebhookStatus: (id) => api.get(`/telegram/accounts/${id}/webhook-status`),
+  syncWebhook: (id) => api.post(`/telegram/accounts/${id}/sync-webhook`),
   disconnect: (id) => api.delete(`/telegram/accounts/${id}`),
 };
 

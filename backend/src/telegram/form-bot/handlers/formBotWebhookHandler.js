@@ -82,6 +82,13 @@ async function tryHandleUpdate(payload) {
 
   const config = await FormBotConfiguration.findOne({ organization: tgAccount.organization });
 
+  if (isFormCallback && (!config || !config.enabled)) {
+    logger.info('[FormBot] Received callback while Form Bot is disabled', {
+      botUsername: tgAccount.botUsername,
+      hasConfig: Boolean(config),
+    });
+  }
+
   // Fast check: if this is a Form Bot callback or has an active session/command
   if (isFormCallback) {
     if (updateKey && isDuplicateUpdate(updateKey)) {

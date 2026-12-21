@@ -1,4 +1,4 @@
-﻿import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
@@ -49,23 +49,56 @@ export default function TelegramPage() {
   const [accounts, setAccounts] = useState([]);
   const [loading, setLoading] = useState(true);
   const [showAddPanel, setShowAddPanel] = useState(false);
-  const [isDark, setIsDark] = useState((localStorage.getItem('app-theme') || 'dark') === 'dark');
+  const [webhookStatuses, setWebhookStatuses] = useState({});
+  const [checkingId, setCheckingId] = useState(null);
+  const [syncingId, setSyncingId] = useState(null);
 
   useEffect(() => {
     fetchAccounts();
-    const sync = () => setIsDark((localStorage.getItem('app-theme') || 'dark') === 'dark');
-    window.addEventListener('app-theme-change', sync);
-    return () => window.removeEventListener('app-theme-change', sync);
   }, []);
 
   const fetchAccounts = async () => {
     try {
       const res = await telegramAPI.getAll();
-      setAccounts(res.data.data.accounts);
+      setAccounts(Array.isArray(res.data?.data?.accounts) ? res.data.data.accounts : []);
     } catch {
       toast.error('Failed to load accounts');
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleCheckWebhook = async (id) => {
+    setCheckingId(id);
+    try {
+      const res = await telegramAPI.getWebhookStatus(id);
+      const data = res.data?.data || null;
+      setWebhookStatuses((prev) => ({ ...prev, [id]: data }));
+      if (data?.lastErrorMessage) {
+        toast.error(`Telegram reports: ${data.lastErrorMessage}`);
+      } else if (data && !data.matches) {
+        toast.error('Webhook URL mismatch. Click Sync Webhook to fix.');
+      } else {
+        toast.success('Webhook is active and matched.');
+      }
+    } catch (err) {
+      toast.error(err.response?.data?.message || 'Could not fetch webhook status');
+    } finally {
+      setCheckingId(null);
+    }
+  };
+
+  const handleSyncWebhook = async (id) => {
+    setSyncingId(id);
+    try {
+      const res = await telegramAPI.syncWebhook(id);
+      const data = res.data?.data || null;
+      setWebhookStatuses((prev) => ({ ...prev, [id]: data }));
+      toast.success('Webhook synced with Telegram!');
+    } catch (err) {
+      toast.error(err.response?.data?.message || 'Failed to sync webhook');
+    } finally {
+      setSyncingId(null);
     }
   };
 
@@ -92,8 +125,8 @@ export default function TelegramPage() {
     <div className="space-y-6 animate-fade-in max-w-3xl">
       <div className="flex items-center justify-between">
         <div>
-          <h2 className={`text-lg font-bold ${'text-gray-900 dark:text-slate-100'}`}>Telegram Bots</h2>
-          <p className={`text-sm mt-1 ${'text-gray-500 dark:text-slate-400'}`}>Connect your Telegram bots to AI agents</p>
+          <h2 className="text-lg font-bold text-gray-900 dark:text-slate-100">Telegram Bots</h2>
+          <p className="text-sm mt-1 text-gray-500 dark:text-slate-400">Connect your Telegram bots to AI agents</p>
         </div>
         <button onClick={() => setShowAddPanel(!showAddPanel)} className="flex items-center gap-2 text-white px-4 py-2.5 rounded-xl text-sm font-semibold transition-colors" style={{ background: '#FF6A00' }}>
           <Plus size={16} /> Add Bot
@@ -101,13 +134,13 @@ export default function TelegramPage() {
       </div>
 
       {showAddPanel && (
-        <div className={`rounded-2xl border p-6 space-y-5 animate-slide-up ${'bg-white border-gray-100 shadow-sm dark:bg-white/5 dark:border-white/10'}`}>
+        <div className="rounded-2xl border p-6 space-y-5 animate-slide-up bg-white border-gray-100 shadow-sm dark:bg-white/5 dark:border-white/10">
           <div className="flex items-center justify-between">
-            <h2 className={`font-semibold ${'text-gray-800 dark:text-slate-100'}`}>Connect Telegram Bot</h2>
-            <button onClick={() => setShowAddPanel(false)} className={`p-1.5 rounded-lg ${'hover:bg-gray-100 dark:hover:bg-white/10'}`}><X size={16} /></button>
+            <h2 className="font-semibold text-gray-800 dark:text-slate-100">Connect Telegram Bot</h2>
+            <button onClick={() => setShowAddPanel(false)} className="p-1.5 rounded-lg hover:bg-gray-100 dark:hover:bg-white/10"><X size={16} /></button>
           </div>
 
-          <div className={`rounded-xl p-4 text-sm border ${'bg-blue-50 border-blue-100 text-blue-800 dark:bg-sky-500/10 dark:border-sky-500/30 dark:text-sky-200'}`}>
+          <div className="rounded-xl p-4 text-sm border bg-blue-50 border-blue-100 text-blue-800 dark:bg-sky-500/10 dark:border-sky-500/30 dark:text-sky-200">
             <h4 className="font-semibold mb-2">How to get a Token:</h4>
             <ol className="list-decimal list-inside space-y-1 text-xs">
               <li>Open Telegram and search for <strong>@BotFather</strong></li>
@@ -123,32 +156,84 @@ export default function TelegramPage() {
       {loading ? (
         <div className="flex items-center justify-center h-40"><div className="w-8 h-8 border-4 border-[#FF6A00] border-t-transparent rounded-full animate-spin" /></div>
       ) : accounts.length === 0 ? (
-        <div className={`rounded-2xl border border-dashed p-14 text-center ${'bg-white border-gray-300 dark:bg-white/5 dark:border-white/20'}`}>
-          <MessageCircle size={48} className={`mx-auto mb-4 ${'text-gray-300 dark:text-slate-500'}`} />
-          <h3 className={`font-semibold ${'text-gray-700 dark:text-slate-200'}`}>No bots connected</h3>
-          <p className={`text-sm mt-1 mb-4 ${'text-gray-400 dark:text-slate-400'}`}>Connect your first Telegram bot.</p>
+        <div className="rounded-2xl border border-dashed p-14 text-center bg-white border-gray-300 dark:bg-white/5 dark:border-white/20">
+          <MessageCircle size={48} className="mx-auto mb-4 text-gray-300 dark:text-slate-500" />
+          <h3 className="font-semibold text-gray-700 dark:text-slate-200">No bots connected</h3>
+          <p className="text-sm mt-1 mb-4 text-gray-400 dark:text-slate-400">Connect your first Telegram bot.</p>
           <button onClick={() => setShowAddPanel(true)} className="inline-flex items-center gap-2 text-white px-5 py-2.5 rounded-xl text-sm font-semibold" style={{ background: '#FF6A00' }}>
             <Zap size={15} /> Connect Bot
           </button>
         </div>
       ) : (
         <div className="space-y-3">
-          {accounts.map((acc) => (
-            <div key={acc._id} className={`rounded-2xl border p-5 transition-shadow flex items-start justify-between ${'bg-white border-gray-100 shadow-sm hover:shadow-md dark:bg-white/5 dark:border-white/10 dark:hover:bg-white/10'}`}>
-              <div className="flex items-center gap-4">
-                <div className="w-12 h-12 rounded-2xl flex items-center justify-center shrink-0" style={{ background: '#FF6A0022' }}>
-                  <MessageCircle size={22} style={{ color: '#FF6A00' }} />
+          {accounts.map((acc) => {
+            const wh = webhookStatuses[acc._id];
+            const isChecking = checkingId === acc._id;
+            const isSyncing = syncingId === acc._id;
+            return (
+              <div key={acc._id} className="rounded-2xl border p-5 transition-shadow bg-white border-gray-100 shadow-sm hover:shadow-md dark:bg-white/5 dark:border-white/10 space-y-4">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="flex items-center gap-4 min-w-0">
+                    <div className="w-12 h-12 rounded-2xl flex items-center justify-center shrink-0" style={{ background: '#FF6A0022' }}>
+                      <MessageCircle size={22} style={{ color: '#FF6A00' }} />
+                    </div>
+                    <div className="min-w-0">
+                      <p className="font-semibold text-gray-900 dark:text-slate-100 truncate">{acc.botName || 'Telegram Bot'}</p>
+                      <p className="text-sm text-gray-500 dark:text-slate-300 truncate">@{acc.botUsername}</p>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => handleCheckWebhook(acc._id)}
+                      disabled={isChecking || isSyncing}
+                      className="px-3 py-1.5 rounded-xl border border-gray-200 dark:border-white/10 text-xs font-medium text-gray-700 dark:text-slate-200 hover:bg-gray-50 dark:hover:bg-white/10 disabled:opacity-50"
+                    >
+                      {isChecking ? 'Checking...' : 'Check Webhook'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleSyncWebhook(acc._id)}
+                      disabled={isSyncing || isChecking}
+                      className="px-3 py-1.5 rounded-xl text-xs font-semibold text-white bg-[#FF6A00] hover:bg-[#e55f00] disabled:opacity-50"
+                    >
+                      {isSyncing ? 'Syncing...' : 'Sync Webhook'}
+                    </button>
+                    <button onClick={() => handleDisconnect(acc._id)} title="Disconnect" className="p-2 rounded-xl hover:bg-red-50 dark:hover:bg-red-500/10 text-gray-400 hover:text-red-500 transition-colors">
+                      <Trash2 size={16} />
+                    </button>
+                  </div>
                 </div>
-                <div>
-                  <p className={`font-semibold ${'text-gray-900 dark:text-slate-100'}`}>{acc.botName || 'Telegram Bot'}</p>
-                  <p className={`text-sm ${'text-gray-500 dark:text-slate-300'}`}>@{acc.botUsername}</p>
-                </div>
+
+                {wh && (
+                  <div className="pt-3 border-t border-gray-100 dark:border-white/10 text-xs space-y-1.5 text-gray-600 dark:text-slate-300">
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                      <span className={wh.matches && !wh.lastErrorMessage ? 'text-emerald-600 dark:text-emerald-400 font-semibold' : 'text-amber-600 dark:text-amber-400 font-semibold'}>
+                        {wh.matches ? 'Webhook URL Matched' : wh.registeredUrl ? 'Webhook URL Mismatch' : 'Webhook Not Set'}
+                      </span>
+                      <span>·</span>
+                      <span className="tabular-nums">Pending updates: {wh.pendingUpdateCount ?? 0}</span>
+                      <span>·</span>
+                      <span>Callback buttons: {wh.hasRequiredUpdates ? 'Enabled' : 'Missing'}</span>
+                    </div>
+                    <p className="font-mono text-[11px] break-all text-gray-500 dark:text-slate-400">
+                      Registered: {wh.registeredUrl || 'none'}
+                    </p>
+                    {!wh.matches && (
+                      <p className="font-mono text-[11px] break-all text-gray-500 dark:text-slate-400">
+                        Expected: {wh.expectedUrl}
+                      </p>
+                    )}
+                    {wh.lastErrorMessage && (
+                      <p className="text-rose-600 dark:text-rose-400 font-medium">
+                        Last Telegram Error: {wh.lastErrorMessage}
+                      </p>
+                    )}
+                  </div>
+                )}
               </div>
-              <button onClick={() => handleDisconnect(acc._id)} title="Disconnect" className="p-2 rounded-xl hover:bg-red-50 text-gray-400 hover:text-red-500 transition-colors">
-                <Trash2 size={16} />
-              </button>
-            </div>
-          ))}
+            );
+          })}
         </div>
       )}
     </div>

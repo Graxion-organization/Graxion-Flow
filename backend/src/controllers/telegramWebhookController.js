@@ -32,26 +32,89 @@ function markRecentTgMessage(msgKey) {
 }
 
 // POST - Telegram Webhook Receiver
-// Durably accepts the event into BullMQ queue or inline fallback, then acknowledges HTTP 200
+// Immediately acknowledges HTTP 200 to Telegram, records WebhookLog, and processes
+// directly with bounded retry so stalled BullMQ/Redis workers cannot silently drop messages.
 exports.receiveMessage = async (req, res) => {
   try {
-    const botUsername = req.params.botUsername || req.query.botUsername;
-    logger.info('[TELEGRAM_WEBHOOK_RECEIVED] Incoming Telegram webhook', {
-      botUsername,
-      hasUpdateId: Boolean(req.body?.update_id),
-    });
-
+    const botUsername = req.params.botUsername || req.query.botUsername || '';
     const payload = {
       ...req.body,
       botUsername,
     };
 
-    // Durably queue via BullMQ or safe fallback
-    await enqueueWebhook('telegram', 'message', payload);
-    return res.status(200).json({ status: 'ok' });
+    const WebhookLog = require('../models/WebhookLog');
+    const botKey = String(botUsername || 'default').toLowerCase().replace(/[^a-z0-9_]/g, '') || 'default';
+    const webhookId =
+      payload?.update_id !== undefined && payload?.update_id !== null
+        ? `telegram-${botKey}-u${payload.update_id}`
+        : payload?.callback_query?.id
+          ? `telegram-${botKey}-cq${payload.callback_query.id}`
+          : payload?.message?.chat?.id && payload?.message?.message_id
+            ? `telegram-${botKey}-c${payload.message.chat.id}-m${payload.message.message_id}`
+            : `telegram-${botKey}-evt-${Date.now()}`;
+
+    const eventType = payload?.callback_query
+      ? 'callback_query'
+      : payload?.edited_message
+        ? 'edited_message'
+        : 'message';
+
+    logger.info('[TELEGRAM_WEBHOOK_RECEIVED] Incoming Telegram webhook', {
+      botUsername,
+      webhookId,
+      eventType,
+      hasUpdateId: Boolean(payload?.update_id),
+      hasMessage: Boolean(payload?.message),
+      hasCallbackQuery: Boolean(payload?.callback_query),
+    });
+
+    // Respond 200 immediately so Telegram never times out or backs off
+    res.status(200).json({ status: 'ok' });
+
+    setImmediate(async () => {
+      const logDoc = await WebhookLog.create({
+        platform: 'telegram',
+        eventType,
+        webhookId,
+        payload,
+        status: 'PENDING',
+      }).catch(() => null);
+
+      const maxAttempts = 2;
+      for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+        try {
+          await exports.processWebhookPayload(payload);
+          if (logDoc?._id) {
+            await WebhookLog.updateOne(
+              { _id: logDoc._id },
+              { $set: { status: 'PROCESSED', processedAt: new Date(), error: null, rejectionReason: null } }
+            ).catch(() => {});
+          }
+          break;
+        } catch (procErr) {
+          logger.error(`[TELEGRAM_DIRECT_PROCESS_FAILED] Attempt ${attempt}/${maxAttempts} failed: ${procErr.message}`, {
+            webhookId,
+            botUsername,
+            stack: procErr.stack,
+          });
+          if (attempt === maxAttempts) {
+            if (logDoc?._id) {
+              await WebhookLog.updateOne(
+                { _id: logDoc._id },
+                { $set: { status: 'DEAD_LETTER', error: procErr.message, rejectionReason: 'MAX_RETRIES_EXCEEDED' } }
+              ).catch(() => {});
+            }
+          } else {
+            await new Promise((r) => setTimeout(r, 1000));
+          }
+        }
+      }
+    });
   } catch (err) {
-    logger.error(`[TELEGRAM_WEBHOOK_ENQUEUE_FAILED] Failed to accept webhook: ${err.message}`, { stack: err.stack });
-    return res.status(500).json({ error: 'Failed to accept Telegram event' });
+    logger.error(`[TELEGRAM_WEBHOOK_RECEIVE_FAILED] Failed to accept webhook: ${err.message}`, { stack: err.stack });
+    if (!res.headersSent) {
+      return res.status(500).json({ error: 'Failed to accept Telegram event' });
+    }
   }
 };
 

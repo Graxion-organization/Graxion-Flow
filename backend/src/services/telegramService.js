@@ -73,11 +73,21 @@ class TelegramService {
     }
   }
 
-  async setWebhook(url) {
+  async setWebhook(url, options = {}) {
     try {
-      const response = await axios.post(`${this.apiUrl}/setWebhook`, {
-        url: url,
-      });
+      const cleanUrl = typeof url === 'string' ? url.trim() : '';
+      const payload = cleanUrl
+        ? {
+            url: cleanUrl,
+            allowed_updates: options.allowed_updates || ['message', 'edited_message', 'callback_query'],
+            drop_pending_updates: Boolean(options.drop_pending_updates),
+          }
+        : { url: '' };
+      const response = await axios.post(`${this.apiUrl}/setWebhook`, payload, { timeout: 15000 });
+      if (!response.data?.ok) {
+        const desc = response.data?.description || 'Telegram rejected setWebhook request';
+        throw new Error(desc);
+      }
       return response.data;
     } catch (error) {
       logger.error('Error setting Telegram webhook:', error.response?.data || error.message);

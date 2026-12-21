@@ -11,6 +11,8 @@ router.use(requireOrganization);
 
 router.post('/connect', telegramController.connectAccount);
 router.get('/accounts', telegramController.getAccounts);
+router.get('/accounts/:id/webhook-status', telegramController.getWebhookStatus);
+router.post('/accounts/:id/sync-webhook', telegramController.syncWebhook);
 router.delete('/accounts/:id', telegramController.disconnectAccount);
 
 module.exports = router;

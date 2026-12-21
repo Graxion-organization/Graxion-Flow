@@ -229,6 +229,20 @@ module.exports = function(app) {
     });
   });
 
+  app.get('/api/telegram/accounts/:id/webhook-status', (req, res) => {
+    res.status(200).json({
+      status: 'success',
+      data: {
+        registeredUrl: '',
+        expectedUrl: '',
+        matches: false,
+        pendingUpdateCount: 0,
+        lastErrorMessage: null,
+        hasRequiredUpdates: false,
+      }
+    });
+  });
+
   app.get('/api/telegram/form-bot/overview', (req, res) => {
     res.status(200).json({
       status: 'success',
