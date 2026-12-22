@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { useCrmStore } from '../store/crmStore';
 import { PlusIcon, ArrowUpTrayIcon, UserGroupIcon } from '@heroicons/react/24/outline';
 import ImportModal from '../components/contacts/ImportModal';
@@ -33,10 +34,18 @@ export default function ContactsPage() {
   const [isGroupsOpen, setGroupsOpen] = useState(false);
   const [groupModalCreateMode, setGroupModalCreateMode] = useState(false);
   const [isAddOpen, setAddOpen] = useState(false);
+  const [searchParams] = useSearchParams();
   const [activeSegmentId, setActiveSegmentId] = useState('all');
-  const [search, setSearch] = useState('');
+  const [search, setSearch] = useState(() => searchParams.get('search') || '');
   const [selectedIds, setSelectedIds] = useState(() => new Set());
   const [isDark, setIsDark] = useState((localStorage.getItem('app-theme') || 'dark') === 'dark');
+
+  useEffect(() => {
+    const q = searchParams.get('search');
+    if (q !== null) {
+      setSearch(q);
+    }
+  }, [searchParams]);
 
   const refreshAll = async (segmentId = activeSegmentId, searchTerm = search) => {
     await Promise.all([

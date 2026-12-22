@@ -38,7 +38,8 @@ import {
   Search,
   Server,
   Send,
-  ClipboardList
+  ClipboardList,
+  PanelLeft
 } from "lucide-react";
 import { getSocket } from "../../utils/socket";
 import { useAuthStore, useNotificationStore, useOrganizationStore, useBrandingStore } from "../../store";
@@ -48,6 +49,7 @@ import { formatDistanceToNow } from "date-fns";
 import OrganizationSwitcher from "./OrganizationSwitcher";
 import OnboardingGateway from "./OnboardingGateway";
 import CommandPalette from "./CommandPalette";
+import RadialNavOrb from "./RadialNavOrb";
 import { useTranslation } from "react-i18next";
 import { motion, AnimatePresence } from "framer-motion";
 
@@ -139,6 +141,15 @@ const SIDEBAR_GROUPS = [
       { to: "/app/admin-logs", icon: Server, label: "Admin Logs", minRole: "viewer", systemAdminOnly: true },
     ]
   }
+];
+
+const ROLE_LEVELS = { owner: 4, admin: 3, editor: 2, viewer: 1 };
+
+const PLATFORM_ANALYTICS_ITEMS = [
+  { to: "/app/instagram", icon: Share2, label: "Instagram", groupTitle: "Core", parentLabel: "Analytics", displayLabel: "Analytics · Instagram", minRole: "viewer" },
+  { to: "/app/youtube", icon: PlayCircle, label: "YouTube", groupTitle: "Core", parentLabel: "Analytics", displayLabel: "Analytics · YouTube", minRole: "viewer" },
+  { to: "/app/facebook", icon: BarChart3, label: "Facebook", groupTitle: "Core", parentLabel: "Analytics", displayLabel: "Analytics · Facebook", minRole: "viewer" },
+  { to: "/app/whatsapp", icon: Smartphone, label: "WhatsApp", groupTitle: "Core", parentLabel: "Analytics", displayLabel: "Analytics · WhatsApp", minRole: "viewer" },
 ];
 
 const notifTypeIcon = {
@@ -322,6 +333,18 @@ export default function DashboardLayout() {
     if (!isSidebarCollapsed) setCollapsedFlyout(null);
   }, [isSidebarCollapsed]);
 
+  const [navStyle, setNavStyle] = useState(() => {
+    return localStorage.getItem("nav-style") === "radial" ? "radial" : "sidebar";
+  });
+
+  useEffect(() => {
+    localStorage.setItem("nav-style", navStyle);
+  }, [navStyle]);
+
+  const toggleNavStyle = useCallback(() => {
+    setNavStyle((prev) => (prev === "radial" ? "sidebar" : "radial"));
+  }, []);
+
   const notifRef = useRef(null);
   const mobileNotifRef = useRef(null);
   const userMenuRef = useRef(null);
@@ -499,27 +522,34 @@ export default function DashboardLayout() {
     return Boolean(toggleKey && branding.sidebar_settings[toggleKey] === false);
   }, [branding]);
 
-  const roleLevels = { owner: 4, admin: 3, editor: 2, viewer: 1 };
   let currentRole = "viewer";
   if (currentOrganization) {
-    if (currentOrganization.owner === user?._id) currentRole = "owner";
-    else {
-      const member = currentOrganization.members?.find(m => m.user === user?._id || m.user?._id === user?._id);
-      if (member) currentRole = member.role;
+    const ownerId = currentOrganization.owner?._id || currentOrganization.owner;
+    if (ownerId && user?._id && String(ownerId) === String(user._id)) {
+      currentRole = "owner";
+    } else {
+      const member = currentOrganization.members?.find(
+        (m) => String(m.user?._id || m.user) === String(user?._id)
+      );
+      if (member?.role) {
+        currentRole = member.role;
+      } else if (currentOrganization.role && ROLE_LEVELS[currentOrganization.role]) {
+        currentRole = currentOrganization.role;
+      }
     }
   }
 
-  const canAccessRole = (item) => {
+  const canAccessRole = useCallback((item) => {
     if (item.systemAdminOnly && user?.role !== 'admin' && user?.role !== 'superadmin') {
       return false;
     }
     if (item.minRole === 'sales_partner') {
       return user?.role === 'sales_partner' || user?.role === 'admin' || user?.role === 'superadmin';
     }
-    const requiredLevel = roleLevels[item.minRole] || 1;
-    const userLevel = roleLevels[currentRole] || 1;
+    const requiredLevel = ROLE_LEVELS[item.minRole] || 1;
+    const userLevel = ROLE_LEVELS[currentRole] || 1;
     return userLevel >= requiredLevel;
-  };
+  }, [user?.role, currentRole]);
 
   const filteredGroups = SIDEBAR_GROUPS.map(group => {
     const visibleItems = group.items
@@ -543,24 +573,40 @@ export default function DashboardLayout() {
     return { ...group, items: visibleItems };
   }).filter(group => group.items.length > 0);
 
-  // Route Blocking for Disabled Sections
+  // Route Blocking for Disabled or Unauthorized Sections
   useEffect(() => {
     const currentPath = location.pathname;
     let isDisabled = false;
-    
-    SIDEBAR_GROUPS.forEach(group => {
-      group.items.forEach(item => {
-        if (item.to === currentPath || (item.matchPrefix && currentPath.startsWith(item.matchPrefix))) {
-          if (isItemGloballyDisabled(item.label)) {
-            isDisabled = true;
+    let isUnauthorized = false;
+    const canCheckRoles = Boolean(user && currentOrganization);
+
+    SIDEBAR_GROUPS.forEach((group) => {
+      group.items.forEach((item) => {
+        const matchesItem =
+          currentPath === item.to ||
+          currentPath.startsWith(`${item.to}/`) ||
+          Boolean(item.matchPrefix && currentPath.startsWith(item.matchPrefix));
+
+        if (item.children) {
+          const matchedChild = item.children.find(
+            (child) => currentPath === child.to || currentPath.startsWith(`${child.to}/`)
+          );
+          if (matchedChild) {
+            if (isItemGloballyDisabled(item.label) || isItemGloballyDisabled(matchedChild.label)) {
+              isDisabled = true;
+            } else if (canCheckRoles && !canAccessRole(matchedChild)) {
+              isUnauthorized = true;
+            }
+            return;
           }
         }
-        if (item.children) {
-          item.children.forEach(child => {
-            if (child.to === currentPath && isItemGloballyDisabled(child.label)) {
-              isDisabled = true;
-            }
-          });
+
+        if (matchesItem) {
+          if (isItemGloballyDisabled(item.label)) {
+            isDisabled = true;
+          } else if (canCheckRoles && !canAccessRole(item)) {
+            isUnauthorized = true;
+          }
         }
       });
     });
@@ -568,8 +614,11 @@ export default function DashboardLayout() {
     if (isDisabled) {
       toast.error("This section is currently disabled");
       navigate('/app/dashboard', { replace: true });
+    } else if (isUnauthorized && currentPath !== '/app/dashboard') {
+      toast.error("You don't have permission to access that section");
+      navigate('/app/dashboard', { replace: true });
     }
-  }, [location.pathname, isItemGloballyDisabled, navigate]);
+  }, [location.pathname, isItemGloballyDisabled, canAccessRole, user, currentOrganization, navigate]);
 
   useEffect(() => {
     const load = async () => {
@@ -638,20 +687,24 @@ export default function DashboardLayout() {
   const unread = notifications.filter((n) => !n.read);
   const read = notifications.filter((n) => n.read);
 
-  // Flattened nav list for Command Palette (includes sub-pages)
-  const commandNavItems = filteredGroups.flatMap((group) =>
-    group.items.flatMap((item) => {
-      if (item.children && item.children.length > 0) {
-        return item.children.map((child) => ({
-          ...child,
-          groupTitle: group.title,
-          parentLabel: item.label,
-          displayLabel: `${item.label} · ${child.label}`,
-        }));
-      }
-      return [{ ...item, groupTitle: group.title }];
-    })
-  );
+  // Flattened nav list for Command Palette (includes sub-pages and platform analytics pages)
+  const analyticsDisabled = isItemGloballyDisabled("Analytics");
+  const commandNavItems = [
+    ...filteredGroups.flatMap((group) =>
+      group.items.flatMap((item) => {
+        if (item.children && item.children.length > 0) {
+          return item.children.map((child) => ({
+            ...child,
+            groupTitle: group.title,
+            parentLabel: item.label,
+            displayLabel: `${item.label} · ${child.label}`,
+          }));
+        }
+        return [{ ...item, groupTitle: group.title }];
+      })
+    ),
+    ...(analyticsDisabled ? [] : PLATFORM_ANALYTICS_ITEMS),
+  ];
 
   // Compute contextual breadcrumb & title for both mobile and desktop headers
   let activeBreadcrumb = { parent: null, title: "Workspace" };
@@ -682,22 +735,20 @@ export default function DashboardLayout() {
     if (activeBreadcrumb.title !== "Workspace") break;
   }
 
+  if (activeBreadcrumb.title === "Workspace") {
+    const matchedPlatform = PLATFORM_ANALYTICS_ITEMS.find(
+      (p) => location.pathname === p.to || location.pathname.startsWith(`${p.to}/`)
+    );
+    if (matchedPlatform) {
+      activeBreadcrumb = { parent: matchedPlatform.parentLabel, title: matchedPlatform.label };
+    }
+  }
+
   const getNavLabel = (label) => t(`nav.${label.toLowerCase().replace(/\s+/g, '')}`, label);
 
   const canSeeFormBot = commandNavItems.some((item) => item.to === '/app/telegram/form-bot');
   const canSeeCustomers = commandNavItems.some((item) => item.to === '/app/contacts');
   const canSeeSocialHub = commandNavItems.some((item) => item.to === '/app/social-hub');
-
-  const mobilePillItems = [
-    { to: '/app/dashboard', icon: LayoutDashboard, label: 'Home' },
-    { to: '/app/conversations', icon: MessageSquare, label: 'Inbox', badge: unreadCount },
-    ...(canSeeCustomers ? [{ to: '/app/contacts', icon: Users, label: 'Customers' }] : []),
-    ...(canSeeFormBot
-      ? [{ to: '/app/telegram/form-bot', icon: ClipboardList, label: 'Form Bot' }]
-      : canSeeSocialHub
-      ? [{ to: '/app/social-hub', icon: Share2, label: 'Social' }]
-      : []),
-  ];
 
   const renderNotificationDropdown = (mobile = false) => (
     <div
@@ -749,14 +800,17 @@ export default function DashboardLayout() {
       {sidebarOpen && <div className="fixed inset-0 bg-black/50 backdrop-blur-sm z-30 lg:hidden" onClick={() => setSidebarOpen(false)} />}
 
       <aside
-        className={`fixed lg:relative inset-y-0 left-0 z-40 transform transition-all duration-300 ease-[cubic-bezier(0.4,0,0.2,1)] flex flex-col ${
+        className={`fixed ${navStyle === "radial" ? "lg:hidden" : "lg:relative"} inset-y-0 left-0 z-40 transform transition-all duration-300 ease-[cubic-bezier(0.4,0,0.2,1)] flex flex-col ${
           isSidebarCollapsed ? "w-[80px]" : "w-72"
         } ${sidebarOpen ? "translate-x-0" : "-translate-x-full lg:translate-x-0"} ${
           isDark ? "bg-[#111827]/95 border-r border-white/5 backdrop-blur-xl" : "bg-white/95 border-r border-slate-200/80 backdrop-blur-xl"
         }`}
       >
         <button
+          type="button"
           onClick={() => setIsSidebarCollapsed(!isSidebarCollapsed)}
+          aria-label={isSidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"}
+          title={isSidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"}
           className={`hidden lg:flex absolute -right-3 top-8 items-center justify-center w-6 h-6 rounded-full shadow-sm z-50 transition-colors duration-200 border ${
             isDark ? "bg-[#1f2937] border-white/10 text-slate-300 hover:text-white" : "bg-white border-slate-200 text-slate-500 hover:text-slate-900"
           }`}
@@ -777,7 +831,13 @@ export default function DashboardLayout() {
                 )}
               </div>
               {!isSidebarCollapsed && (
-                <button onClick={() => setSidebarOpen(false)} className={`lg:hidden p-2 rounded-lg ${isDark ? "hover:bg-white/10 text-slate-300" : "hover:bg-slate-100 text-slate-600"}`}>
+                <button
+                  type="button"
+                  onClick={() => setSidebarOpen(false)}
+                  aria-label="Close menu"
+                  title="Close menu"
+                  className={`lg:hidden p-2 rounded-lg ${isDark ? "hover:bg-white/10 text-slate-300" : "hover:bg-slate-100 text-slate-600"}`}
+                >
                   <X size={18} />
                 </button>
               )}
@@ -1095,6 +1155,22 @@ export default function DashboardLayout() {
               <button type="button" onClick={() => setSidebarOpen(true)} className={`lg:hidden p-2 rounded-xl transition-colors shrink-0 ${isDark ? "hover:bg-white/10" : "hover:bg-slate-100"}`} aria-label="Open menu">
                 <Menu size={20} />
               </button>
+              {navStyle === "radial" && (
+                <button
+                  type="button"
+                  onClick={toggleNavStyle}
+                  aria-label="Show sidebar"
+                  title="Show sidebar"
+                  className={`hidden lg:flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-xs font-semibold transition-colors shrink-0 ${
+                    isDark
+                      ? "bg-white/5 border-white/10 text-slate-300 hover:text-white hover:border-[#FF6A00]/50"
+                      : "bg-slate-50 border-slate-200 text-slate-700 hover:text-slate-900 hover:border-[#FF6A00]/50"
+                  }`}
+                >
+                  <PanelLeft size={15} className="text-[#FF6A00]" />
+                  <span>Sidebar</span>
+                </button>
+              )}
               <nav aria-label="Breadcrumb" className="flex items-center gap-2 text-sm min-w-0">
                 {activeBreadcrumb.parent && (
                   <>
@@ -1227,7 +1303,7 @@ export default function DashboardLayout() {
           </div>
         </header>
 
-        <main className={`flex-1 ${location.pathname.startsWith('/app/conversations') ? 'overflow-hidden p-0' : 'overflow-y-auto px-3 sm:px-4 lg:px-6 py-4 sm:py-6 pb-24 lg:pb-6'} custom-scrollbar relative`}>
+        <main className={`flex-1 ${location.pathname.startsWith('/app/conversations') ? 'overflow-hidden p-0' : 'overflow-y-auto px-3 sm:px-4 lg:px-6 py-4 sm:py-6 pb-6'} custom-scrollbar relative`}>
           <div className="h-full animate-in fade-in duration-500 max-w-[1600px] mx-auto w-full">
             {!currentOrganization ? (
               <div className="flex flex-col items-center justify-center min-h-[60vh]">
@@ -1265,79 +1341,6 @@ export default function DashboardLayout() {
           </div>
         </main>
 
-        {/* ─── ROLE-AWARE FLOATING BOTTOM NAV (MOBILE & TABLET) ─── */}
-        <div className={`lg:hidden fixed bottom-3 sm:bottom-5 inset-x-0 z-40 flex justify-center px-3 pointer-events-none transition-all duration-200 ${
-          hideMobileNav ? 'translate-y-24 opacity-0 pointer-events-none' : 'translate-y-0 opacity-100'
-        }`}>
-          <nav
-            aria-label="Mobile quick navigation"
-            className={`pointer-events-auto flex items-center justify-between gap-1 p-1.5 rounded-2xl backdrop-blur-2xl border ${
-              isDark
-                ? "bg-[#0f172a]/95 border-white/12 shadow-xl shadow-black/50"
-                : "bg-white/95 border-slate-200/90 shadow-xl shadow-slate-900/10"
-            }`}
-          >
-            {mobilePillItems.map((item) => {
-              const Icon = item.icon;
-              return (
-                <NavLink
-                  key={item.to}
-                  to={item.to}
-                  className={({ isActive }) =>
-                    `relative flex items-center justify-center gap-1.5 px-3 sm:px-4 min-h-[44px] rounded-xl transition-colors duration-150 whitespace-nowrap ${
-                      isActive
-                        ? "bg-[#FF6A00] text-white font-semibold"
-                        : isDark
-                        ? "text-slate-400 hover:text-white hover:bg-white/5"
-                        : "text-slate-500 hover:text-slate-900 hover:bg-slate-100"
-                    }`
-                  }
-                  title={item.label}
-                  aria-label={item.label}
-                >
-                  {({ isActive }) => (
-                    <>
-                      <div className="relative">
-                        <Icon size={19} strokeWidth={isActive ? 2.4 : 1.8} />
-                        {item.badge > 0 && !isActive && (
-                          <span className={`absolute -top-1 -right-1 w-2 h-2 rounded-full bg-[#FF6A00] ring-2 ${isDark ? "ring-[#0f172a]" : "ring-white"}`} />
-                        )}
-                      </div>
-                      <span className={`text-xs sm:text-sm font-medium ${isActive ? "inline" : "hidden sm:inline"}`}>
-                        {item.label}
-                      </span>
-                      {item.badge > 0 && isActive && (
-                        <span className="text-[10px] font-bold tabular-nums opacity-90">
-                          ({item.badge > 9 ? "9+" : item.badge})
-                        </span>
-                      )}
-                    </>
-                  )}
-                </NavLink>
-              );
-            })}
-
-            <button
-              type="button"
-              onClick={() => setSidebarOpen(true)}
-              className={`flex items-center justify-center gap-1.5 px-3 sm:px-4 min-h-[44px] rounded-xl transition-colors duration-150 whitespace-nowrap ${
-                sidebarOpen
-                  ? "bg-[#FF6A00] text-white font-semibold"
-                  : isDark
-                  ? "text-slate-400 hover:text-white hover:bg-white/5"
-                  : "text-slate-500 hover:text-slate-900 hover:bg-slate-100"
-              }`}
-              title="Menu"
-              aria-label="Open full menu"
-            >
-              <Menu size={19} strokeWidth={sidebarOpen ? 2.4 : 1.8} />
-              <span className={`text-xs sm:text-sm font-medium ${sidebarOpen ? "inline" : "hidden sm:inline"}`}>
-                Menu
-              </span>
-            </button>
-          </nav>
-        </div>
-
         <CommandPalette
           open={commandOpen}
           onClose={() => setCommandOpen(false)}
@@ -1345,6 +1348,21 @@ export default function DashboardLayout() {
           onNavigate={(path) => navigate(path)}
           isDark={isDark}
           onToggleTheme={handleToggleTheme}
+        />
+
+        <RadialNavOrb
+          currentPath={location.pathname}
+          onNavigate={(path) => navigate(path)}
+          onOpenSearch={() => setCommandOpen(true)}
+          unreadCount={unreadCount}
+          canSeeCustomers={canSeeCustomers}
+          canSeeFormBot={canSeeFormBot}
+          canSeeSocialHub={canSeeSocialHub}
+          navItems={commandNavItems}
+          isDark={isDark}
+          hidden={hideMobileNav || commandOpen || sidebarOpen}
+          navStyle={navStyle}
+          onToggleNavStyle={toggleNavStyle}
         />
       </div>
     </div>

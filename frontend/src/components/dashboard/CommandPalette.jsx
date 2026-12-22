@@ -157,20 +157,28 @@ export default function CommandPalette({
       group: 'Telegram Forms',
       icon: FileText,
       keywords: `${form.title || ''} ${form.triggerCommand || ''} ${form.slug || ''} form telegram`,
-      action: () => onNavigate('/app/telegram/form-bot'),
+      action: () => onNavigate(`/app/telegram/form-bot?form=${encodeURIComponent(form._id || '')}`),
     }));
 
-    const contactEntries = contacts.map((contact) => ({
-      id: `contact-${contact._id || contact.id}`,
-      label: contact.name || contact.phone || contact.email || 'Customer',
-      description: [contact.phone, contact.email].filter(Boolean).join(' · ') || 'Customer record',
-      group: 'Customers',
-      icon: MessageCircle,
-      keywords: `${contact.name || ''} ${contact.phone || ''} ${contact.email || ''}`,
-      action: () => onNavigate('/app/contacts'),
-    }));
+    const contactEntries = contacts.map((contact) => {
+      const targetSearch = contact.phone || contact.email || contact.name || '';
+      return {
+        id: `contact-${contact._id || contact.id}`,
+        label: contact.name || contact.phone || contact.email || 'Customer',
+        description: [contact.phone, contact.email].filter(Boolean).join(' · ') || 'Customer record',
+        group: 'Customers',
+        icon: MessageCircle,
+        keywords: `${contact.name || ''} ${contact.phone || ''} ${contact.email || ''}`,
+        action: () =>
+          onNavigate(
+            targetSearch
+              ? `/app/contacts?search=${encodeURIComponent(targetSearch)}`
+              : '/app/contacts'
+          ),
+      };
+    });
 
-    return [...quickActions, ...formEntries, ...contactEntries, ...pageEntries];
+    return [...quickActions, ...pageEntries, ...contactEntries, ...formEntries];
   }, [navItems, quickActions, forms, contacts, onNavigate]);
 
   const filteredEntries = useMemo(() => {
@@ -186,7 +194,9 @@ export default function CommandPalette({
   }, [allEntries, query]);
 
   const groupedSections = useMemo(() => {
-    const order = ['Quick Actions', 'Customers', 'Telegram Forms', 'Pages', 'Preferences'];
+    const order = query.trim().length >= 2
+      ? ['Customers', 'Pages', 'Telegram Forms', 'Quick Actions', 'Preferences']
+      : ['Quick Actions', 'Pages', 'Telegram Forms', 'Customers', 'Preferences'];
     const map = new Map();
     order.forEach((g) => map.set(g, []));
     filteredEntries.forEach((entry) => {
@@ -194,7 +204,7 @@ export default function CommandPalette({
       map.get(entry.group).push(entry);
     });
     return Array.from(map.entries()).filter(([, items]) => items.length > 0);
-  }, [filteredEntries]);
+  }, [filteredEntries, query]);
 
   useEffect(() => {
     if (!open) {

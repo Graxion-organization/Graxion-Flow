@@ -67,10 +67,11 @@ export default function FormBotDashboardPage({ onOpenBotManagement }) {
   const [enablingBot, setEnablingBot] = useState(false);
   const [togglingFormOnly, setTogglingFormOnly] = useState(false);
 
-  // Sync deep-link query params (?tab=submissions or ?new=1) from Create / Cmd+K / notifications
+  // Sync deep-link query params (?tab=submissions, ?new=1, or ?form=<id>) from Create / Cmd+K / notifications
   useEffect(() => {
     const tabParam = searchParams.get('tab');
     const newParam = searchParams.get('new');
+    const formParam = searchParams.get('form');
     if (tabParam && SUB_TABS.some((t) => t.id === tabParam)) {
       setActiveTab(tabParam);
     }
@@ -80,8 +81,18 @@ export default function FormBotDashboardPage({ onOpenBotManagement }) {
       const next = new URLSearchParams(searchParams);
       next.delete('new');
       setSearchParams(next, { replace: true });
+    } else if (formParam && forms.length > 0) {
+      const targetForm = forms.find((f) => String(f._id) === String(formParam));
+      if (targetForm) {
+        setActiveTab('forms');
+        setEditingForm(targetForm);
+        setIsBuilderOpen(true);
+      }
+      const next = new URLSearchParams(searchParams);
+      next.delete('form');
+      setSearchParams(next, { replace: true });
     }
-  }, [searchParams, setSearchParams]);
+  }, [searchParams, setSearchParams, forms]);
 
   const filteredForms = useMemo(() => {
     const q = search.trim().toLowerCase();
