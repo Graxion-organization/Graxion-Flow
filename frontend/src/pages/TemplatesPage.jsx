@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { confirmAction } from '../components/common/ConfirmDialog';
 import { 
   ArrowPathIcon, 
   PlusIcon, 
@@ -77,7 +78,7 @@ export default function TemplatesPage() {
   };
 
   const handleDeleteTemplate = async (id, name) => {
-    if (!window.confirm(`Are you sure you want to delete template "${name}" from Meta and local DB?`)) return;
+    if (!(await confirmAction(`Are you sure you want to delete template "${name}" from Meta and local DB?`))) return;
     try {
       await templateAPI.delete(id);
       toast.success('Template deleted successfully');
@@ -221,17 +222,17 @@ export default function TemplatesPage() {
   });
 
   return (
-    <div className="p-4 sm:p-6 lg:p-8 max-w-7xl mx-auto text-slate-100 font-sans min-h-screen">
+    <div className="p-4 sm:p-6 lg:p-8 max-w-7xl mx-auto text-slate-900 dark:text-slate-100 font-sans min-h-screen">
       {/* Top Page Header */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 mb-8 bg-[#0b111d]/80 backdrop-blur-xl border border-white/10 p-6 rounded-2xl shadow-xl">
+      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 mb-8 bg-white/95 dark:bg-[#0b111d]/80 backdrop-blur-xl border border-slate-200 dark:border-white/10 p-6 rounded-2xl shadow-xl">
         <div>
           <div className="flex items-center gap-2 text-xs font-semibold text-[#FF8A00] uppercase tracking-wider mb-1">
             <SparklesIcon className="w-4 h-4" /> Meta Graph API Integrated
           </div>
-          <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-white">
+          <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-slate-900 dark:text-white">
             WhatsApp Marketing Templates Hub
           </h1>
-          <p className="text-slate-400 text-xs sm:text-sm mt-1">
+          <p className="text-slate-600 dark:text-slate-400 text-xs sm:text-sm mt-1">
             1-Click clone pre-approved system templates or submit custom Meta Graph API templates.
           </p>
         </div>
@@ -240,7 +241,7 @@ export default function TemplatesPage() {
           <button
             onClick={handleSyncFromMeta}
             disabled={isSyncing}
-            className="flex items-center gap-2 px-4 py-2.5 bg-[#162032] border border-white/10 hover:border-white/20 text-slate-200 rounded-xl font-semibold text-xs transition-all shadow-md disabled:opacity-50"
+            className="flex items-center gap-2 px-4 py-2.5 bg-white dark:bg-[#162032] border border-slate-200 dark:border-white/10 hover:border-slate-300 dark:hover:border-white/20 text-slate-700 dark:text-slate-200 rounded-xl font-semibold text-xs transition-all shadow-md disabled:opacity-50"
           >
             <ArrowPathIcon className={`w-4 h-4 ${isSyncing ? 'animate-spin' : ''}`} />
             {isSyncing ? 'Syncing...' : 'Sync from Meta'}
@@ -257,13 +258,13 @@ export default function TemplatesPage() {
       </div>
 
       {/* Navigation Tabs */}
-      <div className="flex items-center gap-2 border-b border-white/10 mb-8 overflow-x-auto pb-1">
+      <div className="flex items-center gap-2 border-b border-slate-200 dark:border-white/10 mb-8 overflow-x-auto pb-1">
         <button
           onClick={() => setActiveTab('my-templates')}
           className={`flex items-center gap-2 px-5 py-3 font-bold text-xs sm:text-sm rounded-t-xl transition-all border-b-2 whitespace-nowrap ${
             activeTab === 'my-templates'
-              ? 'border-[#FF6A00] text-[#FF8A00] bg-white/[0.04]'
-              : 'border-transparent text-slate-400 hover:text-slate-200 hover:bg-white/[0.02]'
+              ? 'border-[#FF6A00] text-[#FF6A00] dark:text-[#FF8A00] bg-[#FF6A00]/5 dark:bg-white/[0.04]'
+              : 'border-transparent text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200 hover:bg-slate-100/80 dark:hover:bg-white/[0.02]'
           }`}
         >
           <DocumentDuplicateIcon className="w-4 h-4" />
@@ -274,13 +275,13 @@ export default function TemplatesPage() {
           onClick={() => setActiveTab('system-library')}
           className={`flex items-center gap-2 px-5 py-3 font-bold text-xs sm:text-sm rounded-t-xl transition-all border-b-2 whitespace-nowrap ${
             activeTab === 'system-library'
-              ? 'border-[#FF6A00] text-[#FF8A00] bg-white/[0.04]'
-              : 'border-transparent text-slate-400 hover:text-slate-200 hover:bg-white/[0.02]'
+              ? 'border-[#FF6A00] text-[#FF6A00] dark:text-[#FF8A00] bg-[#FF6A00]/5 dark:bg-white/[0.04]'
+              : 'border-transparent text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200 hover:bg-slate-100/80 dark:hover:bg-white/[0.02]'
           }`}
         >
-          <SparklesIcon className="w-4 h-4 text-[#FF8A00]" />
+          <SparklesIcon className="w-4 h-4 text-[#FF6A00] dark:text-[#FF8A00]" />
           System Template Library ({systemTemplates.length})
-          <span className="px-2 py-0.5 rounded-full text-[10px] bg-[#FF6A00]/20 text-[#FF8A00] border border-[#FF6A00]/40 font-bold">
+          <span className="px-2 py-0.5 rounded-full text-[11px] bg-[#FF6A00]/15 text-[#c24f00] dark:text-[#FF8A00] border border-[#FF6A00]/30 font-bold">
             1-Click Clone
           </span>
         </button>
@@ -289,8 +290,8 @@ export default function TemplatesPage() {
           onClick={() => setActiveTab('custom-builder')}
           className={`flex items-center gap-2 px-5 py-3 font-bold text-xs sm:text-sm rounded-t-xl transition-all border-b-2 whitespace-nowrap ${
             activeTab === 'custom-builder'
-              ? 'border-[#FF6A00] text-[#FF8A00] bg-white/[0.04]'
-              : 'border-transparent text-slate-400 hover:text-slate-200 hover:bg-white/[0.02]'
+              ? 'border-[#FF6A00] text-[#FF6A00] dark:text-[#FF8A00] bg-[#FF6A00]/5 dark:bg-white/[0.04]'
+              : 'border-transparent text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200 hover:bg-slate-100/80 dark:hover:bg-white/[0.02]'
           }`}
         >
           <PlusIcon className="w-4 h-4" />
@@ -310,7 +311,7 @@ export default function TemplatesPage() {
                 placeholder="Search templates..."
                 value={searchQuery}
                 onChange={e => setSearchQuery(e.target.value)}
-                className="w-full pl-9 pr-4 py-2 bg-[#0B1220] border border-white/10 rounded-xl text-xs text-slate-100 placeholder-slate-500 focus:outline-none focus:border-[#FF6A00]"
+                className="w-full pl-9 pr-4 py-2 bg-slate-50 dark:bg-[#0B1220] border border-slate-200 dark:border-white/10 rounded-xl text-xs text-slate-900 dark:text-slate-100 placeholder-slate-500 focus:outline-none focus:border-[#FF6A00]"
               />
             </div>
 
@@ -322,7 +323,7 @@ export default function TemplatesPage() {
                   className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all whitespace-nowrap ${
                     statusFilter === status
                       ? 'bg-[#FF6A00] text-white shadow-md'
-                      : 'bg-[#162032] text-slate-400 hover:text-slate-200 border border-white/5'
+                      : 'bg-slate-100 dark:bg-[#162032] text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200 border border-slate-200 dark:border-white/5'
                   }`}
                 >
                   {status}
@@ -338,16 +339,16 @@ export default function TemplatesPage() {
               Loading templates...
             </div>
           ) : filteredMyTemplates.length === 0 ? (
-            <div className="bg-[#0b111d]/60 border border-white/10 rounded-2xl p-12 text-center">
-              <DocumentDuplicateIcon className="w-12 h-12 text-slate-600 mx-auto mb-3" />
-              <h3 className="text-lg font-bold text-slate-200">No Meta Templates Found</h3>
-              <p className="text-xs text-slate-400 mt-1 max-w-md mx-auto">
+            <div className="bg-white dark:bg-[#0b111d]/60 border border-slate-200 dark:border-white/10 rounded-2xl p-12 text-center">
+              <DocumentDuplicateIcon className="w-12 h-12 text-slate-400 dark:text-slate-600 mx-auto mb-3" />
+              <h3 className="text-lg font-bold text-slate-900 dark:text-slate-200">No Meta Templates Found</h3>
+              <p className="text-xs text-slate-600 dark:text-slate-400 mt-1 max-w-md mx-auto">
                 Sync templates directly from your WhatsApp Business Account or clone a pre-approved system template.
               </p>
               <div className="flex items-center justify-center gap-3 mt-5">
                 <button
                   onClick={handleSyncFromMeta}
-                  className="px-4 py-2 bg-[#162032] border border-white/10 hover:border-white/20 text-xs font-bold rounded-xl"
+                  className="px-4 py-2 bg-slate-100 dark:bg-[#162032] border border-slate-200 dark:border-white/10 hover:border-slate-300 dark:hover:border-white/20 text-slate-700 dark:text-slate-200 text-xs font-bold rounded-xl"
                 >
                   Sync from Meta
                 </button>
@@ -370,16 +371,16 @@ export default function TemplatesPage() {
                 return (
                   <div
                     key={tpl._id}
-                    className="bg-[#0b111d]/90 border border-white/10 rounded-2xl p-5 hover:border-white/20 transition-all shadow-xl flex flex-col justify-between group"
+                    className="bg-white dark:bg-[#0b111d]/90 border border-slate-200 dark:border-white/10 rounded-2xl p-5 hover:border-slate-300 dark:hover:border-white/20 transition-all shadow-xl flex flex-col justify-between group"
                   >
                     <div>
                       {/* Top Header */}
                       <div className="flex items-start justify-between gap-3 mb-3">
                         <div>
-                          <h3 className="font-bold text-sm text-slate-100 group-hover:text-[#FF8A00] transition-colors font-mono">
+                          <h3 className="font-bold text-sm text-slate-900 dark:text-slate-100 group-hover:text-[#FF8A00] transition-colors font-mono">
                             {tpl.name}
                           </h3>
-                          <div className="flex items-center gap-2 text-[10px] text-slate-400 mt-0.5">
+                          <div className="flex items-center gap-2 text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
                             <span>{tpl.category || 'MARKETING'}</span>
                             <span>•</span>
                             <span>{tpl.language || 'en_US'}</span>
@@ -389,17 +390,17 @@ export default function TemplatesPage() {
                         {/* Status Badge */}
                         <div className="shrink-0">
                           {tpl.status === 'APPROVED' && (
-                            <span className="flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-bold bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">
+                            <span className="flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 border border-emerald-500/30">
                               <CheckCircleIcon className="w-3.5 h-3.5" /> Approved
                             </span>
                           )}
                           {tpl.status === 'PENDING' && (
-                            <span className="flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-bold bg-amber-500/15 text-amber-400 border border-amber-500/30">
+                            <span className="flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold bg-amber-500/15 text-amber-700 dark:text-amber-400 border border-amber-500/30">
                               <ClockIcon className="w-3.5 h-3.5" /> Reviewing
                             </span>
                           )}
                           {tpl.status === 'REJECTED' && (
-                            <span className="flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-bold bg-rose-500/15 text-rose-400 border border-rose-500/30">
+                            <span className="flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold bg-rose-500/15 text-rose-700 dark:text-rose-400 border border-rose-500/30">
                               <XCircleIcon className="w-3.5 h-3.5" /> Rejected
                             </span>
                           )}
@@ -408,14 +409,14 @@ export default function TemplatesPage() {
 
                       {/* Rejection Reason Notice if any */}
                       {tpl.status === 'REJECTED' && tpl.rejectedReason && (
-                        <div className="mb-2.5 p-2 bg-rose-500/10 border border-rose-500/20 rounded-lg text-[11px] text-rose-300">
+                        <div className="mb-2.5 p-2 bg-rose-500/10 border border-rose-500/20 rounded-lg text-[11px] text-rose-700 dark:text-rose-300">
                           <span className="font-bold">Meta Reason:</span> {tpl.rejectedReason}
                         </div>
                       )}
 
                       {/* Header Media / Text if any */}
                       {headerComp && (
-                        <div className="mb-2 p-2 bg-[#070B12] rounded-lg border border-white/5 text-xs text-slate-300 font-semibold">
+                        <div className="mb-2 p-2 bg-slate-50 dark:bg-[#070B12] rounded-lg border border-slate-200 dark:border-white/5 text-xs text-slate-700 dark:text-slate-300 font-semibold">
                           {headerComp.format === 'TEXT' ? (
                             <span>📌 {headerComp.text}</span>
                           ) : (
@@ -425,13 +426,13 @@ export default function TemplatesPage() {
                       )}
 
                       {/* Body Content */}
-                      <div className="bg-[#070B12] p-3 rounded-xl border border-white/5 mb-3 text-xs text-slate-300 whitespace-pre-wrap leading-relaxed">
+                      <div className="bg-slate-50 dark:bg-[#070B12] p-3 rounded-xl border border-slate-200 dark:border-white/5 mb-3 text-xs text-slate-700 dark:text-slate-300 whitespace-pre-wrap leading-relaxed">
                         {bodyComp?.text || 'No body content'}
                       </div>
 
                       {/* Footer text */}
                       {footerComp && (
-                        <p className="text-[10px] text-slate-500 mb-3 italic">
+                        <p className="text-[11px] text-slate-500 mb-3 italic">
                           {footerComp.text}
                         </p>
                       )}
@@ -442,7 +443,7 @@ export default function TemplatesPage() {
                           {buttonsComp.buttons.map((btn, idx) => (
                             <div
                               key={idx}
-                              className="w-full py-1.5 px-3 bg-white/5 border border-white/10 rounded-lg text-center text-xs font-semibold text-[#FF8A00]"
+                              className="w-full py-1.5 px-3 bg-slate-100 dark:bg-white/5 border border-slate-200 dark:border-white/10 rounded-lg text-center text-xs font-semibold text-[#c24f00] dark:text-[#FF8A00]"
                             >
                               {btn.text}
                             </div>
@@ -452,20 +453,20 @@ export default function TemplatesPage() {
                     </div>
 
                     {/* Actions Bottom Bar */}
-                    <div className="flex items-center justify-between pt-3 border-t border-white/10 text-xs">
+                    <div className="flex items-center justify-between pt-3 border-t border-slate-200 dark:border-white/10 text-xs">
                       <button
                         onClick={() => {
                           navigator.clipboard.writeText(tpl.name);
                           toast.success('Template name copied to clipboard');
                         }}
-                        className="text-slate-400 hover:text-slate-200 transition-colors"
+                        className="text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200 transition-colors"
                       >
                         Copy Name
                       </button>
 
                       <button
                         onClick={() => handleDeleteTemplate(tpl._id, tpl.name)}
-                        className="text-rose-400 hover:text-rose-300 p-1 rounded-lg hover:bg-rose-500/10 transition-colors"
+                        className="text-rose-600 dark:text-rose-400 hover:text-rose-700 dark:hover:text-rose-300 p-1 rounded-lg hover:bg-rose-500/10 transition-colors"
                         title="Delete Template"
                       >
                         <TrashIcon className="w-4 h-4" />
@@ -482,8 +483,8 @@ export default function TemplatesPage() {
       {/* TAB 2: SYSTEM TEMPLATE LIBRARY */}
       {activeTab === 'system-library' && (
         <div className="animate-view-fade">
-          <div className="mb-6 p-4 bg-[#FF6A00]/10 border border-[#FF6A00]/30 rounded-xl flex items-center gap-3 text-xs text-slate-200">
-            <InformationCircleIcon className="w-5 h-5 text-[#FF8A00] shrink-0" />
+          <div className="mb-6 p-4 bg-[#FF6A00]/10 border border-[#FF6A00]/30 rounded-xl flex items-center gap-3 text-xs text-slate-800 dark:text-slate-200">
+            <InformationCircleIcon className="w-5 h-5 text-[#FF6A00] dark:text-[#FF8A00] shrink-0" />
             <span>
               Select any pre-designed high-converting system template below to submit directly to your Meta WhatsApp account in 1-click. Meta automated AI will review & approve it within minutes.
             </span>
@@ -499,32 +500,32 @@ export default function TemplatesPage() {
               return (
                 <div
                   key={sys.id}
-                  className="bg-[#0b111d]/90 border border-white/10 rounded-2xl p-5 hover:border-[#FF6A00]/50 transition-all shadow-xl flex flex-col justify-between"
+                  className="bg-white dark:bg-[#0b111d]/90 border border-slate-200 dark:border-white/10 rounded-2xl p-5 hover:border-[#FF6A00]/50 transition-all shadow-xl flex flex-col justify-between"
                 >
                   <div>
                     <div className="flex items-center justify-between mb-2">
-                      <span className="text-[10px] px-2.5 py-0.5 rounded-full bg-[#FF6A00]/15 text-[#FF8A00] font-bold border border-[#FF6A00]/30">
+                      <span className="text-[11px] px-2.5 py-0.5 rounded-full bg-[#FF6A00]/15 text-[#c24f00] dark:text-[#FF8A00] font-bold border border-[#FF6A00]/30">
                         {sys.badge || 'High Converting'}
                       </span>
-                      <span className="text-[10px] text-slate-400 font-mono">{sys.category}</span>
+                      <span className="text-[11px] text-slate-500 dark:text-slate-400 font-mono">{sys.category}</span>
                     </div>
 
-                    <h3 className="font-bold text-base text-slate-100 mb-1">{sys.title}</h3>
-                    <p className="text-xs text-slate-400 mb-4">{sys.description}</p>
+                    <h3 className="font-bold text-base text-slate-900 dark:text-slate-100 mb-1">{sys.title}</h3>
+                    <p className="text-xs text-slate-600 dark:text-slate-400 mb-4">{sys.description}</p>
 
                     {/* Card WhatsApp Preview Box */}
-                    <div className="bg-[#070B12] p-4 rounded-xl border border-white/10 mb-4 space-y-2">
+                    <div className="bg-slate-50 dark:bg-[#070B12] p-4 rounded-xl border border-slate-200 dark:border-white/10 mb-4 space-y-2">
                       {headerComp && (
-                        <p className="font-bold text-xs text-[#FF8A00]">{headerComp.text}</p>
+                        <p className="font-bold text-xs text-[#c24f00] dark:text-[#FF8A00]">{headerComp.text}</p>
                       )}
-                      <p className="text-xs text-slate-200 leading-relaxed whitespace-pre-wrap">
+                      <p className="text-xs text-slate-700 dark:text-slate-200 leading-relaxed whitespace-pre-wrap">
                         {bodyComp?.text}
                       </p>
                       {footerComp && (
-                        <p className="text-[10px] text-slate-500 italic">{footerComp.text}</p>
+                        <p className="text-[11px] text-slate-500 italic">{footerComp.text}</p>
                       )}
                       {buttonsComp?.buttons?.map((b, i) => (
-                        <div key={i} className="py-1 px-3 bg-white/5 border border-white/10 rounded text-center text-xs font-semibold text-[#FF8A00]">
+                        <div key={i} className="py-1 px-3 bg-slate-100 dark:bg-white/5 border border-slate-200 dark:border-white/10 rounded text-center text-xs font-semibold text-[#c24f00] dark:text-[#FF8A00]">
                           {b.text}
                         </div>
                       ))}
@@ -548,15 +549,15 @@ export default function TemplatesPage() {
       {activeTab === 'custom-builder' && (
         <div className="grid lg:grid-cols-12 gap-8 animate-view-fade">
           {/* Left Builder Form */}
-          <div className="lg:col-span-7 bg-[#0b111d]/90 border border-white/10 rounded-2xl p-6 shadow-xl">
-            <h2 className="text-lg font-extrabold text-slate-100 mb-4 flex items-center gap-2">
+          <div className="lg:col-span-7 bg-white dark:bg-[#0b111d]/90 border border-slate-200 dark:border-white/10 rounded-2xl p-6 shadow-xl">
+            <h2 className="text-lg font-extrabold text-slate-900 dark:text-slate-100 mb-4 flex items-center gap-2">
               <PlusIcon className="w-5 h-5 text-[#FF6A00]" /> Design Custom WhatsApp Template
             </h2>
 
             <form onSubmit={handleCreateCustomSubmit} className="space-y-4">
               {/* Template Name */}
               <div>
-                <label className="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-1.5">
+                <label className="block text-xs font-semibold text-slate-600 dark:text-slate-400 uppercase tracking-wider mb-1.5">
                   Template Name (Meta Format)
                 </label>
                 <input
@@ -564,22 +565,22 @@ export default function TemplatesPage() {
                   placeholder="e.g. mega_sale_discount_2026"
                   value={builderForm.name}
                   onChange={e => setBuilderForm({ ...builderForm, name: e.target.value.toLowerCase().replace(/[^a-z0-9_]/g, '_') })}
-                  className="w-full px-4 py-2.5 bg-[#0B1220] border border-white/10 rounded-xl text-xs text-slate-100 font-mono placeholder-slate-500 focus:outline-none focus:border-[#FF6A00]"
+                  className="w-full px-4 py-2.5 bg-slate-50 dark:bg-[#0B1220] border border-slate-200 dark:border-white/10 rounded-xl text-xs text-slate-900 dark:text-slate-100 font-mono placeholder-slate-500 focus:outline-none focus:border-[#FF6A00]"
                   required
                 />
-                <span className="text-[10px] text-slate-500 mt-1 block">Only lowercase letters, numbers, and underscores allowed.</span>
+                <span className="text-[11px] text-slate-500 mt-1 block">Only lowercase letters, numbers, and underscores allowed.</span>
               </div>
 
               {/* Category & Language Grid */}
               <div className="grid grid-cols-2 gap-4">
                 <div>
-                  <label className="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-1.5">
+                  <label className="block text-xs font-semibold text-slate-600 dark:text-slate-400 uppercase tracking-wider mb-1.5">
                     Category
                   </label>
                   <select
                     value={builderForm.category}
                     onChange={e => setBuilderForm({ ...builderForm, category: e.target.value })}
-                    className="w-full px-4 py-2.5 bg-[#0B1220] border border-white/10 rounded-xl text-xs text-slate-100 focus:outline-none focus:border-[#FF6A00]"
+                    className="w-full px-4 py-2.5 bg-slate-50 dark:bg-[#0B1220] border border-slate-200 dark:border-white/10 rounded-xl text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:border-[#FF6A00]"
                   >
                     <option value="MARKETING">MARKETING (Promotions & Offers)</option>
                     <option value="UTILITY">UTILITY (Notifications & Updates)</option>
@@ -588,13 +589,13 @@ export default function TemplatesPage() {
                 </div>
 
                 <div>
-                  <label className="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-1.5">
+                  <label className="block text-xs font-semibold text-slate-600 dark:text-slate-400 uppercase tracking-wider mb-1.5">
                     Language
                   </label>
                   <select
                     value={builderForm.language}
                     onChange={e => setBuilderForm({ ...builderForm, language: e.target.value })}
-                    className="w-full px-4 py-2.5 bg-[#0B1220] border border-white/10 rounded-xl text-xs text-slate-100 focus:outline-none focus:border-[#FF6A00]"
+                    className="w-full px-4 py-2.5 bg-slate-50 dark:bg-[#0B1220] border border-slate-200 dark:border-white/10 rounded-xl text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:border-[#FF6A00]"
                   >
                     <option value="en_US">English (en_US)</option>
                     <option value="hi">Hindi (hi)</option>
@@ -606,7 +607,7 @@ export default function TemplatesPage() {
 
               {/* Header Type Selection */}
               <div>
-                <label className="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-1.5">
+                <label className="block text-xs font-semibold text-slate-600 dark:text-slate-400 uppercase tracking-wider mb-1.5">
                   Header Type (Optional)
                 </label>
                 <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
@@ -618,7 +619,7 @@ export default function TemplatesPage() {
                       className={`py-2 text-xs font-semibold rounded-xl border transition-all ${
                         builderForm.headerType === type
                           ? 'bg-[#FF6A00] text-white border-[#FF6A00]'
-                          : 'bg-[#0B1220] text-slate-400 border-white/10 hover:border-white/20'
+                          : 'bg-slate-100 dark:bg-[#0B1220] text-slate-600 dark:text-slate-400 border-slate-200 dark:border-white/10 hover:border-slate-300 dark:hover:border-white/20'
                       }`}
                     >
                       {type}
@@ -633,9 +634,9 @@ export default function TemplatesPage() {
                       placeholder="Enter header title text..."
                       value={builderForm.headerText}
                       onChange={e => setBuilderForm({ ...builderForm, headerText: e.target.value.replace(/[\u{1F600}-\u{1F64F}\u{1F300}-\u{1F5FF}\u{1F680}-\u{1F6FF}\u{1F1E0}-\u{1F1FF}\u{2600}-\u{26FF}\u{2700}-\u{27BF}\u{1F900}-\u{1F9FF}\u{1F191}-\u{1F251}]/gu, '').replace(/[*_~\n\r'"]/g, '') })}
-                      className="w-full mt-2 px-4 py-2 bg-[#0B1220] border border-white/10 rounded-xl text-xs text-slate-100 focus:outline-none focus:border-[#FF6A00]"
+                      className="w-full mt-2 px-4 py-2 bg-slate-50 dark:bg-[#0B1220] border border-slate-200 dark:border-white/10 rounded-xl text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:border-[#FF6A00]"
                     />
-                    <span className="text-[10px] text-slate-500 mt-1 block">Meta rules: Emojis and asterisks are not allowed in TEXT headers (allowed in Body text).</span>
+                    <span className="text-[11px] text-slate-500 mt-1 block">Meta rules: Emojis and asterisks are not allowed in TEXT headers (allowed in Body text).</span>
                   </div>
                 )}
               </div>
@@ -643,13 +644,13 @@ export default function TemplatesPage() {
               {/* Body Text */}
               <div>
                 <div className="flex items-center justify-between mb-1.5">
-                  <label className="block text-xs font-semibold text-slate-400 uppercase tracking-wider">
+                  <label className="block text-xs font-semibold text-slate-600 dark:text-slate-400 uppercase tracking-wider">
                     Message Body Text *
                   </label>
                   <button
                     type="button"
                     onClick={handleInsertVariable}
-                    className="text-xs text-[#FF8A00] hover:text-[#FFC48D] font-bold flex items-center gap-1"
+                    className="text-xs text-[#FF6A00] dark:text-[#FF8A00] hover:underline font-bold flex items-center gap-1"
                   >
                     + Add Variable {'{{1}}'}
                   </button>
@@ -659,14 +660,14 @@ export default function TemplatesPage() {
                   placeholder="Hi {{1}}, thank you for ordering! Your coupon code is {{2}}."
                   value={builderForm.bodyText}
                   onChange={e => setBuilderForm({ ...builderForm, bodyText: e.target.value })}
-                  className="w-full px-4 py-3 bg-[#0B1220] border border-white/10 rounded-xl text-xs text-slate-100 placeholder-slate-500 focus:outline-none focus:border-[#FF6A00] leading-relaxed"
+                  className="w-full px-4 py-3 bg-slate-50 dark:bg-[#0B1220] border border-slate-200 dark:border-white/10 rounded-xl text-xs text-slate-900 dark:text-slate-100 placeholder-slate-500 focus:outline-none focus:border-[#FF6A00] leading-relaxed"
                   required
                 />
               </div>
 
               {/* Footer Text */}
               <div>
-                <label className="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-1.5">
+                <label className="block text-xs font-semibold text-slate-600 dark:text-slate-400 uppercase tracking-wider mb-1.5">
                   Footer Text (Optional)
                 </label>
                 <input
@@ -674,28 +675,28 @@ export default function TemplatesPage() {
                   placeholder="e.g. Reply STOP to opt out"
                   value={builderForm.footerText}
                   onChange={e => setBuilderForm({ ...builderForm, footerText: e.target.value })}
-                  className="w-full px-4 py-2 bg-[#0B1220] border border-white/10 rounded-xl text-xs text-slate-100 focus:outline-none focus:border-[#FF6A00]"
+                  className="w-full px-4 py-2 bg-slate-50 dark:bg-[#0B1220] border border-slate-200 dark:border-white/10 rounded-xl text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:border-[#FF6A00]"
                 />
               </div>
 
               {/* Buttons Section */}
               <div>
                 <div className="flex items-center justify-between mb-1.5">
-                  <label className="block text-xs font-semibold text-slate-400 uppercase tracking-wider">
+                  <label className="block text-xs font-semibold text-slate-600 dark:text-slate-400 uppercase tracking-wider">
                     Interactive Buttons (Max 3)
                   </label>
                   <div className="flex gap-2">
                     <button
                       type="button"
                       onClick={() => handleAddButton('QUICK_REPLY')}
-                      className="text-[11px] px-2.5 py-1 bg-white/5 hover:bg-white/10 text-slate-200 border border-white/10 rounded-lg font-semibold"
+                      className="text-[11px] px-2.5 py-1 bg-slate-100 dark:bg-white/5 hover:bg-slate-200 dark:hover:bg-white/10 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-white/10 rounded-lg font-semibold"
                     >
                       + Quick Reply
                     </button>
                     <button
                       type="button"
                       onClick={() => handleAddButton('URL')}
-                      className="text-[11px] px-2.5 py-1 bg-white/5 hover:bg-white/10 text-slate-200 border border-white/10 rounded-lg font-semibold"
+                      className="text-[11px] px-2.5 py-1 bg-slate-100 dark:bg-white/5 hover:bg-slate-200 dark:hover:bg-white/10 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-white/10 rounded-lg font-semibold"
                     >
                       + Website URL
                     </button>
@@ -703,8 +704,8 @@ export default function TemplatesPage() {
                 </div>
 
                 {builderForm.buttons.map((btn, i) => (
-                  <div key={i} className="flex flex-col sm:flex-row sm:items-center gap-2 mb-2.5 p-2.5 bg-[#0B1220] rounded-xl border border-white/5 text-xs">
-                    <span className="text-slate-400 font-mono text-[10px] shrink-0">{btn.type}</span>
+                  <div key={i} className="flex flex-col sm:flex-row sm:items-center gap-2 mb-2.5 p-2.5 bg-slate-50 dark:bg-[#0B1220] rounded-xl border border-slate-200 dark:border-white/5 text-xs">
+                    <span className="text-slate-500 dark:text-slate-400 font-mono text-[11px] shrink-0">{btn.type}</span>
                     <input
                       type="text"
                       placeholder="Button Text (no emojis allowed)"
@@ -714,7 +715,7 @@ export default function TemplatesPage() {
                         newBtns[i].text = e.target.value.replace(/[\u{1F600}-\u{1F64F}\u{1F300}-\u{1F5FF}\u{1F680}-\u{1F6FF}\u{1F1E0}-\u{1F1FF}\u{2600}-\u{26FF}\u{2700}-\u{27BF}\u{1F900}-\u{1F9FF}\u{1F191}-\u{1F251}]/gu, '').replace(/[*_~\n\r'"]/g, '');
                         setBuilderForm({ ...builderForm, buttons: newBtns });
                       }}
-                      className="w-full sm:flex-1 px-3 py-1.5 bg-[#070B12] border border-white/10 rounded-lg text-xs text-slate-100 focus:outline-none focus:border-[#FF6A00]"
+                      className="w-full sm:flex-1 px-3 py-1.5 bg-slate-50 dark:bg-[#070B12] border border-slate-200 dark:border-white/10 rounded-lg text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:border-[#FF6A00]"
                     />
                     {btn.type === 'URL' && (
                       <input
@@ -726,7 +727,7 @@ export default function TemplatesPage() {
                           newBtns[i].url = e.target.value;
                           setBuilderForm({ ...builderForm, buttons: newBtns });
                         }}
-                        className="w-full sm:flex-1 px-3 py-1.5 bg-[#070B12] border border-white/10 rounded-lg text-xs text-slate-100 focus:outline-none focus:border-[#FF6A00]"
+                        className="w-full sm:flex-1 px-3 py-1.5 bg-slate-50 dark:bg-[#070B12] border border-slate-200 dark:border-white/10 rounded-lg text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:border-[#FF6A00]"
                       />
                     )}
                     <button
@@ -761,15 +762,15 @@ export default function TemplatesPage() {
 
           {/* Right Smartphone Live Preview Mockup */}
           <div className="lg:col-span-5 flex flex-col items-center">
-            <h3 className="text-xs font-bold text-slate-400 uppercase tracking-wider mb-4 flex items-center gap-2">
-              <PhoneIcon className="w-4 h-4 text-[#FF8A00]" /> WhatsApp Live Message Preview
+            <h3 className="text-xs font-bold text-slate-600 dark:text-slate-400 uppercase tracking-wider mb-4 flex items-center gap-2">
+              <PhoneIcon className="w-4 h-4 text-[#FF6A00] dark:text-[#FF8A00]" /> WhatsApp Live Message Preview
             </h3>
 
             <div className="w-full max-w-[320px] bg-[#0c1421] border-4 border-[#1f293d] rounded-[36px] p-4 shadow-2xl relative overflow-hidden">
               {/* Phone Speaker Notch */}
               <div className="w-24 h-4 bg-[#1f293d] rounded-b-xl mx-auto mb-3" />
 
-              {/* WhatsApp Chat Box */}
+              {/* WhatsApp Chat Box (always dark phone mockup surface -> light text) */}
               <div className="bg-[#0b141a] rounded-2xl p-3 border border-white/5 text-xs text-slate-100 relative shadow-md space-y-2">
                 {/* Header Preview */}
                 {builderForm.headerType !== 'NONE' && (
@@ -791,19 +792,19 @@ export default function TemplatesPage() {
                       )
                     ))
                   ) : (
-                    <span className="text-slate-500 italic">Your WhatsApp message body content will appear here...</span>
+                    <span className="text-slate-400 italic">Your WhatsApp message body content will appear here...</span>
                   )}
                 </div>
 
                 {/* Footer Preview */}
                 {builderForm.footerText && (
-                  <div className="text-[10px] text-slate-500 italic pt-1 border-t border-white/5">
+                  <div className="text-[11px] text-slate-400 italic pt-1 border-t border-white/5">
                     {builderForm.footerText}
                   </div>
                 )}
 
                 {/* Message Timestamp & Checkmarks */}
-                <div className="text-[9px] text-slate-400 text-right font-mono pt-1">
+                <div className="text-[11px] text-slate-400 text-right font-mono pt-1">
                   12:00 PM ✓✓
                 </div>
               </div>
@@ -826,18 +827,18 @@ export default function TemplatesPage() {
       {/* CLONE SYSTEM TEMPLATE MODAL */}
       {cloneModal.isOpen && cloneModal.sysTpl && (
         <div className="fixed inset-0 z-[9999] bg-black/80 backdrop-blur-md flex items-center justify-center p-4">
-          <div className="bg-[#0b111d] border border-white/10 rounded-2xl max-w-md w-full p-6 shadow-2xl space-y-4">
-            <h3 className="text-lg font-bold text-slate-100 flex items-center gap-2">
+          <div className="bg-white dark:bg-[#0b111d] border border-slate-200 dark:border-white/10 rounded-2xl max-w-md w-full p-6 shadow-2xl space-y-4">
+            <h3 className="text-lg font-bold text-slate-900 dark:text-slate-100 flex items-center gap-2">
               <SparklesIcon className="w-5 h-5 text-[#FF8A00]" />
               Clone & Submit Template to Meta
             </h3>
 
-            <p className="text-xs text-slate-400">
+            <p className="text-xs text-slate-600 dark:text-slate-400">
               Submit <strong>{cloneModal.sysTpl.title}</strong> directly to your WhatsApp Business Account. Meta will review it automatically.
             </p>
 
             <div>
-              <label className="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-1.5">
+              <label className="block text-xs font-semibold text-slate-600 dark:text-slate-400 uppercase tracking-wider mb-1.5">
                 Template Name on Meta
               </label>
               <input
@@ -845,14 +846,14 @@ export default function TemplatesPage() {
                 placeholder={`tpl_${cloneModal.sysTpl.id.replace('sys_', '')}`}
                 value={cloneModal.customName}
                 onChange={e => setCloneModal({ ...cloneModal, customName: e.target.value.toLowerCase().replace(/[^a-z0-9_]/g, '_') })}
-                className="w-full px-4 py-2.5 bg-[#0B1220] border border-white/10 rounded-xl text-xs text-slate-100 font-mono focus:outline-none focus:border-[#FF6A00]"
+                className="w-full px-4 py-2.5 bg-slate-50 dark:bg-[#0B1220] border border-slate-200 dark:border-white/10 rounded-xl text-xs text-slate-900 dark:text-slate-100 font-mono focus:outline-none focus:border-[#FF6A00]"
               />
             </div>
 
-            <div className="flex items-center justify-end gap-3 pt-2 border-t border-white/10">
+            <div className="flex items-center justify-end gap-3 pt-2 border-t border-slate-200 dark:border-white/10">
               <button
                 onClick={() => setCloneModal({ isOpen: false, sysTpl: null, customName: '' })}
-                className="px-4 py-2 bg-white/5 hover:bg-white/10 text-slate-300 text-xs font-bold rounded-xl border border-white/10"
+                className="px-4 py-2 bg-slate-100 dark:bg-white/5 hover:bg-slate-200 dark:hover:bg-white/10 text-slate-700 dark:text-slate-300 text-xs font-bold rounded-xl border border-slate-200 dark:border-white/10"
               >
                 Cancel
               </button>

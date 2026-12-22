@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
+import { confirmAction } from '../components/common/ConfirmDialog';
 import { useNavigate } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import { 
@@ -502,7 +503,7 @@ export default function IntegrationsPage() {
   };
 
   const handleDisconnectChannel = async (acc) => {
-    if (!window.confirm(`Disconnect ${acc.name} from this workspace?`)) return;
+    if (!(await confirmAction(`Disconnect ${acc.name} from this workspace?`))) return;
     try {
       if (acc.platform === 'whatsapp') {
         await whatsappAPI.disconnect(acc.modelId);
@@ -525,7 +526,7 @@ export default function IntegrationsPage() {
   };
 
   const handleDisconnectTool = async (platformId, name) => {
-    if (!window.confirm(`Disconnect ${name}? This will stop related automations.`)) return;
+    if (!(await confirmAction(`Disconnect ${name}? This will stop related automations.`))) return;
     try {
       await integrationsAPI.disconnect(platformId);
       toast.success(`${name} disconnected.`);
@@ -1391,7 +1392,7 @@ export default function IntegrationsPage() {
                     activeManageModal.connectedAccounts.map((acc, i) => (
                       <div key={acc._id || i} className="flex items-center justify-between p-3 rounded-xl border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-[#0b0c10]">
                         <div className="flex items-center gap-3 min-w-0">
-                          <img src={acc.avatar || activeManageModal.logo} className="w-8 h-8 rounded-full object-cover bg-white shrink-0" onError={(e) => { e.target.src = activeManageModal.logo || 'https://via.placeholder.com/150'; }} />
+                          <img src={acc.avatar || activeManageModal.logo} className="w-8 h-8 rounded-full object-cover bg-white shrink-0" onError={(e) => { e.target.src = activeManageModal.logo || 'data:image/svg+xml,%3Csvg%20xmlns=%22http://www.w3.org/2000/svg%22%20width=%22150%22%20height=%22150%22%20viewBox=%220%200%20150%20150%22%3E%3Crect%20width=%22150%22%20height=%22150%22%20rx=%2216%22%20fill=%22%23334155%22/%3E%3Cpath%20d=%22M48%2096l20-24%2016%2018%2012-14%2014%2020H48z%22%20fill=%22%2394a3b8%22/%3E%3Ccircle%20cx=%2258%22%20cy=%2258%22%20r=%2210%22%20fill=%22%2394a3b8%22/%3E%3C/svg%3E'; }} />
                           <div className="min-w-0">
                             <div className="flex items-center gap-1.5">
                               <p className="text-sm font-semibold text-slate-800 dark:text-white truncate">{acc.name || 'Account'}</p>

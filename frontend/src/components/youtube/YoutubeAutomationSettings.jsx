@@ -1,4 +1,5 @@
 import React, { useEffect, useState, useCallback } from 'react';
+import { confirmAction } from '../common/ConfirmDialog';
 import {
   Youtube, Info, MessageSquare, RefreshCw,
   Loader2, Link2, Unlink, CheckCircle2, AlertCircle, ExternalLink
@@ -93,7 +94,7 @@ function ConnectedChannelCard({ channel, onDisconnect }) {
   const [disconnecting, setDisconnecting] = useState(false);
 
   const handleDisconnect = async () => {
-    if (!window.confirm('Disconnect this YouTube channel? Automation will stop.')) return;
+    if (!(await confirmAction('Disconnect this YouTube channel? Automation will stop.'))) return;
     setDisconnecting(true);
     try {
       await youtubeAPI.disconnect();

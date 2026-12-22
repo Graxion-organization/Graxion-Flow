@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { confirmAction } from '../common/ConfirmDialog';
 import { UserPlusIcon, TrashIcon, ArrowDownTrayIcon, ClockIcon } from '@heroicons/react/24/outline';
 import toast from 'react-hot-toast';
 import { useAuthStore } from '../../store';
@@ -66,7 +67,7 @@ export default function TeamMembers() {
   };
   
   const handleRemove = async (userId) => {
-    if (!window.confirm("Are you sure you want to remove this member?")) return;
+    if (!(await confirmAction("Are you sure you want to remove this member?"))) return;
     try {
       await organizationAPI.removeMember(orgId, userId);
       setMembers(members.filter(m => m.id !== userId));

@@ -360,10 +360,10 @@ export default function FacebookTool() {
                       <div className="absolute left-0 top-0 bottom-0 w-1 bg-blue-600"></div>
                     )}
                     <img 
-                      src={media.full_picture || media.thumbnail_url || media.media_url || 'https://via.placeholder.com/150'} 
+                      src={media.full_picture || media.thumbnail_url || media.media_url || 'data:image/svg+xml,%3Csvg%20xmlns=%22http://www.w3.org/2000/svg%22%20width=%22150%22%20height=%22150%22%20viewBox=%220%200%20150%20150%22%3E%3Crect%20width=%22150%22%20height=%22150%22%20rx=%2216%22%20fill=%22%23334155%22/%3E%3Cpath%20d=%22M48%2096l20-24%2016%2018%2012-14%2014%2020H48z%22%20fill=%22%2394a3b8%22/%3E%3Ccircle%20cx=%2258%22%20cy=%2258%22%20r=%2210%22%20fill=%22%2394a3b8%22/%3E%3C/svg%3E'} 
                       alt="Post" 
                       className="w-12 h-12 object-cover rounded-xl shrink-0 shadow-sm bg-slate-200 dark:bg-black/40"
-                      onError={(e) => { e.target.src = 'https://via.placeholder.com/150'; }}
+                      onError={(e) => { e.target.src = 'data:image/svg+xml,%3Csvg%20xmlns=%22http://www.w3.org/2000/svg%22%20width=%22150%22%20height=%22150%22%20viewBox=%220%200%20150%20150%22%3E%3Crect%20width=%22150%22%20height=%22150%22%20rx=%2216%22%20fill=%22%23334155%22/%3E%3Cpath%20d=%22M48%2096l20-24%2016%2018%2012-14%2014%2020H48z%22%20fill=%22%2394a3b8%22/%3E%3Ccircle%20cx=%2258%22%20cy=%2258%22%20r=%2210%22%20fill=%22%2394a3b8%22/%3E%3C/svg%3E'; }}
                     />
                     <div className="flex-1 min-w-0 flex flex-col justify-center">
                       <div className="flex items-center justify-between mb-0.5">
@@ -527,7 +527,7 @@ export default function FacebookTool() {
             
             <div className="flex items-center gap-3 mb-2 px-1">
               <img 
-                src={mobileMenuMedia.full_picture || mobileMenuMedia.thumbnail_url || mobileMenuMedia.media_url || 'https://via.placeholder.com/150'} 
+                src={mobileMenuMedia.full_picture || mobileMenuMedia.thumbnail_url || mobileMenuMedia.media_url || 'data:image/svg+xml,%3Csvg%20xmlns=%22http://www.w3.org/2000/svg%22%20width=%22150%22%20height=%22150%22%20viewBox=%220%200%20150%20150%22%3E%3Crect%20width=%22150%22%20height=%22150%22%20rx=%2216%22%20fill=%22%23334155%22/%3E%3Cpath%20d=%22M48%2096l20-24%2016%2018%2012-14%2014%2020H48z%22%20fill=%22%2394a3b8%22/%3E%3Ccircle%20cx=%2258%22%20cy=%2258%22%20r=%2210%22%20fill=%22%2394a3b8%22/%3E%3C/svg%3E'} 
                 className="w-10 h-10 object-cover rounded-xl shrink-0 bg-slate-100 dark:bg-black/40"
               />
               <div className="flex-1 min-w-0">

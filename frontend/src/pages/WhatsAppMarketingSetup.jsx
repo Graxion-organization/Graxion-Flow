@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { confirmAction } from '../components/common/ConfirmDialog';
 import { useNavigate } from 'react-router-dom';
 import { 
   Smartphone, PlayCircle, FileText, Users, MessageSquare, 
@@ -70,7 +71,7 @@ export default function WhatsAppMarketingSetup() {
   };
 
   const handleDisconnect = async (id) => {
-    if (!window.confirm('Are you sure you want to disconnect this WhatsApp account?')) return;
+    if (!(await confirmAction('Are you sure you want to disconnect this WhatsApp account?'))) return;
     try {
       await whatsappAPI.disconnect(id);
       toast.success('Account disconnected successfully');

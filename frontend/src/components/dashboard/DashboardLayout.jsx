@@ -171,7 +171,7 @@ function NotificationItem({ notif, onNavigate, isDark }) {
           {!notif.read && <span className="w-2 h-2 bg-[#FF6A00] rounded-full shrink-0 mt-1 shadow-[0_0_8px_rgba(255,106,0,0.6)]" />}
         </div>
         <p className={`text-xs mt-0.5 line-clamp-2 leading-relaxed ${isDark ? "text-slate-300" : "text-slate-500"}`}>{notif.message}</p>
-        <span className={`text-[10px] ${isDark ? "text-slate-400" : "text-slate-400"}`}>{timeAgo}</span>
+        <span className="text-[11px] text-slate-400 tabular-nums">{timeAgo}</span>
       </div>
     </button>
   );
@@ -179,7 +179,6 @@ function NotificationItem({ notif, onNavigate, isDark }) {
 
 const SidebarStatusWidget = ({ user, isDark, isSidebarCollapsed }) => {
   const navigate = useNavigate();
-  const [activeIndex, setActiveIndex] = useState(0);
 
   // Expiration Logic
   let expirationConfig = null;
@@ -235,20 +234,6 @@ const SidebarStatusWidget = ({ user, isDark, isSidebarCollapsed }) => {
     text: isDark ? 'text-slate-300' : 'text-slate-600'
   };
 
-  const slides = [];
-  if (expirationConfig) slides.push({ id: 'expiry', content: expirationConfig });
-  slides.push({ id: 'quota', content: quotaConfig });
-
-  useEffect(() => {
-    if (slides.length <= 1) return;
-    const interval = setInterval(() => {
-      setActiveIndex((prev) => (prev + 1) % slides.length);
-    }, 6000);
-    return () => clearInterval(interval);
-  }, [slides.length]);
-
-  const activeSlide = slides[activeIndex] || slides[0];
-
   if (!user) return null;
 
   if (isSidebarCollapsed) {
@@ -263,52 +248,53 @@ const SidebarStatusWidget = ({ user, isDark, isSidebarCollapsed }) => {
   }
 
   return (
-    <div className="px-3 pb-4 overflow-hidden relative min-h-[115px]">
-      <AnimatePresence mode="wait">
-        <motion.div
-          key={activeSlide.id}
-          initial={{ opacity: 0, x: -10 }}
-          animate={{ opacity: 1, x: 0 }}
-          exit={{ opacity: 0, x: 10 }}
-          transition={{ duration: 0.3 }}
-          className="absolute inset-x-3 top-0"
-        >
-          {activeSlide.id === 'expiry' ? (
-            <div className={`p-3.5 rounded-2xl border flex flex-col gap-2.5 ${activeSlide.content.bg} ${activeSlide.content.border}`}>
-              <div className="flex items-start gap-2">
-                {activeSlide.content.iconType === 'alert' ? <AlertTriangle size={16} className={`shrink-0 mt-0.5 ${activeSlide.content.icon}`} /> : <Info size={16} className={`shrink-0 mt-0.5 ${activeSlide.content.icon}`} />}
-                <div>
-                  <h4 className={`text-[11px] font-bold ${activeSlide.content.icon}`}>{activeSlide.content.title}</h4>
-                  <p className={`text-[10px] mt-0.5 leading-relaxed ${activeSlide.content.text}`}>
-                    {activeSlide.content.desc}
-                  </p>
-                </div>
-              </div>
-              <button onClick={() => navigate('/app/billing')} className={`w-full py-1.5 rounded-lg text-[10px] font-bold transition-all shadow-sm ${activeSlide.content.btn}`}>
-                {activeSlide.content.btnText}
-              </button>
-            </div>
-          ) : (
-            <div className={`p-3.5 rounded-2xl border flex flex-col gap-2.5 ${activeSlide.content.bg} ${activeSlide.content.border} cursor-pointer hover:border-[#FF6A00]/30 transition-colors shadow-sm`} onClick={() => navigate('/app/billing')}>
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-1.5">
-                  <Zap size={14} className={isOverLimit ? 'text-rose-500' : isNearLimit ? 'text-amber-500' : 'text-[#FF6A00]'} />
-                  <span className={`text-[11px] font-bold ${isDark ? 'text-slate-200' : 'text-slate-800'}`}>Messages Quota</span>
-                </div>
-                <span className={`text-[10px] font-bold ${activeSlide.content.text}`}>
-                  {usedMessages.toLocaleString()} / {limitMessages.toLocaleString()}
-                </span>
-              </div>
-              <div className={`w-full h-1.5 rounded-full overflow-hidden ${activeSlide.content.progressTrack}`}>
-                <div className={`h-full rounded-full ${activeSlide.content.progressBg} transition-all duration-500`} style={{ width: `${usagePercent}%` }} />
-              </div>
-              <p className={`text-[9.5px] font-medium mt-0.5 ${isOverLimit ? 'text-rose-500' : activeSlide.content.text}`}>
-                {isOverLimit ? 'Quota exceeded! Upgrade plan.' : `${(100 - usagePercent).toFixed(1)}% remaining`}
+    <div className="px-3 pb-4 space-y-2.5">
+      {expirationConfig && (
+        <div className={`p-3 rounded-2xl border flex flex-col gap-2 ${expirationConfig.bg} ${expirationConfig.border}`}>
+          <div className="flex items-start gap-2">
+            {expirationConfig.iconType === 'alert' ? (
+              <AlertTriangle size={16} className={`shrink-0 mt-0.5 ${expirationConfig.icon}`} />
+            ) : (
+              <Info size={16} className={`shrink-0 mt-0.5 ${expirationConfig.icon}`} />
+            )}
+            <div className="min-w-0">
+              <h4 className={`text-xs font-bold ${expirationConfig.icon}`}>{expirationConfig.title}</h4>
+              <p className={`text-[11px] mt-0.5 leading-snug ${expirationConfig.text}`}>
+                {expirationConfig.desc}
               </p>
             </div>
-          )}
-        </motion.div>
-      </AnimatePresence>
+          </div>
+          <button
+            type="button"
+            onClick={() => navigate('/app/billing')}
+            className={`w-full py-1.5 rounded-lg text-[11px] font-bold transition-colors ${expirationConfig.btn}`}
+          >
+            {expirationConfig.btnText}
+          </button>
+        </div>
+      )}
+
+      <button
+        type="button"
+        onClick={() => navigate('/app/billing')}
+        className={`w-full text-left p-3 rounded-2xl border flex flex-col gap-2 ${quotaConfig.bg} ${quotaConfig.border} hover:border-[#FF6A00]/40 transition-colors`}
+      >
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-1.5 min-w-0">
+            <Zap size={14} className={`shrink-0 ${isOverLimit ? 'text-rose-500' : isNearLimit ? 'text-amber-500' : 'text-[#FF6A00]'}`} />
+            <span className={`text-xs font-semibold truncate ${isDark ? 'text-slate-200' : 'text-slate-800'}`}>Messages</span>
+          </div>
+          <span className={`text-[11px] font-semibold tabular-nums shrink-0 ${quotaConfig.text}`}>
+            {usedMessages.toLocaleString()} / {limitMessages.toLocaleString()}
+          </span>
+        </div>
+        <div className={`w-full h-1.5 rounded-full overflow-hidden ${quotaConfig.progressTrack}`}>
+          <div className={`h-full rounded-full ${quotaConfig.progressBg} transition-all duration-300`} style={{ width: `${usagePercent}%` }} />
+        </div>
+        <p className={`text-[11px] font-medium tabular-nums ${isOverLimit ? 'text-rose-500' : quotaConfig.text}`}>
+          {isOverLimit ? 'Quota exceeded — upgrade plan' : `${(100 - usagePercent).toFixed(1)}% remaining`}
+        </p>
+      </button>
     </div>
   );
 };
@@ -384,10 +370,14 @@ export default function DashboardLayout() {
     fetchBranding().catch(() => {});
   }, [fetchBranding]);
 
-  // Sync usage limits and user profile dynamically across navigation
+  // Refresh user profile/usage at most once every 60s on workspace/mount changes instead of every route click
+  const lastUserFetchRef = useRef(0);
   useEffect(() => {
+    const now = Date.now();
+    if (now - lastUserFetchRef.current < 60000) return;
+    lastUserFetchRef.current = now;
     fetchUser().catch(() => {});
-  }, [fetchUser, location.pathname]);
+  }, [fetchUser, currentOrganization?._id]);
 
   const toggleLanguage = () => {
     const newLang = i18n.language === 'en' ? 'hi' : 'en';
@@ -428,7 +418,7 @@ export default function DashboardLayout() {
       }
     };
     checkOnboarding();
-  }, [currentOrganization?._id, user?._id, location.pathname]);
+  }, [currentOrganization?._id, user?._id]);
 
   useEffect(() => {
     const storedTheme = localStorage.getItem("app-theme");
@@ -781,7 +771,7 @@ export default function DashboardLayout() {
                 <img src="https://res.cloudinary.com/dh6uiegxw/image/upload/v1784957805/social_hub/qth6s6bzkoawy0q1qprl.png" alt="Graxion Flow Logo" className={`h-9 object-contain rounded-lg transition-all ${isSidebarCollapsed ? 'w-8' : 'w-auto max-w-[140px]'}`} />
                 {!isSidebarCollapsed && (
                   <div className="min-w-0">
-                    <p className="text-[9px] uppercase tracking-[0.2em] text-slate-400 font-bold">Workspace</p>
+                    <p className="text-[11px] uppercase tracking-[0.12em] text-slate-400 font-semibold">Workspace</p>
                     <p className="font-semibold text-sm truncate tracking-tight">{branding.branding_site_name}</p>
                   </div>
                 )}
@@ -979,7 +969,7 @@ export default function DashboardLayout() {
             </button>
             <div className="min-w-0">
               {activeBreadcrumb.parent && (
-                <p className={`text-[10px] font-medium leading-tight truncate ${isDark ? "text-slate-400" : "text-slate-500"}`}>
+                <p className={`text-[11px] font-medium leading-tight truncate ${isDark ? "text-slate-400" : "text-slate-500"}`}>
                   {getNavLabel(activeBreadcrumb.parent)}
                 </p>
               )}
@@ -1014,7 +1004,7 @@ export default function DashboardLayout() {
               >
                 <Bell size={18} className={unreadCount > 0 ? "text-[#FF6A00]" : ""} />
                 {unreadCount > 0 && (
-                  <span className="absolute top-1 right-1 min-w-[16px] h-[16px] px-0.5 bg-[#FF6A00] text-white text-[9px] font-bold rounded-full flex items-center justify-center tabular-nums">
+                  <span className="absolute top-0.5 right-0.5 min-w-[17px] h-[17px] px-1 bg-[#FF6A00] text-white text-[10px] font-bold rounded-full flex items-center justify-center tabular-nums">
                     {unreadCount > 9 ? "9+" : unreadCount}
                   </span>
                 )}
@@ -1057,6 +1047,37 @@ export default function DashboardLayout() {
                       <Settings size={16} /> Settings
                     </button>
                   </div>
+                  {organizations.length > 1 && (
+                    <div className={`px-2 py-2 mt-1 border-t ${isDark ? "border-white/10" : "border-slate-100"}`}>
+                      <p className="px-2 pb-1 text-[11px] font-semibold text-slate-400">Workspace</p>
+                      <div className="max-h-32 overflow-y-auto space-y-0.5">
+                        {organizations.map((org) => {
+                          const isCurrent = org._id === currentOrganization?._id;
+                          return (
+                            <button
+                              key={org._id}
+                              type="button"
+                              onClick={() => {
+                                setGlobalCurrentOrg(org);
+                                setUserMenuOpen(false);
+                                toast.success(`Switched to ${org.name}`);
+                              }}
+                              className={`flex items-center justify-between gap-2 w-full px-2.5 py-1.5 text-xs font-medium rounded-lg ${
+                                isCurrent
+                                  ? "bg-[#FF6A00]/12 text-[#FF6A00]"
+                                  : isDark
+                                  ? "text-slate-300 hover:bg-white/5"
+                                  : "text-slate-700 hover:bg-slate-50"
+                              }`}
+                            >
+                              <span className="truncate">{org.name}</span>
+                              {isCurrent && <CheckCheck size={13} className="shrink-0" />}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
                   <div className={`mt-1 pt-1 border-t px-1 ${isDark ? "border-white/10" : "border-slate-100"}`}>
                     <button onClick={handleLogout} className={`flex items-center gap-2.5 w-full px-3 py-2 text-sm font-semibold text-rose-500 rounded-lg ${isDark ? "hover:bg-rose-500/10" : "hover:bg-rose-50"}`}>
                       <LogOut size={16} /> Sign out
@@ -1104,7 +1125,7 @@ export default function DashboardLayout() {
                   <Search size={15} className="shrink-0" />
                   <span className="truncate">Search pages...</span>
                 </span>
-                <kbd className={`text-[10px] font-semibold px-1.5 py-0.5 rounded tabular-nums shrink-0 ${isDark ? "bg-white/10 text-slate-400" : "bg-slate-200/80 text-slate-500"}`}>
+                <kbd className={`text-[11px] font-semibold px-1.5 py-0.5 rounded tabular-nums shrink-0 ${isDark ? "bg-white/10 text-slate-400" : "bg-slate-200/80 text-slate-500"}`}>
                   ⌘K
                 </kbd>
               </button>
@@ -1171,7 +1192,7 @@ export default function DashboardLayout() {
                   )}
                   <div className="hidden sm:flex flex-col items-start min-w-[80px]">
                     <span className="text-[13px] font-semibold truncate w-full text-left leading-tight">{user?.name}</span>
-                    <span className="text-[10px] text-slate-400 capitalize font-medium">{user?.role}</span>
+                    <span className="text-[11px] text-slate-400 capitalize font-medium">{user?.role}</span>
                   </div>
                   <ChevronDown size={14} className="text-slate-400 hidden sm:block ml-1" />
                 </button>
@@ -1226,18 +1247,19 @@ export default function DashboardLayout() {
               </div>
             ) : (
               <div className="space-y-6 min-h-full">
-                <AnimatePresence mode="wait" initial={false}>
-                  <motion.div
-                    key={`${currentOrganization?._id || 'org'}_${location.pathname}`}
-                    initial={{ opacity: 0, y: 5 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    exit={{ opacity: 0, y: -4 }}
-                    transition={{ duration: 0.18, ease: [0.25, 0.1, 0.25, 1.0] }}
-                    className="w-full h-full"
-                  >
-                    <Outlet context={{ onboardingStatus }} />
-                  </motion.div>
-                </AnimatePresence>
+                {/* Keep nested hub tabs (/app/telegram/* and /app/automation/*) mounted smoothly without flicker */}
+                <div
+                  key={`${currentOrganization?._id || 'org'}_${
+                    location.pathname.startsWith('/app/telegram')
+                      ? '/app/telegram'
+                      : location.pathname.startsWith('/app/automation')
+                      ? '/app/automation'
+                      : location.pathname
+                  }`}
+                  className="w-full h-full animate-view-fade"
+                >
+                  <Outlet context={{ onboardingStatus }} />
+                </div>
               </div>
             )}
           </div>

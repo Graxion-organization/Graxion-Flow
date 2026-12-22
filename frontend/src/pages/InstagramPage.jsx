@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { confirmAction } from '../components/common/ConfirmDialog';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
@@ -238,7 +239,7 @@ export default function InstagramPage() {
   };
 
   const handleDisconnect = async (id) => {
-    if (!window.confirm('Disconnect this Instagram account?')) return;
+    if (!(await confirmAction('Disconnect this Instagram account?'))) return;
     try {
       await instagramAPI.disconnect(id);
       setAccounts((prev) => prev.filter((a) => a._id !== id));

@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { confirmAction } from '../components/common/ConfirmDialog';
 import { Plus, Trash2, Loader2, X, Facebook } from 'lucide-react';
 import { facebookAPI } from '../services/api';
 import toast from 'react-hot-toast';
@@ -66,7 +67,7 @@ export default function FacebookPage() {
   };
 
   const handleDisconnect = async (id) => {
-    if (!window.confirm('Disconnect this Facebook Page?')) return;
+    if (!(await confirmAction('Disconnect this Facebook Page?'))) return;
     try {
       await facebookAPI.disconnectAccount(id);
       setAccounts((prev) => prev.filter((a) => a._id !== id));

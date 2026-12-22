@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
+import { confirmAction } from '../components/common/ConfirmDialog';
 import {
   Bot, Video, FileText, UploadCloud, Plus, Mic, Calendar,
   Link, Trash2, X, PlayCircle, Edit3, Type, CheckCircle,
@@ -1228,7 +1229,7 @@ export default function AIPresenterPage() {
   }, []);
 
   const handleDeleteAgent = async (agentId) => {
-    if (!window.confirm('Are you sure you want to delete this agent?')) return;
+    if (!(await confirmAction('Are you sure you want to delete this agent?'))) return;
     try {
       await agentAPI.delete(agentId);
       setAgents(prev => prev.filter(a => a._id !== agentId));
@@ -1237,7 +1238,7 @@ export default function AIPresenterPage() {
   };
 
   const handleDeleteMeeting = async (meetingId) => {
-    if (!window.confirm('Delete this scheduled presentation?')) return;
+    if (!(await confirmAction('Delete this scheduled presentation?'))) return;
     try {
       await meetingAPI.delete(meetingId);
       setMeetings(prev => prev.filter(m => m._id !== meetingId));
@@ -1315,7 +1316,7 @@ export default function AIPresenterPage() {
   };
 
   const handleDeleteKbEntry = async (agentId, entryIndex, fileName) => {
-    if (!window.confirm(`Delete "${fileName}" from knowledge base?`)) return;
+    if (!(await confirmAction(`Delete "${fileName}" from knowledge base?`))) return;
     try {
       await agentAPI.deleteKnowledgeBaseEntry(agentId, entryIndex);
       toast.success('KB entry deleted.');

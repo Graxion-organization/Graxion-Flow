@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { confirmAction } from '../components/common/ConfirmDialog';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
@@ -585,7 +586,7 @@ export default function AgentsPage() {
   };
 
   const handleDelete = async (id) => {
-    if (!window.confirm('Are you sure you want to delete this agent? This cannot be undone.')) return;
+    if (!(await confirmAction('Are you sure you want to delete this agent? This cannot be undone.'))) return;
     try {
       await agentAPI.delete(id);
       setAgents((prev) => prev.filter((a) => a._id !== id));

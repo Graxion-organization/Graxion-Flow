@@ -20,33 +20,12 @@ export default function DashboardPage() {
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [fetchError, setFetchError] = useState(null);
   const [timeframe, setTimeframe] = useState('current');
   const [searchQuery, setSearchQuery] = useState('');
   const [isDark, setIsDark] = useState((localStorage.getItem('app-theme') || 'dark') === 'dark');
   const { user } = useAuthStore();
   const navigate = useNavigate();
-
-  const welcomeStorageKey = `graxion_dashboard_welcome_seen_${user?._id || user?.id || 'default'}`;
-  const [showWelcome, setShowWelcome] = useState(() => {
-    try {
-      return !localStorage.getItem(welcomeStorageKey);
-    } catch {
-      return true;
-    }
-  });
-
-  useEffect(() => {
-    if (!showWelcome || (loading && !data)) return undefined;
-    const timer = setTimeout(() => {
-      setShowWelcome(false);
-      try {
-        localStorage.setItem(welcomeStorageKey, '1');
-      } catch {
-        // Ignore storage write errors
-      }
-    }, 4000);
-    return () => clearTimeout(timer);
-  }, [showWelcome, loading, data, welcomeStorageKey]);
 
   useEffect(() => {
     fetchAgencyData();
@@ -60,6 +39,7 @@ export default function DashboardPage() {
 
   const fetchAgencyData = async (isManualRefresh = false) => {
     try {
+      setFetchError(null);
       if (isManualRefresh) {
         setRefreshing(true);
       } else {
@@ -76,26 +56,10 @@ export default function DashboardPage() {
         toast.success('Dashboard metrics refreshed');
       }
     } catch (err) {
-      console.warn('Agency overview fetch warning:', err);
-      // Fallback data in case server is warming up
-      if (!data) {
-        setData({
-          globalQuota: {
-            messagesLimit: 10000,
-            messagesUsed: 0,
-            creditsTotal: 50000,
-            creditsUsed: 0,
-          },
-          organizations: [
-            {
-              _id: 'default_org',
-              name: user?.name ? `${user.name}'s Workspace` : 'Main Workspace',
-              messages: 0,
-              tokens: 0,
-              conversations: 0,
-            }
-          ]
-        });
+      const msg = err?.response?.data?.message || 'Could not load dashboard metrics right now.';
+      setFetchError(msg);
+      if (isManualRefresh) {
+        toast.error(msg);
       }
     } finally {
       setLoading(false);
@@ -146,35 +110,54 @@ export default function DashboardPage() {
     return <DashboardSkeleton isDark={isDark} />;
   }
 
+  if (fetchError && !data) {
+    return (
+      <div className="max-w-lg mx-auto my-12 p-6 rounded-2xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#0f172a] text-center space-y-4">
+        <div className="w-12 h-12 rounded-xl bg-rose-500/10 text-rose-500 flex items-center justify-center mx-auto">
+          <AlertCircle size={24} />
+        </div>
+        <div>
+          <h2 className="text-lg font-semibold text-slate-900 dark:text-white">Dashboard couldn't load</h2>
+          <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">{fetchError}</p>
+        </div>
+        <button
+          type="button"
+          onClick={() => fetchAgencyData(true)}
+          disabled={refreshing}
+          className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-[#FF6A00] hover:bg-[#e55f00] text-white text-sm font-semibold transition-colors disabled:opacity-60"
+        >
+          <RefreshCw size={15} className={refreshing ? 'animate-spin' : ''} />
+          Retry
+        </button>
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-6 sm:space-y-8 animate-in fade-in duration-300 pb-28 max-w-7xl mx-auto px-1 sm:px-2">
-      {/* 🚀 Header & Controls */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-        <AnimatePresence initial={false}>
-          {showWelcome && (
-            <motion.div
-              key="dashboard-welcome"
-              initial={{ opacity: 1, height: 'auto' }}
-              animate={{ opacity: 1, height: 'auto' }}
-              exit={{ opacity: 0, height: 0, marginBottom: 0 }}
-              transition={{ duration: 0.3, ease: [0.16, 1, 0.3, 1] }}
-              className="overflow-hidden"
-            >
-              <div className="flex items-center gap-2 mb-1 text-xs">
-                <span className="font-semibold text-emerald-500">Live Workspace</span>
-                <span aria-hidden="true" className={isDark ? 'text-slate-600' : 'text-slate-300'}>·</span>
-                <span className={isDark ? 'text-slate-400' : 'text-slate-500'}>Graxion Flow</span>
-              </div>
+      {fetchError && data && (
+        <div className="flex items-center justify-between gap-3 px-4 py-2.5 rounded-xl border border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-300 text-xs sm:text-sm">
+          <span className="truncate">{fetchError} Showing last loaded metrics.</span>
+          <button
+            type="button"
+            onClick={() => fetchAgencyData(true)}
+            className="font-semibold underline whitespace-nowrap shrink-0"
+          >
+            Retry
+          </button>
+        </div>
+      )}
 
-              <h1 className={`text-2xl sm:text-3xl font-black tracking-tight ${isDark ? 'text-white' : 'text-slate-900'}`}>
-                {greeting}{user?.name ? `, ${user.name.split(' ')[0]}` : ''}
-              </h1>
-              <p className={`${isDark ? 'text-slate-400' : 'text-slate-500'} text-xs sm:text-sm mt-1 max-w-2xl`}>
-                Real-time omnichannel engagement, AI token consumption, and client usage metrics across all channels.
-              </p>
-            </motion.div>
-          )}
-        </AnimatePresence>
+      {/* Header & Controls */}
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+        <div>
+          <h1 className={`text-xl sm:text-2xl font-bold tracking-tight ${isDark ? 'text-white' : 'text-slate-900'}`}>
+            {greeting}{user?.name ? `, ${user.name.split(' ')[0]}` : ''}
+          </h1>
+          <p className={`${isDark ? 'text-slate-400' : 'text-slate-500'} text-xs sm:text-sm mt-0.5 max-w-2xl`}>
+            Real-time omnichannel engagement, AI usage, and workspace metrics.
+          </p>
+        </div>
 
         {/* Action Bar (Timeframe & Refresh) */}
         <div className="flex items-center gap-2 self-start sm:self-auto sm:ml-auto flex-wrap">
@@ -708,15 +691,15 @@ export default function DashboardPage() {
                   {/* 3-metric mini grid */}
                   <div className={`grid grid-cols-3 gap-2 p-2.5 rounded-xl text-center ${isDark ? 'bg-white/5' : 'bg-slate-50'}`}>
                     <div>
-                      <p className={`text-[10px] uppercase font-semibold ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>Messages</p>
+                      <p className={`text-[11px] uppercase font-semibold ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>Messages</p>
                       <p className={`text-xs font-bold mt-0.5 ${isDark ? 'text-white' : 'text-slate-900'}`}>{org.messages.toLocaleString()}</p>
                     </div>
                     <div>
-                      <p className={`text-[10px] uppercase font-semibold ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>Tokens</p>
+                      <p className={`text-[11px] uppercase font-semibold ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>Tokens</p>
                       <p className="text-xs font-bold mt-0.5 text-purple-400">{org.tokens.toLocaleString()}</p>
                     </div>
                     <div>
-                      <p className={`text-[10px] uppercase font-semibold ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>Threads</p>
+                      <p className={`text-[11px] uppercase font-semibold ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>Threads</p>
                       <p className={`text-xs font-bold mt-0.5 ${isDark ? 'text-white' : 'text-slate-900'}`}>{org.conversations.toLocaleString()}</p>
                     </div>
                   </div>

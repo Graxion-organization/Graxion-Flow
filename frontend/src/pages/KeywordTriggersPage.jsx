@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { confirmAction } from '../components/common/ConfirmDialog';
 import { keywordAPI, agentAPI } from '../services/api';
 import { Plus, Trash2, Edit2, X, MessageSquare, Settings2, Hash, Link as LinkIcon, AlertCircle, Loader2 } from 'lucide-react';
 import toast from 'react-hot-toast';
@@ -100,7 +101,7 @@ export default function KeywordTriggersPage() {
   };
 
   const handleDelete = async (id) => {
-    if (!window.confirm('Are you sure you want to delete this trigger?')) return;
+    if (!(await confirmAction('Are you sure you want to delete this trigger?'))) return;
     try {
       await keywordAPI.delete(id);
       toast.success('Keyword deleted');

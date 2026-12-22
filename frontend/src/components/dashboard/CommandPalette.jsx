@@ -11,7 +11,11 @@ import {
   Sun,
   Moon,
   X,
+  FileText,
+  MessageCircle,
 } from 'lucide-react';
+import { contactAPI } from '../../services/api';
+import { formBotApi } from '../../telegram/form-bot/services/formBotApi';
 
 export default function CommandPalette({
   open,
@@ -23,8 +27,66 @@ export default function CommandPalette({
 }) {
   const [query, setQuery] = useState('');
   const [activeIndex, setActiveIndex] = useState(0);
+  const [forms, setForms] = useState([]);
+  const [contacts, setContacts] = useState([]);
+  const [searchingRemote, setSearchingRemote] = useState(false);
   const inputRef = useRef(null);
   const listRef = useRef(null);
+
+  // Load workspace Telegram forms once each time the palette opens
+  useEffect(() => {
+    if (!open) return undefined;
+    let cancelled = false;
+    formBotApi
+      .listForms()
+      .then((res) => {
+        if (cancelled) return;
+        const rows = res?.data?.data?.forms || res?.data?.data || [];
+        setForms(Array.isArray(rows) ? rows : []);
+      })
+      .catch(() => {
+        if (!cancelled) setForms([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [open]);
+
+  // Debounced live search for Customers when user types >= 2 characters
+  useEffect(() => {
+    if (!open) return undefined;
+    const q = query.trim();
+    if (q.length < 2) {
+      setContacts([]);
+      setSearchingRemote(false);
+      return undefined;
+    }
+    let cancelled = false;
+    setSearchingRemote(true);
+    const timer = window.setTimeout(() => {
+      contactAPI
+        .getAll({ search: q, limit: 5 })
+        .then((res) => {
+          if (cancelled) return;
+          const rows =
+            res?.data?.data?.contacts ||
+            res?.data?.data ||
+            res?.data?.contacts ||
+            [];
+          setContacts(Array.isArray(rows) ? rows.slice(0, 5) : []);
+        })
+        .catch(() => {
+          if (!cancelled) setContacts([]);
+        })
+        .finally(() => {
+          if (!cancelled) setSearchingRemote(false);
+        });
+    }, 220);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [open, query]);
 
   const quickActions = useMemo(
     () => [
@@ -88,14 +150,35 @@ export default function CommandPalette({
       action: () => onNavigate(item.to),
     }));
 
-    return [...quickActions, ...pageEntries];
-  }, [navItems, quickActions, onNavigate]);
+    const formEntries = forms.slice(0, 12).map((form) => ({
+      id: `form-${form._id}`,
+      label: form.title || 'Untitled Form',
+      description: `${form.status === 'published' ? 'Published' : 'Draft'} · ${form.triggerCommand || '/forms'}`,
+      group: 'Telegram Forms',
+      icon: FileText,
+      keywords: `${form.title || ''} ${form.triggerCommand || ''} ${form.slug || ''} form telegram`,
+      action: () => onNavigate('/app/telegram/form-bot'),
+    }));
+
+    const contactEntries = contacts.map((contact) => ({
+      id: `contact-${contact._id || contact.id}`,
+      label: contact.name || contact.phone || contact.email || 'Customer',
+      description: [contact.phone, contact.email].filter(Boolean).join(' · ') || 'Customer record',
+      group: 'Customers',
+      icon: MessageCircle,
+      keywords: `${contact.name || ''} ${contact.phone || ''} ${contact.email || ''}`,
+      action: () => onNavigate('/app/contacts'),
+    }));
+
+    return [...quickActions, ...formEntries, ...contactEntries, ...pageEntries];
+  }, [navItems, quickActions, forms, contacts, onNavigate]);
 
   const filteredEntries = useMemo(() => {
     const q = query.trim().toLowerCase();
     if (!q) return allEntries;
     return allEntries.filter(
       (entry) =>
+        entry.group === 'Customers' ||
         entry.label.toLowerCase().includes(q) ||
         (entry.description || '').toLowerCase().includes(q) ||
         (entry.keywords || '').toLowerCase().includes(q)
@@ -103,7 +186,7 @@ export default function CommandPalette({
   }, [allEntries, query]);
 
   const groupedSections = useMemo(() => {
-    const order = ['Quick Actions', 'Pages', 'Preferences'];
+    const order = ['Quick Actions', 'Customers', 'Telegram Forms', 'Pages', 'Preferences'];
     const map = new Map();
     order.forEach((g) => map.set(g, []));
     filteredEntries.forEach((entry) => {
@@ -199,13 +282,16 @@ export default function CommandPalette({
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Jump to a page or run an action..."
+            placeholder="Search pages, forms, customers, or actions..."
             className={`flex-1 bg-transparent outline-none text-sm ${
               isDark
                 ? 'text-slate-100 placeholder:text-slate-500'
                 : 'text-slate-900 placeholder:text-slate-400'
             }`}
           />
+          {searchingRemote && (
+            <span className="text-[11px] text-slate-400 shrink-0">Searching...</span>
+          )}
           {query && (
             <button
               type="button"

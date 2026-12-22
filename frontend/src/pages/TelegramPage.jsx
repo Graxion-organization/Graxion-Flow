@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { confirmAction } from '../components/common/ConfirmDialog';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
@@ -111,7 +112,7 @@ export default function TelegramPage() {
   };
 
   const handleDisconnect = async (id) => {
-    if (!window.confirm('Disconnect this bot?')) return;
+    if (!(await confirmAction('Disconnect this bot?'))) return;
     try {
       await telegramAPI.disconnect(id);
       setAccounts((prev) => prev.filter((a) => a._id !== id));

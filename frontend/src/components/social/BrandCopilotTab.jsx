@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { confirmAction } from '../common/ConfirmDialog';
 import {
   Sparkles,
   Send,
@@ -306,7 +307,7 @@ export default function BrandCopilotTab({ }) {
   };
 
   const resetCampaign = async () => {
-    if (!window.confirm('Are you sure you want to reset this campaign? All generated posts and strategy will be deleted.')) return;
+    if (!(await confirmAction('Are you sure you want to reset this campaign? All generated posts and strategy will be deleted.'))) return;
     try {
       await marketingCopilotAPI.deleteCampaign();
       setCampaign(null);

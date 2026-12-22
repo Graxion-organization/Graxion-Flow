@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
+import { confirmAction } from '../../../components/common/ConfirmDialog';
 import { Download, Search, Trash2, Eye, X, Loader2 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { formBotApi } from '../services/formBotApi';
@@ -72,7 +73,7 @@ export default function SubmissionsPanel({ forms = [] }) {
   };
 
   const handleDelete = async (id) => {
-    if (!window.confirm('Delete this submission permanently?')) return;
+    if (!(await confirmAction('Delete this submission permanently?'))) return;
     try {
       await formBotApi.deleteSubmission(id);
       setSubmissions((prev) => prev.filter((s) => s._id !== id));

@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { confirmAction } from '../components/common/ConfirmDialog';
 import { useNavigate, useOutletContext } from 'react-router-dom';
 import ActionGuard from '../components/dashboard/ActionGuard';
 import {
@@ -743,7 +744,7 @@ export default function SocialPublishingPage() {
   };
 
   const handleDeletePostGroup = async (groupedPost) => {
-    if (!window.confirm(`Delete this post from ${groupedPost.platforms.join(', ')}?`)) return;
+    if (!(await confirmAction(`Delete this post from ${groupedPost.platforms.join(', ')}?`))) return;
     const deletingId = groupedPost.id || groupedPost.originalPosts[0].id;
     setDeletingPostId(deletingId);
     let successCount = 0;
@@ -918,7 +919,7 @@ export default function SocialPublishingPage() {
   };
 
   const handleYoutubeDisconnect = async () => {
-    if (!window.confirm('Disconnect YouTube account?')) return;
+    if (!(await confirmAction('Disconnect YouTube account?'))) return;
     try {
       await youtubeAPI.disconnect();
       toast.success('YouTube disconnected');

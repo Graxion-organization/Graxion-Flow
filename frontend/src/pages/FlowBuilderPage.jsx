@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { confirmAction } from '../components/common/ConfirmDialog';
 import { flowAPI } from '../services/api';
 import toast from 'react-hot-toast';
 import FlowEditor from '../components/flow/FlowEditor';
@@ -56,7 +57,7 @@ export default function FlowBuilderPage() {
 
   const handleDelete = async (id, e) => {
     e.stopPropagation(); // prevent opening the editor
-    if (!window.confirm("Are you sure you want to delete this flow? This cannot be undone.")) return;
+    if (!(await confirmAction("Are you sure you want to delete this flow? This cannot be undone."))) return;
     
     try {
       await flowAPI.delete(id);

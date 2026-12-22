@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { confirmAction } from '../components/common/ConfirmDialog';
 import { Linkedin, Plus, Trash2, Loader2, Link2, Zap, AlertCircle } from 'lucide-react';
 import { socialHubAPI } from '../services/api';
 import toast from 'react-hot-toast';
@@ -47,7 +48,7 @@ export default function LinkedInPage() {
   };
 
   const handleDisconnect = async (id) => {
-    if (!window.confirm('Disconnect this LinkedIn account?')) return;
+    if (!(await confirmAction('Disconnect this LinkedIn account?'))) return;
     try {
       await socialHubAPI.disconnectLinkedIn(id);
       setAccounts((prev) => prev.filter((a) => a.id !== id && a.modelId !== id));

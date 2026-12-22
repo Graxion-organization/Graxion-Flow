@@ -151,7 +151,7 @@ export default function SettingsPage() {
                     </div>
                     <div className="text-left">
                       <p className={`text-sm font-bold ${active ? 'text-inherit' : ''}`}>{tab.label}</p>
-                      <p className={`text-[10px] hidden lg:block ${active ? (isDark ? 'text-[#FF6A00]/70' : 'text-[#FF6A00]/80') : (isDark ? 'text-slate-500' : 'text-slate-400')}`}>{tab.desc}</p>
+                      <p className={`text-[11px] hidden lg:block ${active ? (isDark ? 'text-[#FF6A00]/70' : 'text-[#FF6A00]/80') : (isDark ? 'text-slate-500' : 'text-slate-400')}`}>{tab.desc}</p>
                     </div>
                   </div>
                   {active && <ChevronRight size={16} className={isDark ? 'text-[#FF6A00]' : 'text-[#FF6A00]'} />}
@@ -451,9 +451,9 @@ export default function SettingsPage() {
                         <div className="space-y-4">
                           <div>
                             <div className="flex justify-between items-end mb-2">
-                              <label className={`block text-[10px] font-bold uppercase tracking-wider ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>Limit (0 = Unlimited)</label>
+                              <label className={`block text-[11px] font-bold uppercase tracking-wider ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>Limit (0 = Unlimited)</label>
                               {parseInt(agentLimitVal) > 0 && (
-                                <button type="button" onClick={() => setAgentLimitVal(0)} className="text-[10px] font-bold text-red-500 hover:text-red-400 transition-colors">✕ Clear Limit</button>
+                                <button type="button" onClick={() => setAgentLimitVal(0)} className="text-[11px] font-bold text-red-500 hover:text-red-400 transition-colors">✕ Clear Limit</button>
                               )}
                             </div>
                             <input
@@ -495,9 +495,9 @@ export default function SettingsPage() {
                         <div className="space-y-4">
                           <div>
                             <div className="flex justify-between items-end mb-2">
-                              <label className={`block text-[10px] font-bold uppercase tracking-wider ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>Limit (0 = Unlimited)</label>
+                              <label className={`block text-[11px] font-bold uppercase tracking-wider ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>Limit (0 = Unlimited)</label>
                               {parseInt(postingLimitVal) > 0 && (
-                                <button type="button" onClick={() => setPostingLimitVal(0)} className="text-[10px] font-bold text-red-500 hover:text-red-400 transition-colors">✕ Clear Limit</button>
+                                <button type="button" onClick={() => setPostingLimitVal(0)} className="text-[11px] font-bold text-red-500 hover:text-red-400 transition-colors">✕ Clear Limit</button>
                               )}
                             </div>
                             <input

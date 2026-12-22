@@ -8,6 +8,7 @@ import CookieConsentModal from "./components/ui/CookieConsentModal";
 import SEO from "./components/seo/SEO";
 import useCentralTracker from "./hooks/useCentralTracker";
 import OfflineIndicator from "./components/common/OfflineIndicator";
+import ConfirmDialogHost from "./components/common/ConfirmDialog";
 
 // Traffic Tracker Component
 const TrafficTracker = () => {
@@ -143,10 +144,10 @@ const FacebookAnalyticsPage = lazyWithRetry(() => import("./pages/FacebookAnalyt
 const WhatsAppAnalyticsPage = lazyWithRetry(() => import("./pages/WhatsAppAnalyticsPage"));
 const AdminLogsPage = lazyWithRetry(() => import("./pages/AdminLogsPage"));
 
-// Centered loading fallback design
+// Centered loading fallback design (theme-aware to prevent black flash in Light Mode)
 const LoadingFallback = () => (
-  <div className="h-screen w-full bg-[#030712] flex items-center justify-center">
-    <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-emerald-500"></div>
+  <div className="h-screen w-full bg-slate-50 dark:bg-[#030712] flex items-center justify-center">
+    <div className="animate-spin rounded-full h-10 w-10 border-2 border-slate-200 dark:border-white/10 border-t-[#FF6A00]"></div>
   </div>
 );
 
@@ -178,19 +179,6 @@ export default function App() {
   useEffect(() => {
     fetchCsrfToken();
     fetchBranding();
-
-    if (!sessionStorage.getItem('render_sleep_notice_shown')) {
-      toast("Notice for Reviewers: The first request may take 1 to 1.5 minutes to load as our backend wakes up from sleep.", {
-        icon: '⏳',
-        duration: 15000,
-        style: {
-          background: '#374151',
-          color: '#fff',
-          maxWidth: '500px'
-        }
-      });
-      sessionStorage.setItem('render_sleep_notice_shown', 'true');
-    }
   }, [fetchBranding]);
 
   useEffect(() => {
@@ -221,6 +209,7 @@ export default function App() {
       <ScrollToTop />
       <TrafficTracker />
       <OfflineIndicator />
+      <ConfirmDialogHost />
 
       <ErrorBoundary>
         <Suspense fallback={<LoadingFallback />}>

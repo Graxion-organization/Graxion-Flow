@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { confirmAction } from '../components/common/ConfirmDialog';
 import { Check, Zap, Crown, Building2, Loader2, CreditCard, AlertCircle, Send, Lock, ShieldCheck, Smartphone, Landmark, Wallet, CheckCircle } from 'lucide-react';
 import api, { billingAPI } from '../services/api';
 import { useAuthStore, useBrandingStore, useOrganizationStore } from '../store';
@@ -202,7 +203,7 @@ export default function BillingPage() {
   };
 
   const handleCancel = async () => {
-    if (!window.confirm('Cancel subscription? You will be moved to the free plan.')) return;
+    if (!(await confirmAction('Cancel subscription? You will be moved to the free plan.'))) return;
     try {
       await billingAPI.cancel();
       toast.success('Subscription cancelled');

@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { confirmAction } from '../components/common/ConfirmDialog';
 import { useAuthStore } from '../store';
 import { authAPI } from '../services/api';
 import { AlertTriangle, Clock, RotateCcw, LogOut, Loader2, ShieldCheck } from 'lucide-react';
@@ -10,7 +11,7 @@ export default function PendingDeletionPage() {
   const [loading, setLoading] = useState(false);
 
   const onCancel = async () => {
-    if (!window.confirm('Are you sure you want to cancel the deletion request and restore your account?')) return;
+    if (!(await confirmAction('Are you sure you want to cancel the deletion request and restore your account?'))) return;
     
     setLoading(true);
     try {
