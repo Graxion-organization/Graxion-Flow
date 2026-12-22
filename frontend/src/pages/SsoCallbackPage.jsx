@@ -39,24 +39,26 @@ export default function SsoCallbackPage() {
   }, [searchParams, navigate, loginWithSsoToken]);
 
   return (
-    <div className="min-h-screen bg-[#060912] flex items-center justify-center p-4">
-      <div className="text-center">
+    <div className="min-h-screen bg-slate-50 dark:bg-[#060912] flex items-center justify-center p-4">
+      <div className="w-full max-w-md bg-white dark:bg-slate-900/90 border border-slate-200 dark:border-white/10 rounded-3xl shadow-xl dark:shadow-2xl p-8 text-center">
         {error ? (
-          <div className="bg-red-500/10 border border-red-500/20 text-red-400 p-6 rounded-xl max-w-md mx-auto">
+          <div className="bg-red-50 dark:bg-red-500/10 border border-red-200 dark:border-red-500/20 text-red-700 dark:text-red-400 p-6 rounded-2xl">
             <h2 className="text-xl font-bold mb-2">Authentication Failed</h2>
-            <p>{error}</p>
-            <button 
+            <p className="text-sm">{error}</p>
+            <button
               onClick={() => navigate('/login')}
-              className="mt-4 bg-white/10 hover:bg-white/20 px-4 py-2 rounded-lg text-white transition-colors"
+              className="mt-4 bg-slate-900 hover:bg-slate-800 dark:bg-white/10 dark:hover:bg-white/20 px-5 py-2.5 rounded-xl text-white text-sm font-semibold transition-colors"
             >
               Return to Login
             </button>
           </div>
         ) : (
           <div className="flex flex-col items-center">
-            <Loader2 size={48} className="animate-spin text-brand-500 mb-4" />
-            <h2 className="text-2xl font-bold text-white mb-2">Authenticating...</h2>
-            <p className="text-gray-400">Please wait while we log you in securely.</p>
+            <div className="w-16 h-16 bg-[#FF6A00]/10 rounded-2xl flex items-center justify-center mb-5">
+              <Loader2 size={32} className="animate-spin text-[#FF6A00]" />
+            </div>
+            <h2 className="text-xl font-bold text-slate-900 dark:text-white mb-2">Authenticating...</h2>
+            <p className="text-sm text-slate-500 dark:text-slate-400">Please wait while we log you in securely.</p>
           </div>
         )}
       </div>

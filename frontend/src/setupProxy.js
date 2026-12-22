@@ -309,6 +309,62 @@ module.exports = function(app) {
     });
   });
 
+  // Billing read endpoints for dev preview (matches backend/src/controllers/billingController.js shapes)
+  app.get('/api/billing/plans', (req, res) => {
+    res.status(200).json({
+      status: 'success',
+      data: {
+        plans: [
+          {
+            id: 'starter',
+            label: 'Starter',
+            amount: 59900,
+            amountInRupees: 599,
+            messages: 1000,
+            agents: 3,
+            credits: 500,
+            description: 'Essential automation tools for growing teams',
+          },
+          {
+            id: 'pro',
+            label: 'Pro',
+            amount: 79900,
+            amountInRupees: 799,
+            messages: 5000,
+            agents: 10,
+            credits: 2000,
+            description: 'Advanced workflows and priority support',
+          },
+          {
+            id: 'enterprise',
+            label: 'Enterprise',
+            amount: 99900,
+            amountInRupees: 999,
+            messages: 50000,
+            agents: 50,
+            credits: 10000,
+            description: 'High-volume automation with dedicated support',
+          },
+        ],
+        currentPlan: 'enterprise',
+      }
+    });
+  });
+
+  app.get('/api/billing/history', (req, res) => {
+    res.status(200).json({
+      status: 'success',
+      data: { payments: [] }
+    });
+  });
+
+  app.get('/api/billing/credits/history', (req, res) => {
+    res.status(200).json({
+      status: 'success',
+      data: { transactions: [], total: 0 }
+    });
+  });
+
   // Catch-all for any other /api/* route: ALWAYS return JSON, NEVER index.html!
   app.use('/api', (req, res) => {
     res.status(200).json({

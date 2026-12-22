@@ -222,46 +222,46 @@ export default function TemplatesPage() {
   });
 
   return (
-    <div className="p-4 sm:p-6 lg:p-8 max-w-7xl mx-auto text-slate-900 dark:text-slate-100 font-sans min-h-screen">
+    <div className="p-3 sm:p-6 max-w-7xl mx-auto text-slate-900 dark:text-slate-100 font-sans min-h-screen">
       {/* Top Page Header */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 mb-8 bg-white/95 dark:bg-[#0b111d]/80 backdrop-blur-xl border border-slate-200 dark:border-white/10 p-6 rounded-2xl shadow-xl">
-        <div>
-          <div className="flex items-center gap-2 text-xs font-semibold text-[#FF8A00] uppercase tracking-wider mb-1">
-            <SparklesIcon className="w-4 h-4" /> Meta Graph API Integrated
+      <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 sm:gap-4 mb-4 sm:mb-6 bg-white dark:bg-[#0b111d]/90 border border-slate-200 dark:border-white/10 p-4 sm:p-5 rounded-xl sm:rounded-2xl shadow-sm">
+        <div className="min-w-0">
+          <div className="hidden sm:flex items-center gap-1.5 text-[11px] font-semibold text-[#FF8A00] uppercase tracking-wider mb-1">
+            <SparklesIcon className="w-3.5 h-3.5" /> Meta Graph API Integrated
           </div>
-          <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-slate-900 dark:text-white">
-            WhatsApp Marketing Templates Hub
+          <h1 className="text-xl sm:text-2xl font-extrabold tracking-tight text-slate-900 dark:text-white leading-snug">
+            WhatsApp Templates Hub
           </h1>
-          <p className="text-slate-600 dark:text-slate-400 text-xs sm:text-sm mt-1">
-            1-Click clone pre-approved system templates or submit custom Meta Graph API templates.
+          <p className="text-slate-600 dark:text-slate-400 text-xs sm:text-sm mt-0.5 line-clamp-2 sm:line-clamp-none">
+            Clone pre-approved system templates or submit custom Meta templates.
           </p>
         </div>
 
-        <div className="flex items-center gap-3 shrink-0">
+        <div className="grid grid-cols-2 sm:flex sm:items-center gap-2 sm:gap-2.5 shrink-0 w-full md:w-auto">
           <button
             onClick={handleSyncFromMeta}
             disabled={isSyncing}
-            className="flex items-center gap-2 px-4 py-2.5 bg-white dark:bg-[#162032] border border-slate-200 dark:border-white/10 hover:border-slate-300 dark:hover:border-white/20 text-slate-700 dark:text-slate-200 rounded-xl font-semibold text-xs transition-all shadow-md disabled:opacity-50"
+            className="flex items-center justify-center gap-1.5 px-3 sm:px-4 py-2 sm:py-2.5 bg-slate-50 dark:bg-[#162032] border border-slate-200 dark:border-white/10 hover:border-slate-300 dark:hover:border-white/20 text-slate-700 dark:text-slate-200 rounded-xl font-semibold text-xs transition-colors disabled:opacity-50"
           >
-            <ArrowPathIcon className={`w-4 h-4 ${isSyncing ? 'animate-spin' : ''}`} />
-            {isSyncing ? 'Syncing...' : 'Sync from Meta'}
+            <ArrowPathIcon className={`w-4 h-4 shrink-0 ${isSyncing ? 'animate-spin' : ''}`} />
+            <span className="truncate">{isSyncing ? 'Syncing...' : 'Sync Meta'}</span>
           </button>
 
           <button
             onClick={() => setActiveTab('custom-builder')}
-            className="flex items-center gap-2 px-4 py-2.5 bg-gradient-to-r from-[#FF6A00] to-[#FF8A00] hover:from-[#FF7A1A] hover:to-[#FF9A1A] text-white font-bold text-xs rounded-xl shadow-[0_4px_16px_rgba(255,106,0,0.3)] transition-all"
+            className="flex items-center justify-center gap-1.5 px-3 sm:px-4 py-2 sm:py-2.5 bg-gradient-to-r from-[#FF6A00] to-[#FF8A00] hover:from-[#FF7A1A] hover:to-[#FF9A1A] text-white font-bold text-xs rounded-xl shadow-sm transition-all"
           >
-            <PlusIcon className="w-4 h-4" />
-            Create Custom Template
+            <PlusIcon className="w-4 h-4 shrink-0" />
+            <span className="truncate">New Template</span>
           </button>
         </div>
       </div>
 
       {/* Navigation Tabs */}
-      <div className="flex items-center gap-2 border-b border-slate-200 dark:border-white/10 mb-8 overflow-x-auto pb-1">
+      <div className="flex items-center gap-1.5 sm:gap-2 border-b border-slate-200 dark:border-white/10 mb-5 sm:mb-6 overflow-x-auto pb-px">
         <button
           onClick={() => setActiveTab('my-templates')}
-          className={`flex items-center gap-2 px-5 py-3 font-bold text-xs sm:text-sm rounded-t-xl transition-all border-b-2 whitespace-nowrap ${
+          className={`flex items-center gap-2 px-3.5 sm:px-5 py-2.5 font-bold text-xs sm:text-sm rounded-t-xl transition-all border-b-2 whitespace-nowrap ${
             activeTab === 'my-templates'
               ? 'border-[#FF6A00] text-[#FF6A00] dark:text-[#FF8A00] bg-[#FF6A00]/5 dark:bg-white/[0.04]'
               : 'border-transparent text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200 hover:bg-slate-100/80 dark:hover:bg-white/[0.02]'
@@ -273,7 +273,7 @@ export default function TemplatesPage() {
 
         <button
           onClick={() => setActiveTab('system-library')}
-          className={`flex items-center gap-2 px-5 py-3 font-bold text-xs sm:text-sm rounded-t-xl transition-all border-b-2 whitespace-nowrap ${
+          className={`flex items-center gap-2 px-3.5 sm:px-5 py-2.5 font-bold text-xs sm:text-sm rounded-t-xl transition-all border-b-2 whitespace-nowrap ${
             activeTab === 'system-library'
               ? 'border-[#FF6A00] text-[#FF6A00] dark:text-[#FF8A00] bg-[#FF6A00]/5 dark:bg-white/[0.04]'
               : 'border-transparent text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200 hover:bg-slate-100/80 dark:hover:bg-white/[0.02]'
@@ -281,14 +281,14 @@ export default function TemplatesPage() {
         >
           <SparklesIcon className="w-4 h-4 text-[#FF6A00] dark:text-[#FF8A00]" />
           System Template Library ({systemTemplates.length})
-          <span className="px-2 py-0.5 rounded-full text-[11px] bg-[#FF6A00]/15 text-[#c24f00] dark:text-[#FF8A00] border border-[#FF6A00]/30 font-bold">
+          <span className="px-2 py-0.5 rounded-full text-[11px] bg-[#FF6A00]/15 text-[#c24f00] dark:text-[#FF8A00] font-bold">
             1-Click Clone
           </span>
         </button>
 
         <button
           onClick={() => setActiveTab('custom-builder')}
-          className={`flex items-center gap-2 px-5 py-3 font-bold text-xs sm:text-sm rounded-t-xl transition-all border-b-2 whitespace-nowrap ${
+          className={`flex items-center gap-2 px-3.5 sm:px-5 py-2.5 font-bold text-xs sm:text-sm rounded-t-xl transition-all border-b-2 whitespace-nowrap ${
             activeTab === 'custom-builder'
               ? 'border-[#FF6A00] text-[#FF6A00] dark:text-[#FF8A00] bg-[#FF6A00]/5 dark:bg-white/[0.04]'
               : 'border-transparent text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200 hover:bg-slate-100/80 dark:hover:bg-white/[0.02]'
@@ -322,7 +322,7 @@ export default function TemplatesPage() {
                   onClick={() => setStatusFilter(status)}
                   className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all whitespace-nowrap ${
                     statusFilter === status
-                      ? 'bg-[#FF6A00] text-white shadow-md'
+                      ? 'bg-[#FF6A00] text-white shadow-sm'
                       : 'bg-slate-100 dark:bg-[#162032] text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200 border border-slate-200 dark:border-white/5'
                   }`}
                 >
@@ -354,7 +354,7 @@ export default function TemplatesPage() {
                 </button>
                 <button
                   onClick={() => setActiveTab('system-library')}
-                  className="px-4 py-2 bg-gradient-to-r from-[#FF6A00] to-[#FF8A00] text-white text-xs font-bold rounded-xl shadow-md"
+                  className="px-4 py-2 bg-gradient-to-r from-[#FF6A00] to-[#FF8A00] text-white text-xs font-bold rounded-xl shadow-sm"
                 >
                   Explore System Library
                 </button>
@@ -371,7 +371,7 @@ export default function TemplatesPage() {
                 return (
                   <div
                     key={tpl._id}
-                    className="bg-white dark:bg-[#0b111d]/90 border border-slate-200 dark:border-white/10 rounded-2xl p-5 hover:border-slate-300 dark:hover:border-white/20 transition-all shadow-xl flex flex-col justify-between group"
+                    className="bg-white dark:bg-[#0b111d]/90 border border-slate-200 dark:border-white/10 rounded-2xl p-5 hover:border-slate-300 dark:hover:border-white/20 transition-all shadow-sm flex flex-col justify-between group"
                   >
                     <div>
                       {/* Top Header */}
@@ -416,7 +416,7 @@ export default function TemplatesPage() {
 
                       {/* Header Media / Text if any */}
                       {headerComp && (
-                        <div className="mb-2 p-2 bg-slate-50 dark:bg-[#070B12] rounded-lg border border-slate-200 dark:border-white/5 text-xs text-slate-700 dark:text-slate-300 font-semibold">
+                        <div className="mb-2 px-3 py-2 bg-slate-50 dark:bg-white/[0.03] rounded-lg text-xs text-slate-700 dark:text-slate-300 font-semibold">
                           {headerComp.format === 'TEXT' ? (
                             <span>📌 {headerComp.text}</span>
                           ) : (
@@ -426,7 +426,7 @@ export default function TemplatesPage() {
                       )}
 
                       {/* Body Content */}
-                      <div className="bg-slate-50 dark:bg-[#070B12] p-3 rounded-xl border border-slate-200 dark:border-white/5 mb-3 text-xs text-slate-700 dark:text-slate-300 whitespace-pre-wrap leading-relaxed">
+                      <div className="bg-slate-50 dark:bg-white/[0.03] p-3 rounded-xl mb-3 text-xs text-slate-700 dark:text-slate-300 whitespace-pre-wrap leading-relaxed">
                         {bodyComp?.text || 'No body content'}
                       </div>
 
@@ -439,11 +439,11 @@ export default function TemplatesPage() {
 
                       {/* Buttons Preview */}
                       {buttonsComp?.buttons?.length > 0 && (
-                        <div className="space-y-1 mb-4">
+                        <div className="space-y-1.5 mb-4">
                           {buttonsComp.buttons.map((btn, idx) => (
                             <div
                               key={idx}
-                              className="w-full py-1.5 px-3 bg-slate-100 dark:bg-white/5 border border-slate-200 dark:border-white/10 rounded-lg text-center text-xs font-semibold text-[#c24f00] dark:text-[#FF8A00]"
+                              className="w-full py-1.5 px-3 bg-slate-100/80 dark:bg-white/[0.04] rounded-lg text-center text-xs font-semibold text-[#c24f00] dark:text-[#FF8A00]"
                             >
                               {btn.text}
                             </div>
@@ -500,11 +500,11 @@ export default function TemplatesPage() {
               return (
                 <div
                   key={sys.id}
-                  className="bg-white dark:bg-[#0b111d]/90 border border-slate-200 dark:border-white/10 rounded-2xl p-5 hover:border-[#FF6A00]/50 transition-all shadow-xl flex flex-col justify-between"
+                  className="bg-white dark:bg-[#0b111d]/90 border border-slate-200 dark:border-white/10 rounded-2xl p-5 hover:border-[#FF6A00]/50 transition-all shadow-sm flex flex-col justify-between"
                 >
                   <div>
                     <div className="flex items-center justify-between mb-2">
-                      <span className="text-[11px] px-2.5 py-0.5 rounded-full bg-[#FF6A00]/15 text-[#c24f00] dark:text-[#FF8A00] font-bold border border-[#FF6A00]/30">
+                      <span className="text-[11px] px-2.5 py-0.5 rounded-full bg-[#FF6A00]/15 text-[#c24f00] dark:text-[#FF8A00] font-bold">
                         {sys.badge || 'High Converting'}
                       </span>
                       <span className="text-[11px] text-slate-500 dark:text-slate-400 font-mono">{sys.category}</span>
@@ -514,7 +514,7 @@ export default function TemplatesPage() {
                     <p className="text-xs text-slate-600 dark:text-slate-400 mb-4">{sys.description}</p>
 
                     {/* Card WhatsApp Preview Box */}
-                    <div className="bg-slate-50 dark:bg-[#070B12] p-4 rounded-xl border border-slate-200 dark:border-white/10 mb-4 space-y-2">
+                    <div className="bg-slate-50 dark:bg-white/[0.03] p-4 rounded-xl mb-4 space-y-2">
                       {headerComp && (
                         <p className="font-bold text-xs text-[#c24f00] dark:text-[#FF8A00]">{headerComp.text}</p>
                       )}
@@ -525,7 +525,7 @@ export default function TemplatesPage() {
                         <p className="text-[11px] text-slate-500 italic">{footerComp.text}</p>
                       )}
                       {buttonsComp?.buttons?.map((b, i) => (
-                        <div key={i} className="py-1 px-3 bg-slate-100 dark:bg-white/5 border border-slate-200 dark:border-white/10 rounded text-center text-xs font-semibold text-[#c24f00] dark:text-[#FF8A00]">
+                        <div key={i} className="py-1.5 px-3 bg-slate-100/90 dark:bg-white/[0.05] rounded-lg text-center text-xs font-semibold text-[#c24f00] dark:text-[#FF8A00]">
                           {b.text}
                         </div>
                       ))}
@@ -534,7 +534,7 @@ export default function TemplatesPage() {
 
                   <button
                     onClick={() => setCloneModal({ isOpen: true, sysTpl: sys, customName: '' })}
-                    className="w-full py-2.5 bg-gradient-to-r from-[#FF6A00] to-[#FF8A00] hover:from-[#FF7A1A] hover:to-[#FF9A1A] text-white font-bold text-xs rounded-xl shadow-[0_4px_16px_rgba(255,106,0,0.3)] transition-all flex items-center justify-center gap-2"
+                    className="w-full py-2.5 bg-gradient-to-r from-[#FF6A00] to-[#FF8A00] hover:from-[#FF7A1A] hover:to-[#FF9A1A] text-white font-bold text-xs rounded-xl shadow-sm transition-all flex items-center justify-center gap-2"
                   >
                     <SparklesIcon className="w-4 h-4" /> 1-Click Clone & Submit to Meta
                   </button>
@@ -547,9 +547,9 @@ export default function TemplatesPage() {
 
       {/* TAB 3: CUSTOM TEMPLATE BUILDER WITH LIVE PHONE MOCKUP */}
       {activeTab === 'custom-builder' && (
-        <div className="grid lg:grid-cols-12 gap-8 animate-view-fade">
+        <div className="grid lg:grid-cols-12 gap-6 sm:gap-8 animate-view-fade">
           {/* Left Builder Form */}
-          <div className="lg:col-span-7 bg-white dark:bg-[#0b111d]/90 border border-slate-200 dark:border-white/10 rounded-2xl p-6 shadow-xl">
+          <div className="lg:col-span-7 bg-white dark:bg-[#0b111d]/90 border border-slate-200 dark:border-white/10 rounded-2xl p-4 sm:p-6 shadow-sm">
             <h2 className="text-lg font-extrabold text-slate-900 dark:text-slate-100 mb-4 flex items-center gap-2">
               <PlusIcon className="w-5 h-5 text-[#FF6A00]" /> Design Custom WhatsApp Template
             </h2>
@@ -704,7 +704,7 @@ export default function TemplatesPage() {
                 </div>
 
                 {builderForm.buttons.map((btn, i) => (
-                  <div key={i} className="flex flex-col sm:flex-row sm:items-center gap-2 mb-2.5 p-2.5 bg-slate-50 dark:bg-[#0B1220] rounded-xl border border-slate-200 dark:border-white/5 text-xs">
+                  <div key={i} className="flex flex-col sm:flex-row sm:items-center gap-2 mb-2.5 p-2.5 bg-slate-50 dark:bg-white/[0.03] rounded-xl text-xs">
                     <span className="text-slate-500 dark:text-slate-400 font-mono text-[11px] shrink-0">{btn.type}</span>
                     <input
                       type="text"

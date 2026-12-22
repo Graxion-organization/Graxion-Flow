@@ -177,6 +177,36 @@ export default function App() {
   const { evaluateFlags } = useFeatureFlagStore();
 
   useEffect(() => {
+    const applyTheme = (rawTheme) => {
+      const theme = rawTheme === "light" || rawTheme === "dark" ? rawTheme : "dark";
+      document.documentElement.setAttribute("data-theme", theme);
+      if (theme === "dark") {
+        document.documentElement.classList.add("dark");
+        document.documentElement.classList.remove("light");
+      } else {
+        document.documentElement.classList.remove("dark");
+        document.documentElement.classList.add("light");
+      }
+    };
+
+    applyTheme(localStorage.getItem("app-theme"));
+
+    const onThemeChange = (e) => {
+      applyTheme(e?.detail?.theme || localStorage.getItem("app-theme"));
+    };
+    const onStorage = (e) => {
+      if (e.key === "app-theme") applyTheme(e.newValue);
+    };
+
+    window.addEventListener("app-theme-change", onThemeChange);
+    window.addEventListener("storage", onStorage);
+    return () => {
+      window.removeEventListener("app-theme-change", onThemeChange);
+      window.removeEventListener("storage", onStorage);
+    };
+  }, []);
+
+  useEffect(() => {
     fetchCsrfToken();
     fetchBranding();
   }, [fetchBranding]);

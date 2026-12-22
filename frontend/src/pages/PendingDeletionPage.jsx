@@ -30,8 +30,8 @@ export default function PendingDeletionPage() {
     : 30;
 
   return (
-    <div className="min-h-screen bg-[#030712] flex items-center justify-center p-6">
-      <div className="max-w-md w-full bg-white rounded-3xl overflow-hidden shadow-2xl animate-scale-in">
+    <div className="min-h-screen bg-slate-100 dark:bg-[#030712] flex items-center justify-center p-6">
+      <div className="max-w-md w-full bg-white dark:bg-[#0f172a] border border-slate-200 dark:border-white/10 rounded-3xl overflow-hidden shadow-2xl animate-scale-in">
         <div className="bg-red-600 p-8 text-white text-center">
           <div className="w-20 h-20 bg-white/20 rounded-2xl flex items-center justify-center mx-auto mb-4 backdrop-blur-lg">
             <AlertTriangle size={40} />
@@ -43,18 +43,18 @@ export default function PendingDeletionPage() {
         </div>
         
         <div className="p-8">
-          <div className="flex items-center gap-4 p-4 bg-amber-50 border border-amber-100 rounded-2xl mb-6">
-            <div className="p-2 bg-amber-100 text-amber-600 rounded-xl">
+          <div className="flex items-center gap-4 p-4 bg-amber-50 dark:bg-amber-500/10 border border-amber-100 dark:border-amber-500/20 rounded-2xl mb-6">
+            <div className="p-2 bg-amber-100 dark:bg-amber-500/20 text-amber-600 dark:text-amber-400 rounded-xl shrink-0">
               <Clock size={20} />
             </div>
             <div>
-              <p className="text-sm font-bold text-amber-900">{daysLeft} Days Remaining</p>
-              <p className="text-xs text-amber-700">Scheduled for permanent deletion on {user?.deletionRequestedAt && format(new Date(new Date(user.deletionRequestedAt).getTime() + 30 * 24 * 60 * 60 * 1000), 'PPP')}</p>
+              <p className="text-sm font-bold text-amber-900 dark:text-amber-300">{daysLeft} Days Remaining</p>
+              <p className="text-xs text-amber-700 dark:text-amber-200/80">Scheduled for permanent deletion on {user?.deletionRequestedAt && format(new Date(new Date(user.deletionRequestedAt).getTime() + 30 * 24 * 60 * 60 * 1000), 'PPP')}</p>
             </div>
           </div>
 
-          <div className="space-y-4 text-sm text-gray-600 mb-8">
-            <p className="font-medium text-gray-900">What does this mean?</p>
+          <div className="space-y-4 text-sm text-slate-600 dark:text-slate-300 mb-8">
+            <p className="font-semibold text-slate-900 dark:text-white">What does this mean?</p>
             <ul className="space-y-2 list-disc list-inside">
               <li>Your account is currently disabled.</li>
               <li>All active bots and tasks are paused.</li>
@@ -73,15 +73,15 @@ export default function PendingDeletionPage() {
             </button>
             <button
               onClick={logout}
-              className="w-full flex items-center justify-center gap-2 bg-gray-100 text-gray-700 py-3 rounded-xl font-bold hover:bg-gray-200 transition-colors"
+              className="w-full flex items-center justify-center gap-2 bg-slate-100 hover:bg-slate-200 dark:bg-white/10 dark:hover:bg-white/15 text-slate-700 dark:text-slate-100 py-3 rounded-xl font-bold transition-colors"
             >
               <LogOut size={18} />
               Log Out
             </button>
           </div>
 
-          <div className="mt-8 pt-6 border-t border-gray-100 text-center">
-            <a href="/data-deletion-policy" className="text-xs text-gray-400 hover:text-gray-600 flex items-center justify-center gap-1">
+          <div className="mt-8 pt-6 border-t border-slate-200 dark:border-white/10 text-center">
+            <a href="/data-deletion-policy" className="text-xs text-slate-500 hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-200 flex items-center justify-center gap-1 transition-colors">
               <ShieldCheck size={14} /> View Data Deletion Policy
             </a>
           </div>

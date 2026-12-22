@@ -51,12 +51,22 @@ export default function BillingPage() {
 
   useEffect(() => {
     Promise.all([
-      billingAPI.getPlans().then((r) => setPlans(r.data.data.plans)),
-      billingAPI.getHistory().then((r) => setHistory(r.data.data.payments)),
-      billingAPI.getCreditsHistory({ page: 1, limit: 10 }).then((r) => {
-        setCreditsHistory(r.data.data.transactions || []);
-        setCreditsTotal(r.data.data.total || (r.data.data.transactions?.length || 0));
-      }),
+      billingAPI.getPlans()
+        .then((r) => setPlans(Array.isArray(r?.data?.data?.plans) ? r.data.data.plans : []))
+        .catch(() => setPlans([])),
+      billingAPI.getHistory()
+        .then((r) => setHistory(Array.isArray(r?.data?.data?.payments) ? r.data.data.payments : []))
+        .catch(() => setHistory([])),
+      billingAPI.getCreditsHistory({ page: 1, limit: 10 })
+        .then((r) => {
+          const tx = Array.isArray(r?.data?.data?.transactions) ? r.data.data.transactions : [];
+          setCreditsHistory(tx);
+          setCreditsTotal(r?.data?.data?.total || tx.length || 0);
+        })
+        .catch(() => {
+          setCreditsHistory([]);
+          setCreditsTotal(0);
+        }),
     ]).finally(() => setLoading(false));
   }, []);
 
@@ -70,10 +80,11 @@ export default function BillingPage() {
     const nextPage = creditsPage + 1;
     setLoadingCredits(true);
     billingAPI.getCreditsHistory({ page: nextPage, limit: 10 }).then((r) => {
-      setCreditsHistory(prev => [...prev, ...(r.data.data.transactions || [])]);
+      const tx = Array.isArray(r?.data?.data?.transactions) ? r.data.data.transactions : [];
+      setCreditsHistory(prev => [...prev, ...tx]);
       setCreditsPage(nextPage);
-      setCreditsTotal(r.data.data.total || 0);
-    }).finally(() => setLoadingCredits(false));
+      setCreditsTotal(r?.data?.data?.total || 0);
+    }).catch(() => {}).finally(() => setLoadingCredits(false));
   };
 
   const initiateCheckout = async (planId, selectedGateway = gateway) => {
@@ -117,8 +128,8 @@ export default function BillingPage() {
               });
               toast.success(`${planLabel} plan activated successfully!`);
               await fetchUser();
-              billingAPI.getHistory().then((r) => setHistory(r.data?.data?.payments || []));
-              billingAPI.getCreditsHistory().then((r) => setCreditsHistory(r.data?.data?.transactions || []));
+              billingAPI.getHistory().then((r) => setHistory(Array.isArray(r?.data?.data?.payments) ? r.data.data.payments : [])).catch(() => {});
+              billingAPI.getCreditsHistory().then((r) => setCreditsHistory(Array.isArray(r?.data?.data?.transactions) ? r.data.data.transactions : [])).catch(() => {});
             } catch (err) {
               toast.error(err.response?.data?.message || 'Payment verification failed. Please contact support.');
             } finally {
@@ -160,8 +171,8 @@ export default function BillingPage() {
               });
               toast.success(`${planLabel} plan activated successfully!`);
               await fetchUser();
-              billingAPI.getHistory().then((r) => setHistory(r.data?.data?.payments || []));
-              billingAPI.getCreditsHistory().then((r) => setCreditsHistory(r.data?.data?.transactions || []));
+              billingAPI.getHistory().then((r) => setHistory(Array.isArray(r?.data?.data?.payments) ? r.data.data.payments : [])).catch(() => {});
+              billingAPI.getCreditsHistory().then((r) => setCreditsHistory(Array.isArray(r?.data?.data?.transactions) ? r.data.data.transactions : [])).catch(() => {});
             } catch (err) {
               toast.error(err.response?.data?.message || 'Payment verification failed. Contact support.');
             } finally {
@@ -322,7 +333,7 @@ export default function BillingPage() {
         </div>
       ) : (
         <div className="grid md:grid-cols-3 gap-5 mt-6">
-          {plans.filter(p => p.id !== 'free').map((plan) => {
+          {(Array.isArray(plans) ? plans : []).filter(p => p && p.id !== 'free').map((plan) => {
           const Icon = PLAN_ICONS[plan.id] || Zap;
           const isCurrentPlan = currentPlan === plan.id;
           const isLastPlan = lastPlan === plan.id;

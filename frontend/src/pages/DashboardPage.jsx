@@ -420,7 +420,7 @@ export default function DashboardPage() {
       </div>
 
       {/* ⚡ Fast Operations Hub (Shortcuts) */}
-      <div className={`p-4 sm:p-5 rounded-2xl border ${isDark ? 'bg-slate-900/40 border-white/10' : 'bg-white border-slate-200 shadow-xs'}`}>
+      <div className={`p-4 sm:p-5 rounded-2xl border ${isDark ? 'bg-slate-900/40 border-white/10' : 'bg-white border-slate-200 shadow-sm'}`}>
         <div className="flex items-center justify-between mb-3.5">
           <div className="flex items-center gap-2">
             <Sparkles size={16} className="text-[#FF6A00]" />
@@ -437,10 +437,10 @@ export default function DashboardPage() {
           {/* WhatsApp Marketing */}
           <button
             onClick={() => navigate('/app/broadcast')}
-            className={`p-3.5 rounded-xl border text-left transition-all duration-200 group flex flex-col justify-between ${
+            className={`p-3.5 rounded-xl text-left transition-colors duration-200 group flex flex-col justify-between ${
               isDark
-                ? 'bg-white/5 border-white/5 hover:bg-emerald-500/10 hover:border-emerald-500/30'
-                : 'bg-slate-50 border-slate-200/70 hover:bg-emerald-50 hover:border-emerald-200'
+                ? 'bg-white/[0.04] hover:bg-emerald-500/10'
+                : 'bg-slate-50/90 hover:bg-emerald-50'
             }`}
           >
             <div className="w-8 h-8 rounded-lg bg-emerald-500/15 text-emerald-500 flex items-center justify-center mb-2 group-hover:scale-105 transition-transform">
@@ -459,10 +459,10 @@ export default function DashboardPage() {
           {/* AI Agents Studio */}
           <button
             onClick={() => navigate('/app/agents')}
-            className={`p-3.5 rounded-xl border text-left transition-all duration-200 group flex flex-col justify-between ${
+            className={`p-3.5 rounded-xl text-left transition-colors duration-200 group flex flex-col justify-between ${
               isDark
-                ? 'bg-white/5 border-white/5 hover:bg-violet-500/10 hover:border-violet-500/30'
-                : 'bg-slate-50 border-slate-200/70 hover:bg-violet-50 hover:border-violet-200'
+                ? 'bg-white/[0.04] hover:bg-violet-500/10'
+                : 'bg-slate-50/90 hover:bg-violet-50'
             }`}
           >
             <div className="w-8 h-8 rounded-lg bg-violet-500/15 text-violet-500 flex items-center justify-center mb-2 group-hover:scale-105 transition-transform">
@@ -481,10 +481,10 @@ export default function DashboardPage() {
           {/* Flow Builder */}
           <button
             onClick={() => navigate('/app/flow-builder')}
-            className={`p-3.5 rounded-xl border text-left transition-all duration-200 group flex flex-col justify-between ${
+            className={`p-3.5 rounded-xl text-left transition-colors duration-200 group flex flex-col justify-between ${
               isDark
-                ? 'bg-white/5 border-white/5 hover:bg-[#FF6A00]/10 hover:border-[#FF6A00]/30'
-                : 'bg-slate-50 border-slate-200/70 hover:bg-orange-50 hover:border-orange-200'
+                ? 'bg-white/[0.04] hover:bg-[#FF6A00]/10'
+                : 'bg-slate-50/90 hover:bg-orange-50'
             }`}
           >
             <div className="w-8 h-8 rounded-lg bg-[#FF6A00]/15 text-[#FF6A00] flex items-center justify-center mb-2 group-hover:scale-105 transition-transform">
@@ -503,10 +503,10 @@ export default function DashboardPage() {
           {/* Social Hub */}
           <button
             onClick={() => navigate('/app/social-hub')}
-            className={`p-3.5 rounded-xl border text-left transition-all duration-200 group flex flex-col justify-between ${
+            className={`p-3.5 rounded-xl text-left transition-colors duration-200 group flex flex-col justify-between ${
               isDark
-                ? 'bg-white/5 border-white/5 hover:bg-blue-500/10 hover:border-blue-500/30'
-                : 'bg-slate-50 border-slate-200/70 hover:bg-blue-50 hover:border-blue-200'
+                ? 'bg-white/[0.04] hover:bg-blue-500/10'
+                : 'bg-slate-50/90 hover:bg-blue-50'
             }`}
           >
             <div className="w-8 h-8 rounded-lg bg-blue-500/15 text-blue-500 flex items-center justify-center mb-2 group-hover:scale-105 transition-transform">
@@ -525,10 +525,10 @@ export default function DashboardPage() {
           {/* Channel Integrations */}
           <button
             onClick={() => navigate('/app/integrations')}
-            className={`p-3.5 rounded-xl border text-left transition-all duration-200 group flex flex-col justify-between col-span-2 sm:col-span-1 ${
+            className={`p-3.5 rounded-xl text-left transition-colors duration-200 group flex flex-col justify-between col-span-2 sm:col-span-1 ${
               isDark
-                ? 'bg-white/5 border-white/5 hover:bg-amber-500/10 hover:border-amber-500/30'
-                : 'bg-slate-50 border-slate-200/70 hover:bg-amber-50 hover:border-amber-200'
+                ? 'bg-white/[0.04] hover:bg-amber-500/10'
+                : 'bg-slate-50/90 hover:bg-amber-50'
             }`}
           >
             <div className="w-8 h-8 rounded-lg bg-amber-500/15 text-amber-500 flex items-center justify-center mb-2 group-hover:scale-105 transition-transform">
@@ -549,9 +549,9 @@ export default function DashboardPage() {
       {/* 🏢 Main Two-Column Analytics Layout */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         {/* Left Column (2 cols): Client Leaderboard */}
-        <div className={`lg:col-span-2 rounded-2xl border flex flex-col ${isDark ? 'bg-slate-900/60 border-white/10' : 'bg-white border-slate-200 shadow-xs'}`}>
+        <div className={`lg:col-span-2 rounded-2xl border flex flex-col ${isDark ? 'bg-slate-900/60 border-white/10' : 'bg-white border-slate-200 shadow-sm'}`}>
           {/* Card Header with Search */}
-          <div className="p-4 sm:p-6 border-b border-inherit flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className={`p-4 sm:p-6 border-b flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${isDark ? 'border-white/10' : 'border-slate-100'}`}>
             <div className="flex items-center gap-2.5">
               <div className={`p-2 rounded-xl ${isDark ? 'bg-white/10 text-white' : 'bg-slate-100 text-slate-700'}`}>
                 <Activity size={18} />

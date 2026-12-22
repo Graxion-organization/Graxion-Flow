@@ -82,15 +82,15 @@ export default function CampaignsPage() {
         </div>
         <button
           onClick={() => navigate('/app/broadcast')}
-          className="flex items-center justify-center gap-2 bg-[#FF6A00] hover:bg-[#e05d00] text-white px-5 py-2.5 rounded-xl font-bold text-xs sm:text-sm transition-all shadow-md shadow-[#FF6A00]/25 shrink-0 self-start sm:self-auto min-h-[44px]"
+          className="flex items-center justify-center gap-2 bg-[#FF6A00] hover:bg-[#e05d00] text-white px-5 py-2.5 rounded-xl font-bold text-xs sm:text-sm transition-all shadow-sm shrink-0 self-start sm:self-auto min-h-[44px]"
         >
           <PlusIcon className="w-5 h-5" /> New Broadcast
         </button>
       </div>
 
       {/* Stats Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3.5 sm:gap-6 mb-6 sm:mb-8">
-        <div className={`rounded-2xl border p-4 sm:p-5 flex items-center gap-4 shadow-xs ${
+      <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3.5 sm:gap-5 mb-6 sm:mb-8">
+        <div className={`rounded-2xl border p-4 sm:p-5 flex items-center gap-4 shadow-sm ${
           isDark ? 'bg-slate-900/60 border-white/10' : 'bg-white border-slate-200'
         }`}>
           <div className="p-3 bg-blue-500/10 rounded-xl text-blue-500 shrink-0">
@@ -102,7 +102,7 @@ export default function CampaignsPage() {
           </div>
         </div>
 
-        <div className={`rounded-2xl border p-4 sm:p-5 flex items-center gap-4 shadow-xs ${
+        <div className={`rounded-2xl border p-4 sm:p-5 flex items-center gap-4 shadow-sm ${
           isDark ? 'bg-slate-900/60 border-white/10' : 'bg-white border-slate-200'
         }`}>
           <div className="p-3 bg-emerald-500/10 rounded-xl text-emerald-500 shrink-0">
@@ -114,7 +114,7 @@ export default function CampaignsPage() {
           </div>
         </div>
 
-        <div className={`rounded-2xl border p-4 sm:p-5 flex items-center gap-4 shadow-xs col-span-1 sm:col-span-2 md:col-span-1 ${
+        <div className={`rounded-2xl border p-4 sm:p-5 flex items-center gap-4 shadow-sm col-span-1 sm:col-span-2 md:col-span-1 ${
           isDark ? 'bg-slate-900/60 border-white/10' : 'bg-white border-slate-200'
         }`}>
           <div className="p-3 bg-violet-500/10 rounded-xl text-violet-500 shrink-0">
@@ -128,7 +128,7 @@ export default function CampaignsPage() {
       </div>
 
       {/* Campaigns Container */}
-      <div className={`rounded-2xl border shadow-xs overflow-hidden ${
+      <div className={`rounded-2xl border shadow-sm overflow-hidden ${
         isDark ? 'bg-slate-900/60 border-white/10' : 'bg-white border-slate-200'
       }`}>
         {broadcasts.length === 0 ? (
@@ -176,38 +176,39 @@ export default function CampaignsPage() {
             </div>
 
             {/* Mobile View: High readability cards on phones */}
-            <div className="block md:hidden divide-y divide-inherit">
+            <div className={`block md:hidden divide-y ${isDark ? 'divide-white/5' : 'divide-slate-100'}`}>
               {broadcasts.map((b) => (
-                <div key={b._id} className="p-3.5 space-y-2.5">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className={`font-bold text-sm ${isDark ? 'text-white' : 'text-slate-900'}`}>{b.name}</span>
-                    <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${getStatusColor(b.status)}`}>
+                <div key={b._id} className="p-4 space-y-3">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <span className={`font-bold text-sm block truncate ${isDark ? 'text-white' : 'text-slate-900'}`}>{b.name}</span>
+                      <p className={`text-xs mt-0.5 ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
+                        {b.contactGroup?.name || 'All Contacts'}
+                      </p>
+                    </div>
+                    <span className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold shrink-0 ${getStatusColor(b.status)}`}>
                       {b.status}
                     </span>
                   </div>
 
-                  <p className={`text-xs ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
-                    Group: {b.contactGroup?.name || 'All Contacts'}
-                  </p>
-
-                  <div className={`grid grid-cols-3 gap-2 p-2 rounded-xl text-center text-xs ${
-                    isDark ? 'bg-white/5' : 'bg-slate-50'
+                  <div className={`grid grid-cols-3 gap-2 pt-2.5 border-t text-xs ${
+                    isDark ? 'border-white/5' : 'border-slate-100'
                   }`}>
                     <div>
-                      <span className="text-[10px] text-slate-400 block font-semibold">Sent</span>
-                      <span className="font-bold">{b.sentCount || 0}</span>
+                      <span className={`text-[11px] block font-medium ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>Sent</span>
+                      <span className={`font-bold tabular-nums ${isDark ? 'text-white' : 'text-slate-900'}`}>{b.sentCount || 0}</span>
                     </div>
                     <div>
-                      <span className="text-[10px] text-slate-400 block font-semibold">Delivered</span>
-                      <span className="font-bold text-emerald-500">{b.deliveredCount || 0}</span>
+                      <span className={`text-[11px] block font-medium ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>Delivered</span>
+                      <span className="font-bold tabular-nums text-emerald-600 dark:text-emerald-400">{b.deliveredCount || 0}</span>
                     </div>
                     <div>
-                      <span className="text-[10px] text-slate-400 block font-semibold">Read</span>
-                      <span className="font-bold text-blue-500">{b.readCount || 0}</span>
+                      <span className={`text-[11px] block font-medium ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>Read</span>
+                      <span className="font-bold tabular-nums text-blue-600 dark:text-blue-400">{b.readCount || 0}</span>
                     </div>
                   </div>
 
-                  <p className="text-[10px] font-mono text-slate-400 text-right">
+                  <p className={`text-[11px] font-mono ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
                     {format(new Date(b.createdAt), 'MMM d, yyyy · h:mm a')}
                   </p>
                 </div>

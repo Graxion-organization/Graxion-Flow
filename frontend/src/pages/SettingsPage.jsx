@@ -111,7 +111,7 @@ export default function SettingsPage() {
   const tabs = ALL_TABS.filter(t => (roleLevels[currentRole] || 1) >= (roleLevels[t.minRole] || 1));
 
   // Premium glassmorphism base classes
-  const glassCard = `rounded-[2rem] border backdrop-blur-xl shadow-sm transition-all duration-300 ${isDark ? 'bg-slate-900/40 border-white/10' : 'bg-white/80 border-slate-200 shadow-slate-200/50'}`;
+  const glassCard = `rounded-2xl border shadow-sm transition-colors duration-200 ${isDark ? 'bg-slate-900/60 border-white/10' : 'bg-white border-slate-200'}`;
   const glassInput = `w-full px-5 py-3.5 rounded-2xl border text-sm transition-all focus:outline-none focus:ring-2 focus:ring-[#FF6A00]/40 ${isDark ? 'bg-slate-950/50 border-white/10 text-white placeholder:text-slate-500 focus:border-[#FF6A00]' : 'bg-slate-50 border-slate-200 text-slate-900 placeholder:text-slate-400 focus:border-[#FF6A00]'}`;
 
   return (
@@ -226,7 +226,7 @@ export default function SettingsPage() {
                 <div className={`p-8 border-b ${isDark ? 'border-white/10 bg-white/5' : 'border-slate-100 bg-slate-50/50'}`}>
                   <div className="flex items-center gap-6">
                     <div className="relative group">
-                      <div className="w-24 h-24 rounded-full bg-gradient-to-br from-[#FF6A00] to-[#FF4500] p-1 shadow-xl shadow-orange-500/20 shrink-0">
+                      <div className="w-24 h-24 rounded-full bg-gradient-to-br from-[#FF6A00] to-[#FF4500] p-1 shadow-sm shrink-0">
                         <div className={`w-full h-full rounded-full flex items-center justify-center text-4xl font-black text-white ${isDark ? 'bg-slate-900' : 'bg-slate-800'}`}>
                           {user?.name?.[0]?.toUpperCase()}
                         </div>
@@ -552,21 +552,21 @@ export default function SettingsPage() {
           {activeTab === 'danger' && (
             <div className="slide-in space-y-8">
               {/* Delete Account Card */}
-              <div className={`rounded-[2rem] border overflow-hidden shadow-2xl transition-all duration-300 ${isDark ? 'bg-rose-950/20 border-rose-500/20 shadow-rose-900/10' : 'bg-white border-red-100 shadow-red-100'}`}>
-                <div className="p-8">
-                  <div className="flex flex-col md:flex-row items-start md:items-center gap-5">
-                    <div className="p-4 bg-red-500/10 rounded-2xl text-red-500 border border-red-500/20 shrink-0">
-                      <AlertTriangle size={32} />
+              <div className={`rounded-2xl border overflow-hidden shadow-sm transition-colors duration-200 ${isDark ? 'bg-rose-950/20 border-rose-500/20' : 'bg-white border-red-200'}`}>
+                <div className="p-5 sm:p-8">
+                  <div className="flex flex-col md:flex-row items-start md:items-center gap-4 sm:gap-5">
+                    <div className="p-3.5 bg-red-500/10 rounded-xl text-red-500 shrink-0">
+                      <AlertTriangle size={28} />
                     </div>
                     <div>
-                      <h2 className="text-2xl font-black text-red-500">Delete Account</h2>
-                      <p className={`text-sm mt-2 leading-relaxed ${isDark ? 'text-rose-200/70' : 'text-slate-600'}`}>
+                      <h2 className="text-xl sm:text-2xl font-black text-red-500">Delete Account</h2>
+                      <p className={`text-sm mt-1.5 leading-relaxed ${isDark ? 'text-rose-200/70' : 'text-slate-600'}`}>
                         This action cannot be undone. Requesting account deletion will immediately disable your account, pause all automations, and permanently erase your data after 30 days.
                       </p>
                     </div>
                   </div>
                   
-                  <div className="mt-8">
+                  <div className="mt-6">
                     <DeletionFlow onComplete={fetchUser} isDark={isDark} />
                   </div>
                 </div>
@@ -574,11 +574,11 @@ export default function SettingsPage() {
 
               {/* Delete Organization Card */}
               {currentOrganization && currentRole === 'owner' && (
-                <div id="delete-workspace-card" className={`rounded-[2rem] border overflow-hidden shadow-2xl transition-all duration-300 ${isDark ? 'bg-rose-950/20 border-rose-500/20 shadow-rose-900/10' : 'bg-white border-red-100 shadow-red-100'}`}>
-                  <div className="p-8">
-                    <div className="flex flex-col md:flex-row items-start md:items-center gap-5">
-                      <div className="p-4 bg-red-500/10 rounded-2xl text-red-500 border border-red-500/20 shrink-0">
-                        <AlertTriangle size={32} />
+                <div id="delete-workspace-card" className={`rounded-2xl border overflow-hidden shadow-sm transition-colors duration-200 ${isDark ? 'bg-rose-950/20 border-rose-500/20' : 'bg-white border-red-200'}`}>
+                  <div className="p-5 sm:p-8">
+                    <div className="flex flex-col md:flex-row items-start md:items-center gap-4 sm:gap-5">
+                      <div className="p-3.5 bg-red-500/10 rounded-xl text-red-500 shrink-0">
+                        <AlertTriangle size={28} />
                       </div>
                       <div>
                         <h2 className="text-2xl font-black text-red-500">Delete Workspace</h2>
