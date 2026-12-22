@@ -37,7 +37,8 @@ import {
   DollarSign,
   Search,
   Server,
-  Send
+  Send,
+  ClipboardList
 } from "lucide-react";
 import { getSocket } from "../../utils/socket";
 import { useAuthStore, useNotificationStore, useOrganizationStore, useBrandingStore } from "../../store";
@@ -46,72 +47,96 @@ import toast from "react-hot-toast";
 import { formatDistanceToNow } from "date-fns";
 import OrganizationSwitcher from "./OrganizationSwitcher";
 import OnboardingGateway from "./OnboardingGateway";
+import CommandPalette from "./CommandPalette";
 import { useTranslation } from "react-i18next";
 import { motion, AnimatePresence } from "framer-motion";
 
-// "Sunte Hi Pata Chal Jaye" - Intuitive Sidebar Grouping
+// Shared mapping for Admin Panel branding sidebar_settings toggles
+const SIDEBAR_SETTING_KEYS = {
+  "Home": "Overview",
+  "Analytics": "Analytics",
+  "Live Inbox": "Live Inbox",
+  "Customers": "Customers",
+  "Deals Pipeline": "Deals Pipeline",
+  "Leads": "Leads",
+  "Broadcasts": "Broadcasts",
+  "Campaigns": "Campaigns",
+  "Templates": "Templates",
+  "My AI Team": "My AI Team",
+  "Auto-Replies": "Auto-Replies",
+  "Chat Flows": "Chat Flows",
+  "Social Hub": "Social Hub",
+  "Social Auto-DM": "Auto Comments",
+  "WhatsApp Setup": "WhatsApp Setup",
+  "Telegram": "Telegram",
+  "Bot Management": "Telegram",
+  "Form Bot": "Telegram",
+  "Integrations": "Integrations",
+  "Meta Quality": "Meta Quality",
+  "Sales Partner": "Sales Partner",
+  "Team": "Team Management",
+  "Settings": "Settings",
+  "Billing": "Billing"
+};
+
+// Clean 5-group SaaS Sidebar Architecture
 const SIDEBAR_GROUPS = [
   {
-    title: "Overview",
+    title: "Core",
     items: [
       { to: "/app/dashboard", icon: LayoutDashboard, label: "Home", minRole: "viewer" },
+      { to: "/app/conversations", icon: MessageSquare, label: "Live Inbox", minRole: "viewer" },
       { to: "/app/analytics", icon: BarChart3, label: "Analytics", minRole: "viewer" },
     ]
   },
   {
-    title: "Inbox & Chats",
-    items: [
-      { to: "/app/conversations", icon: MessageSquare, label: "Live Inbox", minRole: "viewer" },
-    ]
-  },
-  {
-    title: "Customers & CRM",
+    title: "CRM",
     items: [
       { to: "/app/contacts", icon: Users, label: "Customers", minRole: "viewer" },
-      { to: "/app/deals", icon: Briefcase, label: "Deals Pipeline", minRole: "viewer" },
       { to: "/app/leads", icon: Target, label: "Leads", minRole: "viewer" },
+      { to: "/app/deals", icon: Briefcase, label: "Deals Pipeline", minRole: "viewer" },
     ]
   },
   {
-    title: "Bulk Messaging",
+    title: "Growth",
     items: [
-      { to: "/app/whatsapp-marketing", icon: Smartphone, label: "WhatsApp Setup", minRole: "admin" },
       { to: "/app/broadcast", icon: PlayCircle, label: "Broadcasts", minRole: "editor" },
       { to: "/app/campaigns", icon: Megaphone, label: "Campaigns", minRole: "editor" },
       { to: "/app/templates", icon: FileText, label: "Templates", minRole: "admin" },
-    ]
-  },
-  {
-    title: "AI & Automations",
-    items: [
       { to: "/app/agents", icon: Bot, label: "My AI Team", minRole: "admin" },
       { to: "/app/keyword-triggers", icon: Zap, label: "Auto-Replies", minRole: "admin" },
       { to: "/app/flow-builder", icon: Workflow, label: "Chat Flows", minRole: "admin" },
-    ]
-  },
-  {
-    title: "Social Media",
-    items: [
       { to: "/app/social-hub", icon: Share2, label: "Social Hub", minRole: "editor" },
-      { to: "/app/automation/instagram", icon: MessageCircle, label: "Auto Comments", minRole: "editor" },
     ]
   },
   {
-    title: "Connections",
+    title: "Channels",
     items: [
-      { to: "/app/integrations", icon: Smartphone, label: "Integrations", minRole: "admin" },
-      { to: "/app/telegram", icon: Send, label: "Telegram", minRole: "viewer" },
+      { to: "/app/whatsapp-marketing", icon: Smartphone, label: "WhatsApp Setup", minRole: "admin" },
+      { to: "/app/automation/instagram", matchPrefix: "/app/automation", icon: MessageCircle, label: "Social Auto-DM", minRole: "editor" },
+      {
+        to: "/app/telegram",
+        matchPrefix: "/app/telegram",
+        icon: Send,
+        label: "Telegram",
+        minRole: "viewer",
+        children: [
+          { to: "/app/telegram/bot-management", icon: Bot, label: "Bot Management", minRole: "admin" },
+          { to: "/app/telegram/form-bot", icon: ClipboardList, label: "Form Bot", minRole: "viewer" },
+        ]
+      },
+      { to: "/app/integrations", icon: Database, label: "Integrations", minRole: "admin" },
       { to: "/app/quality", icon: ShieldCheck, label: "Meta Quality", minRole: "admin" },
     ]
   },
   {
-    title: "Administration",
+    title: "Workspace",
     items: [
       { to: "/app/partner-dashboard", icon: DollarSign, label: "Sales Partner", minRole: "sales_partner" },
-      { to: "/app/team", icon: Users, label: "Team Management", minRole: "admin" },
-      { to: "/app/admin-logs", icon: Server, label: "Admin Logs", minRole: "viewer", systemAdminOnly: true },
-      { to: "/app/settings", icon: Settings, label: "Settings", minRole: "viewer" },
+      { to: "/app/team", icon: Users, label: "Team", minRole: "admin" },
       { to: "/app/billing", icon: CreditCard, label: "Billing", minRole: "viewer" },
+      { to: "/app/settings", icon: Settings, label: "Settings", minRole: "viewer" },
+      { to: "/app/admin-logs", icon: Server, label: "Admin Logs", minRole: "viewer", systemAdminOnly: true },
     ]
   }
 ];
@@ -293,6 +318,9 @@ export default function DashboardLayout() {
   const [userMenuOpen, setUserMenuOpen] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
   const [quickActionOpen, setQuickActionOpen] = useState(false);
+  const [commandOpen, setCommandOpen] = useState(false);
+  const [expandedGroups, setExpandedGroups] = useState({ Telegram: false });
+  const [collapsedFlyout, setCollapsedFlyout] = useState(null);
   const [theme, setTheme] = useState("dark");
   const [socialConnectedCount, setSocialConnectedCount] = useState(0);
   const [onboardingStatus, setOnboardingStatus] = useState({ isCompleted: true, hasIntegration: false, hasAgent: false });
@@ -305,12 +333,15 @@ export default function DashboardLayout() {
 
   useEffect(() => {
     localStorage.setItem("sidebar-collapsed", String(isSidebarCollapsed));
+    if (!isSidebarCollapsed) setCollapsedFlyout(null);
   }, [isSidebarCollapsed]);
 
   const notifRef = useRef(null);
+  const mobileNotifRef = useRef(null);
   const userMenuRef = useRef(null);
   const mobileUserMenuRef = useRef(null);
   const quickActionRef = useRef(null);
+  const flyoutRef = useRef(null);
   const { user, logout, fetchUser } = useAuthStore();
   const { currentOrganization, organizations, addOrganization, setCurrentOrganization: setGlobalCurrentOrg } = useOrganizationStore();
   const { branding, fetchBranding } = useBrandingStore();
@@ -318,6 +349,25 @@ export default function DashboardLayout() {
   const location = useLocation();
   const { t, i18n } = useTranslation();
   const [hideMobileNav, setHideMobileNav] = useState(false);
+
+  // Global Cmd+K / Ctrl+K shortcut for Command Palette
+  useEffect(() => {
+    const handleKeyDown = (e) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setCommandOpen((prev) => !prev);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, []);
+
+  // Auto-expand Telegram group when browsing any /app/telegram/* route
+  useEffect(() => {
+    if (location.pathname.startsWith('/app/telegram')) {
+      setExpandedGroups((prev) => (prev.Telegram ? prev : { ...prev, Telegram: true }));
+    }
+  }, [location.pathname]);
 
   useEffect(() => {
     const handleNavToggle = (e) => {
@@ -453,6 +503,12 @@ export default function DashboardLayout() {
   const limitMessages = user?.subscription?.messageLimit || 100;
   const usagePercent = Math.min((usedMessages / limitMessages) * 100, 100);
 
+  const isItemGloballyDisabled = useCallback((label) => {
+    if (!branding?.sidebar_settings) return false;
+    const toggleKey = SIDEBAR_SETTING_KEYS[label];
+    return Boolean(toggleKey && branding.sidebar_settings[toggleKey] === false);
+  }, [branding]);
+
   const roleLevels = { owner: 4, admin: 3, editor: 2, viewer: 1 };
   let currentRole = "viewer";
   if (currentOrganization) {
@@ -463,64 +519,38 @@ export default function DashboardLayout() {
     }
   }
 
+  const canAccessRole = (item) => {
+    if (item.systemAdminOnly && user?.role !== 'admin' && user?.role !== 'superadmin') {
+      return false;
+    }
+    if (item.minRole === 'sales_partner') {
+      return user?.role === 'sales_partner' || user?.role === 'admin' || user?.role === 'superadmin';
+    }
+    const requiredLevel = roleLevels[item.minRole] || 1;
+    const userLevel = roleLevels[currentRole] || 1;
+    return userLevel >= requiredLevel;
+  };
+
   const filteredGroups = SIDEBAR_GROUPS.map(group => {
-    const mappedItems = group.items.map(item => {
-      let isGloballyDisabled = false;
-      // Custom sidebar branding toggle hide check
-      if (branding?.sidebar_settings) {
-        const mapping = {
-          "Home": "Overview",
-          "Analytics": "Analytics",
-          "Live Inbox": "Live Inbox",
-          "Customers": "Customers",
-          "Deals Pipeline": "Deals Pipeline",
-          "Leads": "Leads",
-          "Broadcasts": "Broadcasts",
-          "Campaigns": "Campaigns",
-          "Templates": "Templates",
-          "My AI Team": "My AI Team",
-          "Auto-Replies": "Auto-Replies",
-          "Chat Flows": "Chat Flows",
-          "Social Hub": "Social Hub",
-          "Auto Comments": "Auto Comments",
-          "WhatsApp Setup": "WhatsApp Setup",
-          "Integrations": "Integrations",
-          "Meta Quality": "Meta Quality",
-          "Sales Partner": "Sales Partner",
-          "Team Management": "Team Management",
-          "Settings": "Settings",
-          "Billing": "Billing"
-        };
-        const toggleKey = mapping[item.label];
-        if (toggleKey && branding.sidebar_settings[toggleKey] === false) {
-          isGloballyDisabled = true;
+    const visibleItems = group.items
+      .map(item => {
+        const disabled = isItemGloballyDisabled(item.label);
+        if (item.children) {
+          const visibleChildren = item.children
+            .map(child => ({ ...child, isGloballyDisabled: isItemGloballyDisabled(child.label) }))
+            .filter(child => !child.isGloballyDisabled && canAccessRole(child));
+          return { ...item, isGloballyDisabled: disabled, children: visibleChildren };
         }
-      }
-      return { ...item, isGloballyDisabled };
-    });
+        return { ...item, isGloballyDisabled: disabled };
+      })
+      .filter(item => {
+        if (item.isGloballyDisabled) return false;
+        if (!canAccessRole(item)) return false;
+        if (item.children && item.children.length === 0) return false;
+        return true;
+      });
 
-    const visibleItems = mappedItems.filter(item => {
-      // Feature Toggle Check - Unconditionally hide if disabled globally via Admin Panel
-      if (item.isGloballyDisabled) {
-        return false;
-      }
-
-      if (item.systemAdminOnly && user?.role !== 'admin' && user?.role !== 'superadmin') {
-        return false;
-      }
-
-      const requiredLevel = roleLevels[item.minRole] || 1;
-      const userLevel = roleLevels[currentRole] || 1;
-      if (userLevel < requiredLevel) return false;
-      
-      
-      return true;
-    });
-
-    return {
-      ...group,
-      items: visibleItems
-    };
+    return { ...group, items: visibleItems };
   }).filter(group => group.items.length > 0);
 
   // Route Blocking for Disabled Sections
@@ -530,36 +560,17 @@ export default function DashboardLayout() {
     
     SIDEBAR_GROUPS.forEach(group => {
       group.items.forEach(item => {
-        if (item.to === currentPath) {
-          if (branding?.sidebar_settings) {
-            const mapping = {
-              "Home": "Overview",
-              "Analytics": "Analytics",
-              "Live Inbox": "Live Inbox",
-              "Customers": "Customers",
-              "Deals Pipeline": "Deals Pipeline",
-              "Leads": "Leads",
-              "Broadcasts": "Broadcasts",
-              "Campaigns": "Campaigns",
-              "Templates": "Templates",
-              "My AI Team": "My AI Team",
-              "Auto-Replies": "Auto-Replies",
-              "Chat Flows": "Chat Flows",
-              "Social Hub": "Social Hub",
-              "Auto Comments": "Auto Comments",
-              "WhatsApp Setup": "WhatsApp Setup",
-              "Integrations": "Integrations",
-              "Meta Quality": "Meta Quality",
-              "Sales Partner": "Sales Partner",
-              "Team Management": "Team Management",
-              "Settings": "Settings",
-              "Billing": "Billing"
-            };
-            const toggleKey = mapping[item.label];
-            if (toggleKey && branding.sidebar_settings[toggleKey] === false) {
+        if (item.to === currentPath || (item.matchPrefix && currentPath.startsWith(item.matchPrefix))) {
+          if (isItemGloballyDisabled(item.label)) {
+            isDisabled = true;
+          }
+        }
+        if (item.children) {
+          item.children.forEach(child => {
+            if (child.to === currentPath && isItemGloballyDisabled(child.label)) {
               isDisabled = true;
             }
-          }
+          });
         }
       });
     });
@@ -568,7 +579,8 @@ export default function DashboardLayout() {
       toast.error("This section is currently disabled");
       navigate('/app/dashboard', { replace: true });
     }
-  }, [location.pathname, branding, navigate]);
+  }, [location.pathname, isItemGloballyDisabled, navigate]);
+
   useEffect(() => {
     const load = async () => {
       try {
@@ -596,11 +608,14 @@ export default function DashboardLayout() {
 
   useEffect(() => {
     const handleOutside = (e) => {
-      if (notifRef.current && !notifRef.current.contains(e.target)) setNotifOpen(false);
+      const inDesktopNotif = notifRef.current && notifRef.current.contains(e.target);
+      const inMobileNotif = mobileNotifRef.current && mobileNotifRef.current.contains(e.target);
+      if (!inDesktopNotif && !inMobileNotif) setNotifOpen(false);
       const inDesktopUserMenu = userMenuRef.current && userMenuRef.current.contains(e.target);
       const inMobileUserMenu = mobileUserMenuRef.current && mobileUserMenuRef.current.contains(e.target);
       if (!inDesktopUserMenu && !inMobileUserMenu) setUserMenuOpen(false);
       if (quickActionRef.current && !quickActionRef.current.contains(e.target)) setQuickActionOpen(false);
+      if (flyoutRef.current && !flyoutRef.current.contains(e.target)) setCollapsedFlyout(null);
     };
     document.addEventListener("mousedown", handleOutside);
     return () => document.removeEventListener("mousedown", handleOutside);
@@ -610,7 +625,15 @@ export default function DashboardLayout() {
     markRead(notif.id);
     if (notif.conversationId) notificationAPI.markRead([notif.conversationId]).catch(() => {});
     setNotifOpen(false);
-    navigate(notif.conversationId ? `/app/conversations?conv=${notif.conversationId}` : "/app/conversations");
+    if (notif.url && typeof notif.url === 'string' && notif.url.startsWith('/app/')) {
+      navigate(notif.url);
+    } else if (notif.type === 'form_submission' || notif.source === 'form_bot') {
+      navigate('/app/telegram/form-bot?tab=submissions');
+    } else if (notif.conversationId) {
+      navigate(`/app/conversations?conv=${notif.conversationId}`);
+    } else {
+      navigate('/app/conversations');
+    }
   }, [markRead, navigate]);
 
   const handleMarkAllRead = useCallback(async () => {
@@ -618,10 +641,118 @@ export default function DashboardLayout() {
     try { await notificationAPI.markAllRead(); } catch {}
   }, [markAllRead]);
 
+  const handleToggleTheme = useCallback(() => {
+    setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'));
+  }, []);
+
   const unread = notifications.filter((n) => !n.read);
   const read = notifications.filter((n) => n.read);
-  const allFilteredItems = filteredGroups.flatMap(g => g.items);
-  const pageTitle = allFilteredItems.find((item) => location.pathname.startsWith(item.to))?.label || "Workspace";
+
+  // Flattened nav list for Command Palette (includes sub-pages)
+  const commandNavItems = filteredGroups.flatMap((group) =>
+    group.items.flatMap((item) => {
+      if (item.children && item.children.length > 0) {
+        return item.children.map((child) => ({
+          ...child,
+          groupTitle: group.title,
+          parentLabel: item.label,
+          displayLabel: `${item.label} · ${child.label}`,
+        }));
+      }
+      return [{ ...item, groupTitle: group.title }];
+    })
+  );
+
+  // Compute contextual breadcrumb & title for both mobile and desktop headers
+  let activeBreadcrumb = { parent: null, title: "Workspace" };
+  for (const group of filteredGroups) {
+    for (const item of group.items) {
+      if (item.children) {
+        const matchedChild = item.children.find((child) => location.pathname.startsWith(child.to));
+        if (matchedChild) {
+          activeBreadcrumb = { parent: item.label, title: matchedChild.label };
+          break;
+        }
+      }
+      if (
+        location.pathname === item.to ||
+        (item.matchPrefix && location.pathname.startsWith(item.matchPrefix)) ||
+        location.pathname.startsWith(`${item.to}/`)
+      ) {
+        if (item.matchPrefix === '/app/automation') {
+          const seg = location.pathname.split('/')[3] || 'instagram';
+          const platformNames = { instagram: 'Instagram', youtube: 'YouTube', facebook: 'Facebook', linkedin: 'LinkedIn' };
+          activeBreadcrumb = { parent: item.label, title: platformNames[seg] || 'Instagram' };
+        } else {
+          activeBreadcrumb = { parent: null, title: item.label };
+        }
+        break;
+      }
+    }
+    if (activeBreadcrumb.title !== "Workspace") break;
+  }
+
+  const getNavLabel = (label) => t(`nav.${label.toLowerCase().replace(/\s+/g, '')}`, label);
+
+  const canSeeFormBot = commandNavItems.some((item) => item.to === '/app/telegram/form-bot');
+  const canSeeCustomers = commandNavItems.some((item) => item.to === '/app/contacts');
+  const canSeeSocialHub = commandNavItems.some((item) => item.to === '/app/social-hub');
+
+  const mobilePillItems = [
+    { to: '/app/dashboard', icon: LayoutDashboard, label: 'Home' },
+    { to: '/app/conversations', icon: MessageSquare, label: 'Inbox', badge: unreadCount },
+    ...(canSeeCustomers ? [{ to: '/app/contacts', icon: Users, label: 'Customers' }] : []),
+    ...(canSeeFormBot
+      ? [{ to: '/app/telegram/form-bot', icon: ClipboardList, label: 'Form Bot' }]
+      : canSeeSocialHub
+      ? [{ to: '/app/social-hub', icon: Share2, label: 'Social' }]
+      : []),
+  ];
+
+  const renderNotificationDropdown = (mobile = false) => (
+    <div
+      className={`${
+        mobile
+          ? 'fixed left-3 right-3 top-14 max-h-[70vh]'
+          : 'absolute right-0 top-12 w-[380px] max-h-[500px]'
+      } rounded-2xl border z-50 flex flex-col overflow-hidden shadow-2xl animate-in slide-in-from-top-2 ${
+        isDark
+          ? "bg-[#1f2937] border-white/10 shadow-black/50"
+          : "bg-white border-slate-200 shadow-slate-200/60"
+      }`}
+    >
+      <div className={`flex items-center justify-between px-4 py-3 border-b ${isDark ? "border-white/10" : "border-slate-100"}`}>
+        <div className="flex items-center gap-2">
+          <span className="font-semibold text-sm">Notifications</span>
+          {unreadCount > 0 && (
+            <span className="text-[11px] font-semibold text-[#FF6A00] tabular-nums">
+              · {unreadCount} new
+            </span>
+          )}
+        </div>
+        {unreadCount > 0 && (
+          <button onClick={handleMarkAllRead} className="text-[11px] text-[#FF6A00] font-semibold hover:underline">
+            Mark all read
+          </button>
+        )}
+      </div>
+      <div className="flex-1 overflow-y-auto">
+        {notifications.length === 0 ? (
+          <div className={`flex flex-col items-center justify-center py-12 ${isDark ? "text-slate-500" : "text-slate-400"}`}>
+            <Bell size={28} className="mb-2.5 opacity-30" />
+            <p className="text-sm font-medium">You're all caught up!</p>
+          </div>
+        ) : (
+          <>
+            {unread.length > 0 && <p className="px-4 pt-3 pb-1 text-[11px] font-semibold text-slate-500">New</p>}
+            {unread.map((n) => <NotificationItem key={n.id} notif={n} onNavigate={handleNotifNavigate} isDark={isDark} />)}
+            {read.length > 0 && <p className="px-4 pt-3 pb-1 text-[11px] font-semibold text-slate-500">Earlier</p>}
+            {read.map((n) => <NotificationItem key={n.id} notif={n} onNavigate={handleNotifNavigate} isDark={isDark} />)}
+          </>
+        )}
+      </div>
+    </div>
+  );
 
   return (
     <div className={`flex h-screen overflow-hidden transition-colors duration-300 ${isDark ? "bg-[#0b101e] text-slate-100" : "bg-slate-50 text-slate-900"}`}>
@@ -675,42 +806,154 @@ export default function DashboardLayout() {
             )}
           </div>
 
-          <nav className="flex-1 overflow-y-auto px-3 py-2 space-y-6 custom-scrollbar pb-10">
+          <nav className="flex-1 overflow-y-auto px-3 py-2 space-y-5 custom-scrollbar pb-8">
             {filteredGroups.map((group, idx) => (
-              <div key={idx} className="space-y-1">
+              <div key={idx} className="space-y-0.5">
                 {!isSidebarCollapsed && (
-                  <p className="px-3 mb-1.5 text-[11px] font-bold text-slate-400">
+                  <p className="px-3 mb-1.5 text-[11px] font-semibold text-slate-400 dark:text-slate-500">
                     {group.title}
                   </p>
                 )}
-                {group.items.map(({ to, icon: Icon, label, isGloballyDisabled }) => (
-                  <NavLink
-                    key={to}
-                    to={to}
-                    onClick={() => setSidebarOpen(false)}
-                    title={isSidebarCollapsed ? label : undefined}
-                    className={({ isActive }) =>
-                      `group relative flex items-center ${isSidebarCollapsed ? 'justify-center px-0' : 'gap-3 px-3.5'} py-2.5 rounded-xl text-[13.5px] font-medium transition-all duration-200 ${
-                        isActive
-                          ? (isDark ? "bg-[#FF6A00]/10 text-[#FF6A00] font-semibold border border-[#FF6A00]/20" : "bg-[#FF6A00]/10 text-[#FF6A00] font-semibold border border-[#FF6A00]/20")
-                          : (isDark 
-                              ? (isGloballyDisabled ? "text-slate-500 hover:text-slate-400 hover:bg-white/5 border border-transparent opacity-60" : "text-slate-400 hover:text-slate-100 hover:bg-white/5 border border-transparent")
-                              : (isGloballyDisabled ? "text-slate-400 hover:text-slate-500 hover:bg-slate-100/80 border border-transparent opacity-60" : "text-slate-600 hover:text-slate-900 hover:bg-slate-100/80 border border-transparent")
-                            )
-                      }`
-                    }
-                  >
-                    <Icon size={18} className={({isActive}) => isActive ? "text-[#FF6A00]" : (isGloballyDisabled ? "text-inherit opacity-60 grayscale" : "text-inherit")} />
-                    {!isSidebarCollapsed && (
-                      <div className="flex items-center justify-between w-full">
-                        <span className={isGloballyDisabled ? "line-through decoration-slate-600/50" : ""}>{t(`nav.${label.toLowerCase().replace(/ /g, '')}`, label)}</span>
-                        {isGloballyDisabled && (
-                          <span className={`text-[9px] px-1.5 py-0.5 rounded font-bold uppercase ${isDark ? "bg-slate-800/50 text-slate-500 border border-slate-700/50" : "bg-slate-200/50 text-slate-400 border border-slate-300/50"}`}>Disabled</span>
+                {group.items.map(({ to, matchPrefix, icon: Icon, label, children }) => {
+                  const hasChildren = Array.isArray(children) && children.length > 0;
+                  const isParentActive = matchPrefix
+                    ? location.pathname.startsWith(matchPrefix)
+                    : location.pathname.startsWith(to);
+
+                  if (hasChildren) {
+                    const isExpanded = Boolean(expandedGroups[label]);
+                    return (
+                      <div key={to} className="relative" ref={isSidebarCollapsed && collapsedFlyout === label ? flyoutRef : undefined}>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (isSidebarCollapsed) {
+                              setCollapsedFlyout((prev) => (prev === label ? null : label));
+                            } else {
+                              setExpandedGroups((prev) => ({ ...prev, [label]: !prev[label] }));
+                            }
+                          }}
+                          title={isSidebarCollapsed ? getNavLabel(label) : undefined}
+                          aria-expanded={isSidebarCollapsed ? collapsedFlyout === label : isExpanded}
+                          className={`w-full flex items-center ${isSidebarCollapsed ? 'justify-center px-0' : 'justify-between px-3.5'} py-2.5 rounded-xl text-[13.5px] font-medium transition-colors duration-150 ${
+                            isParentActive
+                              ? 'bg-[#FF6A00]/10 text-[#FF6A00] font-semibold'
+                              : isDark
+                              ? 'text-slate-400 hover:text-slate-100 hover:bg-white/5'
+                              : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100/80'
+                          }`}
+                        >
+                          <span className={`flex items-center ${isSidebarCollapsed ? 'justify-center' : 'gap-3 min-w-0'}`}>
+                            <Icon size={18} className={isParentActive ? 'text-[#FF6A00]' : 'text-inherit'} />
+                            {!isSidebarCollapsed && <span className="truncate">{getNavLabel(label)}</span>}
+                          </span>
+                          {!isSidebarCollapsed && (
+                            <ChevronDown
+                              size={15}
+                              className={`shrink-0 transition-transform duration-150 ${isExpanded ? 'rotate-180' : ''}`}
+                            />
+                          )}
+                        </button>
+
+                        {!isSidebarCollapsed && isExpanded && (
+                          <div className={`mt-0.5 ml-5 pl-3 space-y-0.5 border-l ${isDark ? 'border-white/10' : 'border-slate-200'}`}>
+                            {children.map((child) => {
+                              const ChildIcon = child.icon;
+                              return (
+                                <NavLink
+                                  key={child.to}
+                                  to={child.to}
+                                  onClick={() => setSidebarOpen(false)}
+                                  className={({ isActive }) =>
+                                    `flex items-center gap-2.5 px-3 py-2 rounded-lg text-[13px] font-medium transition-colors duration-150 ${
+                                      isActive
+                                        ? 'bg-[#FF6A00]/12 text-[#FF6A00] font-semibold'
+                                        : isDark
+                                        ? 'text-slate-400 hover:text-slate-100 hover:bg-white/5'
+                                        : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100/80'
+                                    }`
+                                  }
+                                >
+                                  {({ isActive }) => (
+                                    <>
+                                      <ChildIcon size={15} className={isActive ? 'text-[#FF6A00] shrink-0' : 'text-inherit shrink-0'} />
+                                      <span className="truncate">{getNavLabel(child.label)}</span>
+                                    </>
+                                  )}
+                                </NavLink>
+                              );
+                            })}
+                          </div>
+                        )}
+
+                        {isSidebarCollapsed && collapsedFlyout === label && (
+                          <div
+                            className={`hidden lg:block absolute left-full top-0 ml-2 w-48 rounded-xl border p-1.5 z-50 shadow-xl ${
+                              isDark ? 'bg-[#1f2937] border-white/10 shadow-black/50' : 'bg-white border-slate-200 shadow-slate-900/10'
+                            }`}
+                          >
+                            <p className={`px-2.5 py-1 text-[11px] font-semibold ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
+                              {getNavLabel(label)}
+                            </p>
+                            {children.map((child) => {
+                              const ChildIcon = child.icon;
+                              return (
+                                <NavLink
+                                  key={child.to}
+                                  to={child.to}
+                                  onClick={() => setCollapsedFlyout(null)}
+                                  className={({ isActive }) =>
+                                    `flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-[13px] font-medium transition-colors ${
+                                      isActive
+                                        ? 'bg-[#FF6A00]/12 text-[#FF6A00] font-semibold'
+                                        : isDark
+                                        ? 'text-slate-300 hover:bg-white/5'
+                                        : 'text-slate-700 hover:bg-slate-50'
+                                    }`
+                                  }
+                                >
+                                  <ChildIcon size={15} />
+                                  <span className="truncate">{getNavLabel(child.label)}</span>
+                                </NavLink>
+                              );
+                            })}
+                          </div>
                         )}
                       </div>
-                    )}
-                  </NavLink>
-                ))}
+                    );
+                  }
+
+                  return (
+                    <NavLink
+                      key={to}
+                      to={to}
+                      onClick={() => setSidebarOpen(false)}
+                      title={isSidebarCollapsed ? getNavLabel(label) : undefined}
+                      className={({ isActive }) => {
+                        const active = isActive || Boolean(matchPrefix && location.pathname.startsWith(matchPrefix));
+                        return `group relative flex items-center ${isSidebarCollapsed ? 'justify-center px-0' : 'gap-3 px-3.5'} py-2.5 rounded-xl text-[13.5px] font-medium transition-colors duration-150 ${
+                          active
+                            ? "bg-[#FF6A00]/10 text-[#FF6A00] font-semibold"
+                            : isDark
+                            ? "text-slate-400 hover:text-slate-100 hover:bg-white/5"
+                            : "text-slate-600 hover:text-slate-900 hover:bg-slate-100/80"
+                        }`;
+                      }}
+                    >
+                      {({ isActive }) => {
+                        const active = isActive || Boolean(matchPrefix && location.pathname.startsWith(matchPrefix));
+                        return (
+                          <>
+                            <Icon size={18} className={active ? "text-[#FF6A00] shrink-0" : "text-inherit shrink-0"} />
+                            {!isSidebarCollapsed && (
+                              <span className="truncate">{getNavLabel(label)}</span>
+                            )}
+                          </>
+                        );
+                      }}
+                    </NavLink>
+                  );
+                })}
               </div>
             ))}
           </nav>
@@ -721,61 +964,82 @@ export default function DashboardLayout() {
 
       <div className="flex-1 flex flex-col min-w-0">
         {/* Mobile Top Header (Visible on screens < 640px) */}
-        <header className={`sm:hidden sticky top-0 z-30 px-3.5 py-2.5 border-b backdrop-blur-2xl transition-colors flex items-center justify-between gap-2 ${
-          isDark ? "bg-[#0b101e]/90 border-white/10" : "bg-white/90 border-slate-200/90 shadow-xs"
+        <header className={`sm:hidden sticky top-0 z-30 px-3 py-2 border-b backdrop-blur-2xl transition-colors flex items-center justify-between gap-2 ${
+          isDark ? "bg-[#0b101e]/95 border-white/10" : "bg-white/95 border-slate-200/90"
         }`}>
-          {/* Left: Menu + Org Switcher */}
-          <div className="flex items-center gap-1.5 min-w-0">
-            <button 
-              onClick={() => setSidebarOpen(true)} 
-              className={`p-1.5 rounded-xl transition-colors shrink-0 ${isDark ? "hover:bg-white/10 text-slate-300" : "hover:bg-slate-100 text-slate-700"}`}
+          {/* Left: Menu + Contextual Page Title */}
+          <div className="flex items-center gap-2 min-w-0">
+            <button
+              type="button"
+              onClick={() => setSidebarOpen(true)}
+              className={`p-2 rounded-xl transition-colors shrink-0 min-w-[40px] min-h-[40px] flex items-center justify-center ${isDark ? "hover:bg-white/10 text-slate-300" : "hover:bg-slate-100 text-slate-700"}`}
               aria-label="Open menu"
             >
               <Menu size={20} />
             </button>
             <div className="min-w-0">
-              <OrganizationSwitcher isDark={isDark} />
+              {activeBreadcrumb.parent && (
+                <p className={`text-[10px] font-medium leading-tight truncate ${isDark ? "text-slate-400" : "text-slate-500"}`}>
+                  {getNavLabel(activeBreadcrumb.parent)}
+                </p>
+              )}
+              <h1 className="text-[14px] font-semibold leading-tight truncate">
+                {getNavLabel(activeBreadcrumb.title)}
+              </h1>
             </div>
           </div>
 
-          {/* Right: Notifications + User Avatar */}
-          <div className="flex items-center gap-1.5 shrink-0">
-            {/* Notifications Button */}
-            <div className="relative">
-              <button 
-                onClick={() => setNotifOpen((o) => !o)} 
-                className={`relative p-2 rounded-xl transition-all border ${
-                  isDark ? "bg-white/5 border-white/10 text-slate-300" : "bg-slate-100 border-slate-200 text-slate-700"
+          {/* Right: Quick Search + Notifications + User Avatar */}
+          <div className="flex items-center gap-1 shrink-0">
+            <button
+              type="button"
+              onClick={() => setCommandOpen(true)}
+              className={`p-2 rounded-xl transition-colors min-w-[40px] min-h-[40px] flex items-center justify-center ${
+                isDark ? "text-slate-300 hover:bg-white/10" : "text-slate-600 hover:bg-slate-100"
+              }`}
+              aria-label="Quick search"
+            >
+              <Search size={18} />
+            </button>
+
+            <div className="relative" ref={mobileNotifRef}>
+              <button
+                type="button"
+                onClick={() => setNotifOpen((o) => !o)}
+                className={`relative p-2 rounded-xl transition-colors min-w-[40px] min-h-[40px] flex items-center justify-center ${
+                  isDark ? "text-slate-300 hover:bg-white/10" : "text-slate-600 hover:bg-slate-100"
                 }`}
                 aria-label="Notifications"
+                aria-expanded={notifOpen}
               >
-                <Bell size={16} className={unreadCount > 0 ? "text-[#FF6A00]" : ""} />
+                <Bell size={18} className={unreadCount > 0 ? "text-[#FF6A00]" : ""} />
                 {unreadCount > 0 && (
-                  <span className="absolute -top-1 -right-1 min-w-[16px] h-[16px] px-0.5 bg-[#FF6A00] text-white text-[9px] font-bold rounded-full flex items-center justify-center">
+                  <span className="absolute top-1 right-1 min-w-[16px] h-[16px] px-0.5 bg-[#FF6A00] text-white text-[9px] font-bold rounded-full flex items-center justify-center tabular-nums">
                     {unreadCount > 9 ? "9+" : unreadCount}
                   </span>
                 )}
               </button>
+              {notifOpen && renderNotificationDropdown(true)}
             </div>
 
-            {/* User Avatar & Mobile Profile Dropdown */}
             <div className="relative" ref={mobileUserMenuRef}>
               <button
+                type="button"
                 onClick={() => setUserMenuOpen((o) => !o)}
-                className="p-0.5 rounded-xl transition-all"
+                className="p-1 rounded-xl transition-all min-w-[40px] min-h-[40px] flex items-center justify-center"
                 aria-label="User profile"
                 aria-expanded={userMenuOpen}
               >
                 {user?.avatar ? (
                   <img src={user.avatar} alt={user.name} className="w-7 h-7 rounded-lg object-cover" />
                 ) : (
-                  <div className="w-7 h-7 rounded-lg bg-gradient-to-br from-[#FF6A00] to-[#FF4500] text-white flex items-center justify-center text-xs font-bold shadow-xs">
+                  <div className="w-7 h-7 rounded-lg bg-gradient-to-br from-[#FF6A00] to-[#FF4500] text-white flex items-center justify-center text-xs font-bold">
                     {user?.name?.[0]?.toUpperCase() || 'U'}
                   </div>
                 )}
               </button>
               {userMenuOpen && (
-                <div className={`absolute right-0 top-10 w-60 rounded-2xl border p-1 z-50 shadow-2xl animate-in slide-in-from-top-2 ${isDark ? "bg-[#1f2937] border-white/10 shadow-black/50" : "bg-white border-slate-200 shadow-slate-200/60"}`}>
+                <div className={`absolute right-0 top-11 w-60 rounded-2xl border p-1 z-50 shadow-2xl animate-in slide-in-from-top-2 ${isDark ? "bg-[#1f2937] border-white/10 shadow-black/50" : "bg-white border-slate-200 shadow-slate-200/60"}`}>
                   <div className="px-3 py-3 mb-1 bg-black/5 dark:bg-white/5 rounded-xl mx-1 mt-1">
                     <p className="text-sm font-bold truncate">{user?.name}</p>
                     <p className="text-xs text-slate-500 truncate">{user?.email}</p>
@@ -804,76 +1068,93 @@ export default function DashboardLayout() {
           </div>
         </header>
 
-        <header className={`hidden sm:block relative z-30 px-4 lg:px-6 py-3 border-b backdrop-blur-2xl transition-colors ${isDark ? "bg-[#0b101e]/80 border-white/5" : "bg-white/80 border-slate-200/80"}`}>
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-3">
-              <button onClick={() => setSidebarOpen(true)} className={`lg:hidden p-2 rounded-xl transition-colors ${isDark ? "hover:bg-white/10" : "hover:bg-slate-100"}`}>
+        <header className={`hidden sm:block relative z-30 px-4 lg:px-6 py-2.5 border-b backdrop-blur-2xl transition-colors ${isDark ? "bg-[#0b101e]/85 border-white/5" : "bg-white/85 border-slate-200/80"}`}>
+          <div className="flex items-center justify-between gap-4">
+            <div className="flex items-center gap-3 min-w-0">
+              <button type="button" onClick={() => setSidebarOpen(true)} className={`lg:hidden p-2 rounded-xl transition-colors shrink-0 ${isDark ? "hover:bg-white/10" : "hover:bg-slate-100"}`} aria-label="Open menu">
                 <Menu size={20} />
               </button>
-              <div className="hidden md:flex items-center gap-3 bg-transparent">
-                <div className={`flex items-center gap-2 px-3 py-2 rounded-xl border transition-colors focus-within:ring-2 focus-within:ring-[#FF6A00]/50 ${isDark ? "bg-white/5 border-white/10 focus-within:bg-white/10" : "bg-slate-50 border-slate-200 focus-within:bg-white"}`}>
-                  <Search size={16} className="text-slate-400" />
-                  <input type="text" placeholder="Search..." className={`bg-transparent border-none outline-none text-sm w-64 lg:w-80 ${isDark ? "text-white placeholder:text-slate-500" : "text-slate-900 placeholder:text-slate-400"}`} />
-                  <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded-md ${isDark ? "bg-white/10 text-slate-400" : "bg-slate-200 text-slate-500"}`}>⌘K</span>
-                </div>
-              </div>
+              <nav aria-label="Breadcrumb" className="flex items-center gap-2 text-sm min-w-0">
+                {activeBreadcrumb.parent && (
+                  <>
+                    <span className={`truncate whitespace-nowrap ${isDark ? "text-slate-400" : "text-slate-500"}`}>
+                      {getNavLabel(activeBreadcrumb.parent)}
+                    </span>
+                    <span aria-hidden="true" className="text-slate-400">/</span>
+                  </>
+                )}
+                <h1 className="font-semibold truncate whitespace-nowrap">
+                  {getNavLabel(activeBreadcrumb.title)}
+                </h1>
+              </nav>
             </div>
 
-            <div className="flex items-center gap-2 lg:gap-3">
+            <div className="flex items-center gap-2 lg:gap-2.5 shrink-0">
+              <button
+                type="button"
+                onClick={() => setCommandOpen(true)}
+                className={`hidden md:flex items-center justify-between gap-3 px-3 py-2 rounded-xl border text-sm transition-colors w-56 lg:w-64 ${
+                  isDark
+                    ? "bg-white/5 border-white/10 text-slate-400 hover:bg-white/10 hover:text-slate-200"
+                    : "bg-slate-50 border-slate-200 text-slate-500 hover:bg-white hover:text-slate-800"
+                }`}
+                aria-label="Open command search"
+              >
+                <span className="flex items-center gap-2 truncate">
+                  <Search size={15} className="shrink-0" />
+                  <span className="truncate">Search pages...</span>
+                </span>
+                <kbd className={`text-[10px] font-semibold px-1.5 py-0.5 rounded tabular-nums shrink-0 ${isDark ? "bg-white/10 text-slate-400" : "bg-slate-200/80 text-slate-500"}`}>
+                  ⌘K
+                </kbd>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setCommandOpen(true)}
+                className={`md:hidden p-2.5 rounded-xl transition-colors border ${isDark ? "bg-white/5 border-white/5 hover:bg-white/10 text-slate-300" : "bg-white border-slate-200 hover:bg-slate-50 text-slate-600"}`}
+                aria-label="Search pages"
+              >
+                <Search size={17} />
+              </button>
+
               <div className="relative" ref={quickActionRef}>
                 <button
+                  type="button"
                   onClick={() => setQuickActionOpen(!quickActionOpen)}
-                  className={`flex items-center gap-1.5 px-3 py-2 rounded-xl text-sm font-semibold text-white shadow-lg transition-all hover:scale-105 active:scale-95 bg-gradient-to-r from-[#FF6A00] to-[#FF4500] hover:shadow-[#FF6A00]/25`}
+                  className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-sm font-semibold text-white transition-colors bg-[#FF6A00] hover:bg-[#e55f00] whitespace-nowrap shrink-0"
                 >
                   <Plus size={16} />
-                  <span className="hidden sm:inline">Create</span>
+                  <span>Create</span>
                 </button>
                 {quickActionOpen && (
-                  <div className={`absolute right-0 top-12 w-48 rounded-xl border p-1 z-50 shadow-2xl animate-in slide-in-from-top-2 ${isDark ? "bg-[#1f2937] border-white/10" : "bg-white border-slate-200"}`}>
-                    <button onClick={() => { setQuickActionOpen(false); navigate("/app/broadcast"); }} className={`flex items-center gap-2 w-full px-3 py-2 text-sm font-medium rounded-lg ${isDark ? "hover:bg-white/5 text-slate-200" : "hover:bg-slate-50 text-slate-700"}`}><PlayCircle size={15} className="text-[#FF6A00]" /> New Broadcast</button>
-                    <button onClick={() => { setQuickActionOpen(false); navigate("/app/contacts"); }} className={`flex items-center gap-2 w-full px-3 py-2 text-sm font-medium rounded-lg ${isDark ? "hover:bg-white/5 text-slate-200" : "hover:bg-slate-50 text-slate-700"}`}><Users size={15} className="text-blue-500" /> Add Contact</button>
-                    <button onClick={() => { setQuickActionOpen(false); navigate("/app/flow-builder"); }} className={`flex items-center gap-2 w-full px-3 py-2 text-sm font-medium rounded-lg ${isDark ? "hover:bg-white/5 text-slate-200" : "hover:bg-slate-50 text-slate-700"}`}><Workflow size={15} className="text-emerald-500" /> Create Flow</button>
+                  <div className={`absolute right-0 top-12 w-52 rounded-xl border p-1.5 z-50 shadow-2xl animate-in slide-in-from-top-2 ${isDark ? "bg-[#1f2937] border-white/10" : "bg-white border-slate-200"}`}>
+                    <button onClick={() => { setQuickActionOpen(false); navigate("/app/telegram/form-bot?new=1"); }} className={`flex items-center gap-2.5 w-full px-3 py-2 text-sm font-medium rounded-lg ${isDark ? "hover:bg-white/5 text-slate-200" : "hover:bg-slate-50 text-slate-700"}`}>
+                      <ClipboardList size={15} className="text-[#FF6A00]" /> New Telegram Form
+                    </button>
+                    <button onClick={() => { setQuickActionOpen(false); navigate("/app/broadcast"); }} className={`flex items-center gap-2.5 w-full px-3 py-2 text-sm font-medium rounded-lg ${isDark ? "hover:bg-white/5 text-slate-200" : "hover:bg-slate-50 text-slate-700"}`}>
+                      <PlayCircle size={15} className="text-sky-500" /> New Broadcast
+                    </button>
+                    <button onClick={() => { setQuickActionOpen(false); navigate("/app/contacts"); }} className={`flex items-center gap-2.5 w-full px-3 py-2 text-sm font-medium rounded-lg ${isDark ? "hover:bg-white/5 text-slate-200" : "hover:bg-slate-50 text-slate-700"}`}>
+                      <Users size={15} className="text-indigo-500" /> Add Customer
+                    </button>
+                    <button onClick={() => { setQuickActionOpen(false); navigate("/app/flow-builder"); }} className={`flex items-center gap-2.5 w-full px-3 py-2 text-sm font-medium rounded-lg ${isDark ? "hover:bg-white/5 text-slate-200" : "hover:bg-slate-50 text-slate-700"}`}>
+                      <Workflow size={15} className="text-emerald-500" /> Create Flow
+                    </button>
                   </div>
                 )}
               </div>
 
               <div className="relative" ref={notifRef}>
-                <button onClick={() => setNotifOpen((o) => !o)} className={`relative p-2.5 rounded-xl transition-all border ${isDark ? "bg-white/5 border-white/5 hover:bg-white/10 text-slate-300" : "bg-white border-slate-200 hover:bg-slate-50 text-slate-600"}`}>
+                <button type="button" onClick={() => setNotifOpen((o) => !o)} className={`relative p-2.5 rounded-xl transition-colors border ${isDark ? "bg-white/5 border-white/5 hover:bg-white/10 text-slate-300" : "bg-white border-slate-200 hover:bg-slate-50 text-slate-600"}`} aria-label="Notifications" aria-expanded={notifOpen}>
                   <Bell size={18} className={unreadCount > 0 ? "text-[#FF6A00]" : ""} />
                   {unreadCount > 0 && (
-                    <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 bg-[#FF6A00] text-white text-[10px] font-bold rounded-full flex items-center justify-center border-2 border-[#0b101e]">
+                    <span className={`absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 bg-[#FF6A00] text-white text-[10px] font-bold rounded-full flex items-center justify-center tabular-nums border-2 ${isDark ? "border-[#0b101e]" : "border-white"}`}>
                       {unreadCount > 99 ? "99+" : unreadCount}
                     </span>
                   )}
                 </button>
-                {notifOpen && (
-                  <div className={`absolute right-0 top-14 w-[calc(100vw-2rem)] sm:w-[380px] max-h-[500px] rounded-2xl border z-50 flex flex-col overflow-hidden shadow-2xl animate-in slide-in-from-top-2 ${isDark ? "bg-[#1f2937] border-white/10 shadow-black/50" : "bg-white border-slate-200 shadow-slate-200/60"}`}>
-                    <div className={`flex items-center justify-between px-4 py-3 border-b ${isDark ? "border-white/10" : "border-slate-100"}`}>
-                      <div className="flex items-center gap-2">
-                        <span className="font-semibold text-sm">Notifications</span>
-                        {unreadCount > 0 && <span className="bg-[#FF6A00]/15 text-[#FF6A00] text-[10px] font-bold px-2 py-0.5 rounded-full">{unreadCount} new</span>}
-                      </div>
-                      {unreadCount > 0 && (
-                        <button onClick={handleMarkAllRead} className="text-[11px] text-[#FF6A00] font-semibold hover:underline">Mark all read</button>
-                      )}
-                    </div>
-                    <div className="flex-1 overflow-y-auto">
-                      {notifications.length === 0 ? (
-                        <div className={`flex flex-col items-center justify-center py-12 ${isDark ? "text-slate-500" : "text-slate-400"}`}>
-                          <Bell size={32} className="mb-3 opacity-30" />
-                          <p className="text-sm font-medium">You're all caught up!</p>
-                        </div>
-                      ) : (
-                        <>
-                          {unread.length > 0 && <p className="px-4 pt-3 pb-1 text-[10px] font-bold uppercase tracking-wider text-slate-500">New</p>}
-                          {unread.map((n) => <NotificationItem key={n.id} notif={n} onNavigate={handleNotifNavigate} isDark={isDark} />)}
-                          {read.length > 0 && <p className="px-4 pt-3 pb-1 text-[10px] font-bold uppercase tracking-wider text-slate-500">Earlier</p>}
-                          {read.map((n) => <NotificationItem key={n.id} notif={n} onNavigate={handleNotifNavigate} isDark={isDark} />)}
-                        </>
-                      )}
-                    </div>
-                  </div>
-                )}
+                {notifOpen && renderNotificationDropdown(false)}
               </div>
 
               <div className="relative" ref={userMenuRef}>
@@ -962,129 +1243,87 @@ export default function DashboardLayout() {
           </div>
         </main>
 
-        {/* ─── FLOATING DYNAMIC ISLAND PILL (MOBILE & TABLET) ─── */}
-        <div className={`lg:hidden fixed bottom-4 sm:bottom-6 inset-x-0 z-40 flex justify-center px-3 sm:px-4 pointer-events-none transition-all duration-300 ${
-          hideMobileNav ? 'translate-y-28 opacity-0 pointer-events-none' : 'translate-y-0 opacity-100'
+        {/* ─── ROLE-AWARE FLOATING BOTTOM NAV (MOBILE & TABLET) ─── */}
+        <div className={`lg:hidden fixed bottom-3 sm:bottom-5 inset-x-0 z-40 flex justify-center px-3 pointer-events-none transition-all duration-200 ${
+          hideMobileNav ? 'translate-y-24 opacity-0 pointer-events-none' : 'translate-y-0 opacity-100'
         }`}>
           <nav
-            className={`pointer-events-auto flex items-center justify-between gap-1 sm:gap-2 p-1.5 sm:p-2.5 rounded-full backdrop-blur-2xl transition-all duration-300 sm:max-w-xl md:max-w-2xl ${
+            aria-label="Mobile quick navigation"
+            className={`pointer-events-auto flex items-center justify-between gap-1 p-1.5 rounded-2xl backdrop-blur-2xl border ${
               isDark
-                ? "bg-[#0f172a]/95 border border-white/15 shadow-[0_20px_50px_rgba(0,0,0,0.6),0_0_25px_rgba(255,106,0,0.15)] ring-1 ring-white/5"
-                : "bg-white/95 border border-slate-200/90 shadow-[0_20px_50px_rgba(15,23,42,0.12),0_0_25px_rgba(255,106,0,0.1)] ring-1 ring-black/5"
+                ? "bg-[#0f172a]/95 border-white/12 shadow-xl shadow-black/50"
+                : "bg-white/95 border-slate-200/90 shadow-xl shadow-slate-900/10"
             }`}
           >
-            <NavLink
-              to="/app/dashboard"
-              className={({ isActive }) =>
-                `flex items-center justify-center gap-1.5 sm:gap-2 px-3 sm:px-4 py-2 sm:py-2.5 rounded-full transition-all duration-200 ${
-                  isActive
-                    ? "bg-gradient-to-r from-[#FF6A00] to-[#FF4500] text-white shadow-md shadow-[#FF6A00]/30 font-semibold"
-                    : (isDark ? "text-slate-400 hover:text-white hover:bg-white/5" : "text-slate-500 hover:text-slate-900 hover:bg-slate-100")
-                }`
-              }
-              title="Home"
-            >
-              {({ isActive }) => (
-                <>
-                  <LayoutDashboard size={19} className="sm:w-5 sm:h-5" strokeWidth={isActive ? 2.5 : 1.8} />
-                  <span className={`text-xs sm:text-sm font-semibold tracking-tight ${isActive ? "inline" : "hidden sm:inline"}`}>
-                    Home
-                  </span>
-                </>
-              )}
-            </NavLink>
-
-            <NavLink
-              to="/app/conversations"
-              className={({ isActive }) =>
-                `flex items-center justify-center gap-1.5 sm:gap-2 px-3 sm:px-4 py-2 sm:py-2.5 rounded-full transition-all duration-200 relative ${
-                  isActive
-                    ? "bg-gradient-to-r from-[#FF6A00] to-[#FF4500] text-white shadow-md shadow-[#FF6A00]/30 font-semibold"
-                    : (isDark ? "text-slate-400 hover:text-white hover:bg-white/5" : "text-slate-500 hover:text-slate-900 hover:bg-slate-100")
-                }`
-              }
-              title="Inbox"
-            >
-              {({ isActive }) => (
-                <>
-                  <div className="relative">
-                    <MessageSquare size={19} className="sm:w-5 sm:h-5" strokeWidth={isActive ? 2.5 : 1.8} />
-                    {unreadCount > 0 && !isActive && (
-                      <span className="absolute -top-1 -right-1 w-2 h-2 rounded-full bg-[#FF6A00] ring-2 ring-[#0b101e]" />
-                    )}
-                  </div>
-                  <span className={`text-xs sm:text-sm font-semibold tracking-tight ${isActive ? "inline" : "hidden sm:inline"}`}>
-                    Inbox
-                  </span>
-                  {unreadCount > 0 && (
-                    <span className="text-[10px] sm:text-xs bg-white/25 px-1.5 py-0.5 rounded-full font-bold leading-none">
-                      {unreadCount > 9 ? "9+" : unreadCount}
-                    </span>
+            {mobilePillItems.map((item) => {
+              const Icon = item.icon;
+              return (
+                <NavLink
+                  key={item.to}
+                  to={item.to}
+                  className={({ isActive }) =>
+                    `relative flex items-center justify-center gap-1.5 px-3 sm:px-4 min-h-[44px] rounded-xl transition-colors duration-150 whitespace-nowrap ${
+                      isActive
+                        ? "bg-[#FF6A00] text-white font-semibold"
+                        : isDark
+                        ? "text-slate-400 hover:text-white hover:bg-white/5"
+                        : "text-slate-500 hover:text-slate-900 hover:bg-slate-100"
+                    }`
+                  }
+                  title={item.label}
+                  aria-label={item.label}
+                >
+                  {({ isActive }) => (
+                    <>
+                      <div className="relative">
+                        <Icon size={19} strokeWidth={isActive ? 2.4 : 1.8} />
+                        {item.badge > 0 && !isActive && (
+                          <span className={`absolute -top-1 -right-1 w-2 h-2 rounded-full bg-[#FF6A00] ring-2 ${isDark ? "ring-[#0f172a]" : "ring-white"}`} />
+                        )}
+                      </div>
+                      <span className={`text-xs sm:text-sm font-medium ${isActive ? "inline" : "hidden sm:inline"}`}>
+                        {item.label}
+                      </span>
+                      {item.badge > 0 && isActive && (
+                        <span className="text-[10px] font-bold tabular-nums opacity-90">
+                          ({item.badge > 9 ? "9+" : item.badge})
+                        </span>
+                      )}
+                    </>
                   )}
-                </>
-              )}
-            </NavLink>
-
-            <NavLink
-              to="/app/social-hub"
-              className={({ isActive }) =>
-                `flex items-center justify-center gap-1.5 sm:gap-2 px-3 sm:px-4 py-2 sm:py-2.5 rounded-full transition-all duration-200 ${
-                  isActive
-                    ? "bg-gradient-to-r from-[#FF6A00] to-[#FF4500] text-white shadow-md shadow-[#FF6A00]/30 font-semibold"
-                    : (isDark ? "text-slate-400 hover:text-white hover:bg-white/5" : "text-slate-500 hover:text-slate-900 hover:bg-slate-100")
-                }`
-              }
-              title="Social Hub"
-            >
-              {({ isActive }) => (
-                <>
-                  <Share2 size={19} className="sm:w-5 sm:h-5" strokeWidth={isActive ? 2.5 : 1.8} />
-                  <span className={`text-xs sm:text-sm font-semibold tracking-tight ${isActive ? "inline" : "hidden sm:inline"}`}>
-                    Social Hub
-                  </span>
-                </>
-              )}
-            </NavLink>
-
-            <NavLink
-              to="/app/integrations"
-              className={({ isActive }) =>
-                `flex items-center justify-center gap-1.5 sm:gap-2 px-3 sm:px-4 py-2 sm:py-2.5 rounded-full transition-all duration-200 ${
-                  isActive
-                    ? "bg-gradient-to-r from-[#FF6A00] to-[#FF4500] text-white shadow-md shadow-[#FF6A00]/30 font-semibold"
-                    : (isDark ? "text-slate-400 hover:text-white hover:bg-white/5" : "text-slate-500 hover:text-slate-900 hover:bg-slate-100")
-                }`
-              }
-              title="Integrations"
-            >
-              {({ isActive }) => (
-                <>
-                  <Smartphone size={19} className="sm:w-5 sm:h-5" strokeWidth={isActive ? 2.5 : 1.8} />
-                  <span className={`text-xs sm:text-sm font-semibold tracking-tight ${isActive ? "inline" : "hidden sm:inline"}`}>
-                    Integrations
-                  </span>
-                </>
-              )}
-            </NavLink>
+                </NavLink>
+              );
+            })}
 
             <button
+              type="button"
               onClick={() => setSidebarOpen(true)}
-              className={`flex items-center justify-center gap-1.5 sm:gap-2 px-3 sm:px-4 py-2 sm:py-2.5 rounded-full transition-all duration-200 ${
+              className={`flex items-center justify-center gap-1.5 px-3 sm:px-4 min-h-[44px] rounded-xl transition-colors duration-150 whitespace-nowrap ${
                 sidebarOpen
-                  ? "bg-gradient-to-r from-[#FF6A00] to-[#FF4500] text-white shadow-md shadow-[#FF6A00]/30 font-semibold"
-                  : (isDark ? "text-slate-400 hover:text-white hover:bg-white/5" : "text-slate-500 hover:text-slate-900 hover:bg-slate-100")
+                  ? "bg-[#FF6A00] text-white font-semibold"
+                  : isDark
+                  ? "text-slate-400 hover:text-white hover:bg-white/5"
+                  : "text-slate-500 hover:text-slate-900 hover:bg-slate-100"
               }`}
               title="Menu"
+              aria-label="Open full menu"
             >
-              <div className="relative">
-                <Menu size={19} className="sm:w-5 sm:h-5" strokeWidth={sidebarOpen ? 2.5 : 1.8} />
-              </div>
-              <span className={`text-xs sm:text-sm font-semibold tracking-tight ${sidebarOpen ? "inline" : "hidden sm:inline"}`}>
+              <Menu size={19} strokeWidth={sidebarOpen ? 2.4 : 1.8} />
+              <span className={`text-xs sm:text-sm font-medium ${sidebarOpen ? "inline" : "hidden sm:inline"}`}>
                 Menu
               </span>
             </button>
           </nav>
         </div>
+
+        <CommandPalette
+          open={commandOpen}
+          onClose={() => setCommandOpen(false)}
+          navItems={commandNavItems}
+          onNavigate={(path) => navigate(path)}
+          isDark={isDark}
+          onToggleTheme={handleToggleTheme}
+        />
       </div>
     </div>
   );

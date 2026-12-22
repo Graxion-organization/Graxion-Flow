@@ -1,4 +1,5 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import {
   Plus,
   Search,
@@ -49,9 +50,13 @@ const STATUS_TEXT_CLASS = {
 export default function FormBotDashboardPage({ onOpenBotManagement }) {
   const { overview, bots, forms, config, setConfig, loading, refreshAll } = useFormBotData();
 
-  const [activeTab, setActiveTab] = useState('forms');
+  const [searchParams, setSearchParams] = useSearchParams();
+  const [activeTab, setActiveTab] = useState(() => {
+    const tab = searchParams.get('tab');
+    return SUB_TABS.some((t) => t.id === tab) ? tab : 'forms';
+  });
   const [editingForm, setEditingForm] = useState(null);
-  const [isBuilderOpen, setIsBuilderOpen] = useState(false);
+  const [isBuilderOpen, setIsBuilderOpen] = useState(() => searchParams.get('new') === '1');
   const [previewForm, setPreviewForm] = useState(null);
   const [deleteTarget, setDeleteTarget] = useState(null);
   const [deleting, setDeleting] = useState(false);
@@ -61,6 +66,22 @@ export default function FormBotDashboardPage({ onOpenBotManagement }) {
   const [statusFilter, setStatusFilter] = useState('');
   const [enablingBot, setEnablingBot] = useState(false);
   const [togglingFormOnly, setTogglingFormOnly] = useState(false);
+
+  // Sync deep-link query params (?tab=submissions or ?new=1) from Create / Cmd+K / notifications
+  useEffect(() => {
+    const tabParam = searchParams.get('tab');
+    const newParam = searchParams.get('new');
+    if (tabParam && SUB_TABS.some((t) => t.id === tabParam)) {
+      setActiveTab(tabParam);
+    }
+    if (newParam === '1') {
+      setEditingForm(null);
+      setIsBuilderOpen(true);
+      const next = new URLSearchParams(searchParams);
+      next.delete('new');
+      setSearchParams(next, { replace: true });
+    }
+  }, [searchParams, setSearchParams]);
 
   const filteredForms = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -229,16 +250,22 @@ export default function FormBotDashboardPage({ onOpenBotManagement }) {
   return (
     <div className="space-y-6">
       {/* Sub-navigation bar */}
-      <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-200 dark:border-white/10">
-        <nav className="flex items-center gap-1 overflow-x-auto" aria-label="Form Bot sections">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 dark:border-white/10">
+        <nav className="flex items-center gap-1 overflow-x-auto no-scrollbar max-w-full" aria-label="Form Bot sections">
           {SUB_TABS.map(({ id, label, icon: Icon }) => {
             const active = activeTab === id;
             return (
               <button
                 key={id}
                 type="button"
-                onClick={() => setActiveTab(id)}
-                className={`inline-flex items-center gap-2 px-3.5 py-2.5 text-sm font-medium border-b-2 transition-colors whitespace-nowrap ${
+                onClick={() => {
+                  setActiveTab(id);
+                  const next = new URLSearchParams(searchParams);
+                  if (id === 'forms') next.delete('tab');
+                  else next.set('tab', id);
+                  setSearchParams(next, { replace: true });
+                }}
+                className={`inline-flex items-center gap-1.5 px-3 py-2.5 text-xs sm:text-sm font-medium border-b-2 transition-colors whitespace-nowrap shrink-0 ${
                   active
                     ? 'border-[#FF6A00] text-[#FF6A00]'
                     : 'border-transparent text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'

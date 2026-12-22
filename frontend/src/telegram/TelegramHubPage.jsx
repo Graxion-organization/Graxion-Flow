@@ -19,21 +19,16 @@ export default function TelegramHubPage() {
   };
 
   return (
-    <div className="p-4 sm:p-6 max-w-7xl mx-auto space-y-6">
-      <header className="flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <h1 className="text-xl font-semibold tracking-tight text-slate-900 dark:text-slate-100">
-            Telegram
-          </h1>
-          <p className="text-sm text-slate-500 dark:text-slate-400 mt-0.5">
-            {isFormBot
-              ? 'Structured, step-by-step Telegram forms powered by deterministic logic.'
-              : 'Manage your connected Telegram bots, credentials, and webhook configuration.'}
-          </p>
-        </div>
+    <div className="p-2 sm:p-4 lg:p-6 max-w-7xl mx-auto space-y-4 sm:space-y-5">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400">
+          {isFormBot
+            ? 'Structured, step-by-step Telegram forms powered by deterministic logic.'
+            : 'Manage your connected Telegram bots, credentials, and webhook configuration.'}
+        </p>
 
         <div
-          className="inline-flex items-center p-1 rounded-xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#111827]"
+          className="inline-flex items-center p-1 rounded-xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#111827] self-start sm:self-auto shrink-0"
           role="tablist"
           aria-label="Telegram module switcher"
         >
@@ -42,13 +37,13 @@ export default function TelegramHubPage() {
             role="tab"
             aria-selected={!isFormBot}
             onClick={() => switchSection('bot-management')}
-            className={`inline-flex items-center gap-2 px-3.5 py-1.5 rounded-lg text-sm font-medium transition-colors ${
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs sm:text-sm font-medium transition-colors whitespace-nowrap ${
               !isFormBot
                 ? 'bg-[#FF6A00] text-white'
                 : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
             }`}
           >
-            <Bot size={15} />
+            <Bot size={14} />
             Bot Management
           </button>
           <button
@@ -56,17 +51,17 @@ export default function TelegramHubPage() {
             role="tab"
             aria-selected={isFormBot}
             onClick={() => switchSection('form-bot')}
-            className={`inline-flex items-center gap-2 px-3.5 py-1.5 rounded-lg text-sm font-medium transition-colors ${
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs sm:text-sm font-medium transition-colors whitespace-nowrap ${
               isFormBot
                 ? 'bg-[#FF6A00] text-white'
                 : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
             }`}
           >
-            <ClipboardList size={15} />
+            <ClipboardList size={14} />
             Form Bot
           </button>
         </div>
-      </header>
+      </div>
 
       {isFormBot ? (
         <FormBotDashboardPage onOpenBotManagement={() => switchSection('bot-management')} />
