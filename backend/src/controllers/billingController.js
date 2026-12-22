@@ -21,6 +21,58 @@ const getRazorpayInstance = () => {
   return new Razorpay({ key_id: keyId, key_secret: keySecret });
 };
 
+const DEFAULT_PLAN_SPECS = {
+  starter: { name: 'Starter', code: 'starter', price: 599, messageLimit: 1000, agentLimit: 3, credits: 500 },
+  pro: { name: 'Pro', code: 'pro', price: 799, messageLimit: 5000, agentLimit: 10, credits: 2000 },
+  enterprise: { name: 'Enterprise', code: 'enterprise', price: 999, messageLimit: 50000, agentLimit: 50, credits: 10000 },
+};
+
+const safeCompareStrings = (a, b) => {
+  if (typeof a !== 'string' || typeof b !== 'string' || !a || !b) return false;
+  const bufA = Buffer.from(a);
+  const bufB = Buffer.from(b);
+  if (bufA.length !== bufB.length) return false;
+  return crypto.timingSafeEqual(bufA, bufB);
+};
+
+const resolvePlanSpec = async (planCode) => {
+  const dbPlan = await Plan.findOne({ code: planCode, isActive: true });
+  if (dbPlan) return dbPlan;
+  return DEFAULT_PLAN_SPECS[planCode] || null;
+};
+
+const activateSubscriptionFromPayment = async ({ paymentDoc, planInfo, now, periodEnd }) => {
+  const user = await User.findById(paymentDoc.user);
+  if (!user) return null;
+
+  const { inferPurchasedOrgs } = require('../utils/orgLimit');
+  const numberOfOrgs = await inferPurchasedOrgs(paymentDoc);
+
+  user.subscription.plan = paymentDoc.plan;
+  user.subscription.status = 'active';
+  user.subscription.lastPlan = null;
+  user.subscription.currentPeriodStart = now;
+  user.subscription.currentPeriodEnd = periodEnd;
+  user.subscription.messageLimit = planInfo?.messageLimit || 1000;
+  user.subscription.agentLimit = planInfo?.agentLimit || 3;
+  // Never lower an already-purchased org allowance on renewal.
+  user.subscription.orgLimit = Math.max(user.subscription.orgLimit || 1, numberOfOrgs);
+  const grantedCredits = planInfo?.credits || 0;
+  user.subscription.credits = (user.subscription.credits || 0) + grantedCredits;
+  user.subscription.totalCredits = (user.subscription.totalCredits || 0) + grantedCredits;
+  await user.save();
+
+  const Organization = require('../models/Organization');
+  await Organization.updateMany({ owner: user._id }, { isActive: true });
+
+  if (user.referredByPartner) {
+    const paymentInRupees = (paymentDoc.amount || 0) / 100;
+    await processPartnerCommission(user, paymentInRupees, paymentDoc.plan, paymentDoc._id);
+  }
+
+  return user;
+};
+
 const processPartnerCommission = async (user, paymentAmountInRupees, planCode, paymentId = null) => {
   if (!user || !user.referredByPartner || paymentAmountInRupees <= 0) return;
   try {
@@ -256,151 +308,145 @@ exports.createSubscription = async (req, res, next) => {
 // Verify Payment Signature & Activate Subscription
 exports.verifyPayment = async (req, res, next) => {
   try {
-    const { razorpayOrderId, razorpayPaymentId, razorpaySignature, cashfreeOrderId, plan, gateway } = req.body;
-    const planCode = plan || req.body.planId;
+    const { razorpayOrderId, razorpayPaymentId, razorpaySignature, cashfreeOrderId } = req.body;
+    const isCashfree = req.body.gateway === 'cashfree';
 
-    if (gateway === 'cashfree') {
-      if (!cashfreeOrderId) {
+    if (isCashfree) {
+      if (!cashfreeOrderId || typeof cashfreeOrderId !== 'string') {
         return next(new AppError('Missing required Cashfree order ID.', 400));
       }
-      
+    } else if (
+      !razorpayOrderId || typeof razorpayOrderId !== 'string' ||
+      !razorpayPaymentId || typeof razorpayPaymentId !== 'string' ||
+      !razorpaySignature || typeof razorpaySignature !== 'string'
+    ) {
+      return next(new AppError('Missing required payment verification credentials.', 400));
+    }
+
+    // Fetch authoritative server-side order record (never trust client-supplied plan/amount)
+    const paymentQuery = isCashfree ? { cashfreeOrderId } : { razorpayOrderId };
+    const paymentRecord = await Payment.findOne(paymentQuery);
+    if (!paymentRecord) {
+      return next(new AppError('Payment order not found.', 404));
+    }
+
+    if (!paymentRecord.user || paymentRecord.user.toString() !== req.user._id.toString()) {
+      return next(new AppError('You are not authorized to verify this payment order.', 403));
+    }
+
+    if (isCashfree && paymentRecord.paymentGateway === 'razorpay') {
+      return next(new AppError('Payment gateway mismatch for this order.', 400));
+    }
+    if (!isCashfree && paymentRecord.paymentGateway === 'cashfree') {
+      return next(new AppError('Payment gateway mismatch for this order.', 400));
+    }
+
+    let verifiedCashfreePaymentId = null;
+
+    if (isCashfree) {
       if (!process.env.CASHFREE_APP_ID || !process.env.CASHFREE_SECRET_KEY) {
         return next(new AppError('Cashfree payment gateway is not configured.', 500));
       }
-      
-      const env = process.env.CASHFREE_ENV === 'PRODUCTION' 
-        ? CFEnvironment.PRODUCTION 
+
+      const env = process.env.CASHFREE_ENV === 'PRODUCTION'
+        ? CFEnvironment.PRODUCTION
         : CFEnvironment.SANDBOX;
-        
+
       const cashfree = new Cashfree(env, process.env.CASHFREE_APP_ID, process.env.CASHFREE_SECRET_KEY);
 
       try {
         const response = await cashfree.PGOrderFetchPayments(cashfreeOrderId);
-        const payments = response.data;
-        const successfulPayment = payments.find(p => p.payment_status === 'SUCCESS');
-        
+        const payments = Array.isArray(response.data) ? response.data : [];
+        const successfulPayment = payments.find((p) => p.payment_status === 'SUCCESS');
+
         if (!successfulPayment) {
           logger.error(`Cashfree payment verification failed for order ${cashfreeOrderId}`);
           return next(new AppError('Payment verification failed. No successful payment found for this order.', 400));
         }
 
-        const paymentRecord = await Payment.findOne({ cashfreeOrderId: cashfreeOrderId });
-        if (paymentRecord && paymentRecord.status !== 'captured') {
-          paymentRecord.status = 'captured';
-          paymentRecord.cashfreePaymentId = successfulPayment.cf_payment_id.toString();
-          await paymentRecord.save();
+        const expectedRupees = (paymentRecord.amount || 0) / 100;
+        const paidRupees = Number(successfulPayment.payment_amount);
+        if (Number.isFinite(paidRupees) && expectedRupees > 0 && paidRupees + 1 < expectedRupees) {
+          logger.error(`Cashfree amount mismatch for order ${cashfreeOrderId}: paid ${paidRupees}, expected ${expectedRupees}`);
+          return next(new AppError('Payment verification failed. Amount mismatch.', 400));
         }
+
+        verifiedCashfreePaymentId = successfulPayment.cf_payment_id?.toString() || null;
       } catch (err) {
         logger.error('Cashfree payment verification error:', err.message);
         return next(new AppError('Cashfree payment verification failed.', 500));
       }
     } else {
-      if (!razorpayOrderId || !razorpayPaymentId || !razorpaySignature) {
-        return next(new AppError('Missing required payment verification credentials.', 400));
-      }
-
       if (!process.env.RAZORPAY_KEY_SECRET) {
         return next(new AppError('Razorpay secret key not configured on server.', 500));
       }
 
-      // Strict HMAC-SHA256 Cryptographic Signature Verification
+      // Strict HMAC-SHA256 Cryptographic Signature Verification (timing-safe)
       const body = razorpayOrderId + '|' + razorpayPaymentId;
       const expectedSignature = crypto
         .createHmac('sha256', process.env.RAZORPAY_KEY_SECRET)
         .update(body)
         .digest('hex');
 
-      if (expectedSignature !== razorpaySignature) {
+      if (!safeCompareStrings(expectedSignature, razorpaySignature)) {
         logger.error(`Signature verification failed for order ${razorpayOrderId}`);
         return next(new AppError('Payment verification failed. Invalid Razorpay signature.', 400));
       }
     }
 
-    // Instantly activate user subscription
-    let planInfo = await Plan.findOne({ code: planCode, isActive: true });
+    const planCode = paymentRecord.plan;
+    const planInfo = await resolvePlanSpec(planCode);
     if (!planInfo) {
-      const defaultPlans = {
-        starter: { name: 'Starter', price: 999, messageLimit: 1000, agentLimit: 3, credits: 500 },
-        pro: { name: 'Pro', price: 2999, messageLimit: 5000, agentLimit: 10, credits: 2000 },
-        enterprise: { name: 'Enterprise', price: 9999, messageLimit: 50000, agentLimit: 50, credits: 10000 },
-      };
-      planInfo = defaultPlans[planCode] || { name: planCode, price: 999, messageLimit: 1000, agentLimit: 3, credits: 500 };
+      return next(new AppError('Associated subscription plan is no longer available.', 400));
     }
 
     const now = new Date();
     const periodEnd = new Date(now);
     periodEnd.setMonth(periodEnd.getMonth() + 1);
 
-    const user = await User.findById(req.user._id);
-    if (user) {
-      user.subscription.plan = planCode;
-      user.subscription.status = 'active';
-      user.subscription.lastPlan = null; // Clear expiry state
-      user.subscription.currentPeriodStart = now;
-      user.subscription.currentPeriodEnd = periodEnd;
-      // Get the payment record to find out how many organizations were bought
-      let numberOfOrgs = 1;
-      const paymentQuery = gateway === 'cashfree' ? { cashfreeOrderId } : { razorpayOrderId };
-      const paymentRecord = await Payment.findOne(paymentQuery);
-      if (paymentRecord) {
-        // Handles legacy Cashfree records that did not persist numberOfOrgs.
-        const { inferPurchasedOrgs } = require('../utils/orgLimit');
-        numberOfOrgs = await inferPurchasedOrgs(paymentRecord);
-      }
-
-      user.subscription.messageLimit = planInfo.messageLimit || 1000;
-      user.subscription.agentLimit = planInfo.agentLimit || 3;
-      // Never lower an already-purchased org allowance on renewal.
-      user.subscription.orgLimit = Math.max(user.subscription.orgLimit || 1, numberOfOrgs);
-      user.subscription.credits = (user.subscription.credits || 0) + (planInfo.credits || 500);
-      user.subscription.totalCredits = (user.subscription.totalCredits || 0) + (planInfo.credits || 500);
-      await user.save();
-
-      // Reactivate all workspaces owned by the user
-      const Organization = require('../models/Organization');
-      await Organization.updateMany({ owner: user._id }, { isActive: true });
-    }
-
-    // Update payment record
-    const paymentQuery = gateway === 'cashfree' ? { cashfreeOrderId } : { razorpayOrderId };
     const paymentUpdate = {
       status: 'captured',
       billingPeriod: { start: now, end: periodEnd }
     };
-    if (gateway === 'cashfree') {
-      paymentUpdate.cashfreePaymentId = req.body.cashfreePaymentId; // Optional if we already saved it above
+    if (isCashfree) {
+      if (verifiedCashfreePaymentId) paymentUpdate.cashfreePaymentId = verifiedCashfreePaymentId;
     } else {
       paymentUpdate.razorpayPaymentId = razorpayPaymentId;
       paymentUpdate.razorpaySignature = razorpaySignature;
     }
-    
+
+    // Atomic transition prevents replay / webhook-race double-crediting
     const paymentDoc = await Payment.findOneAndUpdate(
-      paymentQuery,
-      paymentUpdate,
+      { _id: paymentRecord._id, status: { $ne: 'captured' } },
+      { $set: paymentUpdate },
       { new: true }
     );
 
-    // Process Sales Partner Commission if user was referred by a Sales Partner
-    if (user && user.referredByPartner) {
-      const paymentInRupees = planInfo ? planInfo.price : 0;
-      await processPartnerCommission(user, paymentInRupees, planCode, paymentDoc?._id);
+    if (!paymentDoc) {
+      const existingUser = await User.findById(req.user._id);
+      return res.status(200).json({
+        status: 'success',
+        message: 'Payment already verified and plan is active.',
+        data: { user: existingUser }
+      });
     }
+
+    const user = await activateSubscriptionFromPayment({ paymentDoc, planInfo, now, periodEnd });
 
     // Invoice Generation and Email
     if (user) {
       const invoiceData = {
-        invoiceNumber: paymentDoc?.razorpayPaymentId || paymentDoc?.cashfreePaymentId || paymentDoc?._id?.toString() || 'INV',
+        invoiceNumber: paymentDoc.razorpayPaymentId || paymentDoc.cashfreePaymentId || paymentDoc._id.toString(),
         customerName: user.name,
         customerEmail: user.email,
-        planName: planInfo?.name || planCode,
-        baseAmount: paymentDoc?.taxDetails?.totalAmount 
-                    ? (paymentDoc.taxDetails.totalAmount - paymentDoc.taxDetails.totalTax)
-                    : ((paymentDoc?.amount || 0) / 100),
-        tax: paymentDoc?.taxDetails || { igst: 0, cgst: 0, sgst: 0, totalAmount: (paymentDoc?.amount || 0) / 100, totalTax: 0 }
+        planName: planInfo.name || planCode,
+        baseAmount: paymentDoc.taxDetails?.totalAmount
+          ? (paymentDoc.taxDetails.totalAmount - paymentDoc.taxDetails.totalTax)
+          : ((paymentDoc.amount || 0) / 100),
+        tax: paymentDoc.taxDetails || { igst: 0, cgst: 0, sgst: 0, totalAmount: (paymentDoc.amount || 0) / 100, totalTax: 0 }
       };
-      
+
       try {
-        const { generateInvoicePDF } = require('../services/invoiceService');
         const invoicePath = await generateInvoicePDF(invoiceData);
         logger.info(`Invoice generated at ${invoicePath}`);
       } catch (invoiceErr) {
@@ -408,7 +454,6 @@ exports.verifyPayment = async (req, res, next) => {
       }
 
       try {
-        const { sendEmail } = require('../services/emailService');
         await sendEmail({
           to: user.email,
           subject: 'Your Premium Subscription is Activated!',
@@ -416,7 +461,7 @@ exports.verifyPayment = async (req, res, next) => {
             <div style="font-family: sans-serif; max-width: 600px; margin: auto; padding: 20px; border: 1px solid #eee; border-radius: 10px;">
               <h2 style="color: #FF6A00;">Welcome to Premium!</h2>
               <p>Hi ${user.name},</p>
-              <p>Thank you for your purchase. Your <strong>${planInfo?.name || planCode}</strong> plan has been successfully activated.</p>
+              <p>Thank you for your purchase. Your <strong>${planInfo.name || planCode}</strong> plan has been successfully activated.</p>
               <p>You can view your invoice and payment history in your dashboard's Billing section.</p>
               <p>Enjoy your premium features!</p>
             </div>
@@ -438,95 +483,90 @@ exports.verifyPayment = async (req, res, next) => {
 exports.razorpayWebhook = async (req, res, next) => {
   try {
     const signature = req.headers['x-razorpay-signature'];
-    const webhookSecret = process.env.RAZORPAY_WEBHOOK_SECRET;
+    const webhookSecret = (process.env.RAZORPAY_WEBHOOK_SECRET || '').trim();
 
-    if (webhookSecret) {
-      const expectedSignature = crypto
-        .createHmac('sha256', webhookSecret)
-        .update(JSON.stringify(req.body))
-        .digest('hex');
-
-      if (expectedSignature !== signature) {
-        logger.error('Webhook signature mismatch');
-        return res.status(400).send('Invalid signature');
-      }
+    if (!webhookSecret) {
+      logger.error('[RAZORPAY WEBHOOK] RAZORPAY_WEBHOOK_SECRET is not configured');
+      return res.status(500).send('Webhook secret not configured');
     }
 
-    const { event, payload } = req.body;
+    if (!signature || typeof signature !== 'string') {
+      return res.status(400).send('Missing signature');
+    }
+
+    const rawBody = req.rawBody ? req.rawBody : Buffer.from(JSON.stringify(req.body || {}));
+    const expectedSignature = crypto
+      .createHmac('sha256', webhookSecret)
+      .update(rawBody)
+      .digest('hex');
+
+    if (!safeCompareStrings(expectedSignature, signature)) {
+      logger.error('Webhook signature mismatch');
+      return res.status(400).send('Invalid signature');
+    }
+
+    const { event, payload } = req.body || {};
     logger.info(`[RAZORPAY WEBHOOK] Received event ${event}`);
 
     if (event === 'payment.captured' || event === 'subscription.charged') {
-      const paymentEntity = payload.payment.entity;
+      const paymentEntity = payload?.payment?.entity;
+      if (!paymentEntity?.order_id) {
+        return res.status(200).send('Missing order reference, ignored.');
+      }
       const orderId = paymentEntity.order_id;
       const paymentId = paymentEntity.id;
-      const notes = paymentEntity.notes || {};
-      const userId = notes.userId;
-      const planCode = notes.plan;
 
-      const payment = await Payment.findOne({ razorpayOrderId: orderId });
-      if (!payment) return res.status(200).send('Order not found in DB, ignored.');
-
-      if (payment.status === 'captured') return res.status(200).send('Already processed');
-
-      const planInfo = await Plan.findOne({ code: payment.plan });
       const now = new Date();
       const periodEnd = new Date(now);
       periodEnd.setMonth(periodEnd.getMonth() + 1);
 
-      payment.status = 'captured';
-      payment.razorpayPaymentId = paymentId;
-      payment.billingPeriod = { start: now, end: periodEnd };
-      await payment.save();
+      const paymentDoc = await Payment.findOneAndUpdate(
+        { razorpayOrderId: orderId, status: { $ne: 'captured' } },
+        {
+          $set: {
+            status: 'captured',
+            razorpayPaymentId: paymentId,
+            billingPeriod: { start: now, end: periodEnd }
+          }
+        },
+        { new: true }
+      );
 
-      const user = await User.findById(payment.user);
+      if (!paymentDoc) return res.status(200).send('Already processed or order not found');
+
+      const planInfo = await resolvePlanSpec(paymentDoc.plan);
+      const user = await activateSubscriptionFromPayment({ paymentDoc, planInfo, now, periodEnd });
+
       if (user) {
-        user.subscription.plan = payment.plan;
-        user.subscription.status = 'active';
-        user.subscription.currentPeriodStart = now;
-        user.subscription.currentPeriodEnd = periodEnd;
-        user.subscription.messageLimit = planInfo?.messageLimit || 0;
-        user.subscription.agentLimit = planInfo?.agentLimit || 0;
-        // The webhook can be the only activation path (user closed the tab
-        // after paying), so orgLimit must be raised here too.
-        const { inferPurchasedOrgs } = require('../utils/orgLimit');
-        const numberOfOrgs = await inferPurchasedOrgs(payment);
-        user.subscription.orgLimit = Math.max(user.subscription.orgLimit || 1, numberOfOrgs);
-        user.subscription.credits = planInfo?.credits || 0;
-        await user.save();
-
-        // Process Sales Partner Commission if user was referred by a Sales Partner
-        if (user.referredByPartner) {
-          const paymentInRupees = (payment.amount || 0) / 100;
-          await processPartnerCommission(user, paymentInRupees, payment.plan, payment._id);
+        try {
+          const invoiceData = {
+            invoiceNumber: paymentId,
+            customerName: user.name,
+            customerEmail: user.email,
+            planName: planInfo?.name || paymentDoc.plan,
+            baseAmount: paymentDoc.taxDetails?.totalAmount
+              ? (paymentDoc.taxDetails.totalAmount - paymentDoc.taxDetails.totalTax)
+              : (paymentDoc.amount / 100),
+            tax: paymentDoc.taxDetails || { igst: 0, cgst: 0, sgst: 0, totalAmount: paymentDoc.amount / 100, totalTax: 0 }
+          };
+          const invoicePath = await generateInvoicePDF(invoiceData);
+          logger.info(`Invoice generated at ${invoicePath}`);
+        } catch (invoiceErr) {
+          logger.error('Failed to generate webhook invoice:', invoiceErr.message);
         }
-
-        // Invoice Generation
-        const invoiceData = {
-          invoiceNumber: paymentId,
-          customerName: user.name,
-          customerEmail: user.email,
-          planName: planInfo?.name || payment.plan,
-          baseAmount: payment.taxDetails?.totalAmount 
-                      ? (payment.taxDetails.totalAmount - payment.taxDetails.totalTax)
-                      : (payment.amount / 100),
-          tax: payment.taxDetails || { igst: 0, cgst: 0, sgst: 0, totalAmount: payment.amount / 100, totalTax: 0 }
-        };
-        const invoicePath = await generateInvoicePDF(invoiceData);
-        // We could email the invoice here
-        logger.info(`Invoice generated at ${invoicePath}`);
       }
     } else if (event === 'payment.failed' || event === 'subscription.halted') {
-      // WA-005: Dunning & Suspension
-      const paymentEntity = payload.payment.entity;
-      const notes = paymentEntity.notes || {};
-      const userId = notes.userId;
+      const paymentEntity = payload?.payment?.entity;
+      const orderId = paymentEntity?.order_id;
+      const paymentRecord = orderId ? await Payment.findOne({ razorpayOrderId: orderId }) : null;
+      const targetUserId = paymentRecord?.user;
 
-      if (userId) {
-        const user = await User.findById(userId);
+      if (targetUserId) {
+        const user = await User.findById(targetUserId);
         if (user) {
           user.subscription.status = 'past_due';
           await user.save();
-          logger.warn(`User ${userId} subscription marked past_due due to payment failure.`);
+          logger.warn(`User ${targetUserId} subscription marked past_due due to payment failure.`);
         }
       }
     }
@@ -538,31 +578,34 @@ exports.razorpayWebhook = async (req, res, next) => {
   }
 };
 
-// WA-006: Direct Upgrade/Proration
+// WA-006: Admin-Only Direct Upgrade/Proration
 exports.upgradePlan = async (req, res, next) => {
   try {
-    const planCode = req.body.plan || req.body.planId;
-    if (!planCode) return next(new AppError('Plan is required', 400));
-
-    let planInfo = await Plan.findOne({ code: planCode, isActive: true });
-    if (!planInfo) {
-      const defaultPlans = {
-        starter: { name: 'Starter', price: 999, messageLimit: 1000, agentLimit: 3, credits: 500 },
-        pro: { name: 'Pro', price: 2999, messageLimit: 5000, agentLimit: 10, credits: 2000 },
-        enterprise: { name: 'Enterprise', price: 9999, messageLimit: 50000, agentLimit: 50, credits: 10000 },
-      };
-      planInfo = defaultPlans[planCode] || { name: planCode, price: 999, messageLimit: 1000, agentLimit: 3, credits: 500 };
+    if (!['admin', 'superadmin'].includes(req.user?.role)) {
+      return next(new AppError('Forbidden: only administrators can perform direct plan upgrades.', 403));
     }
 
+    const planCode = req.body.plan || req.body.planId;
+    if (!planCode || typeof planCode !== 'string') {
+      return next(new AppError('Plan is required', 400));
+    }
+
+    const planInfo = await resolvePlanSpec(planCode);
+    if (!planInfo) {
+      return next(new AppError(`Invalid or inactive plan: ${planCode}`, 400));
+    }
+
+    const targetUserId = req.body.userId || req.user._id;
     const now = new Date();
     const periodEnd = new Date(now);
     periodEnd.setMonth(periodEnd.getMonth() + 1);
 
-    const user = await User.findById(req.user._id);
+    const user = await User.findById(targetUserId);
     if (!user) return next(new AppError('User not found', 404));
 
     user.subscription.plan = planCode;
     user.subscription.status = 'active';
+    user.subscription.lastPlan = null;
     user.subscription.currentPeriodStart = now;
     user.subscription.currentPeriodEnd = periodEnd;
     user.subscription.messageLimit = planInfo.messageLimit || 1000;
@@ -571,23 +614,19 @@ exports.upgradePlan = async (req, res, next) => {
     user.subscription.totalCredits = (user.subscription.totalCredits || 0) + (planInfo.credits || 500);
     await user.save();
 
-    // Reactivate all workspaces owned by the user
     const Organization = require('../models/Organization');
     await Organization.updateMany({ owner: user._id }, { isActive: true });
 
-    const paymentObj = await Payment.create({
-      user: req.user._id,
-      razorpayOrderId: `DIRECT_UPGRADE_${Date.now()}`,
-      razorpayPaymentId: `DIRECT_PAY_${Date.now()}`,
+    await Payment.create({
+      user: user._id,
+      razorpayOrderId: `ADMIN_UPGRADE_${Date.now()}`,
+      razorpayPaymentId: `ADMIN_PAY_${Date.now()}`,
       plan: planCode,
       amount: (planInfo.price || 0) * 100,
       status: 'captured',
-      billingPeriod: { start: now, end: periodEnd }
+      billingPeriod: { start: now, end: periodEnd },
+      notes: `Direct admin upgrade by ${req.user.email || req.user._id}`,
     });
-
-    if (user && user.referredByPartner) {
-      await processPartnerCommission(user, planInfo.price || 0, planCode, paymentObj._id);
-    }
 
     res.status(200).json({
       status: 'success',
@@ -600,15 +639,45 @@ exports.upgradePlan = async (req, res, next) => {
   }
 };
 
-
-
-// WA-007: Refund Payment
+// WA-007: Admin-Only Refund Payment
 exports.refundPayment = async (req, res, next) => {
   try {
-    const { paymentId, amount } = req.body; // amount in INR
-    const refund = await razorpay.payments.refund(paymentId, {
-      amount: amount ? amount * 100 : undefined,
-    });
+    if (!['admin', 'superadmin'].includes(req.user?.role)) {
+      return next(new AppError('Forbidden: only administrators can issue refunds.', 403));
+    }
+
+    const { paymentId, amount } = req.body; // amount in INR (optional partial refund)
+    if (!paymentId || typeof paymentId !== 'string') {
+      return next(new AppError('paymentId is required.', 400));
+    }
+
+    const paymentRecord = await Payment.findOne({ razorpayPaymentId: paymentId });
+    if (!paymentRecord) {
+      return next(new AppError('Payment record not found.', 404));
+    }
+    if (paymentRecord.status !== 'captured') {
+      return next(new AppError(`Payment with status "${paymentRecord.status}" cannot be refunded.`, 400));
+    }
+
+    const maxRupees = (paymentRecord.amount || 0) / 100;
+    let refundPayload = {};
+    if (amount !== undefined && amount !== null && amount !== '') {
+      const numericAmount = Number(amount);
+      if (!Number.isFinite(numericAmount) || numericAmount <= 0 || numericAmount > maxRupees) {
+        return next(new AppError(`Refund amount must be between ₹1 and ₹${maxRupees}.`, 400));
+      }
+      refundPayload = { amount: Math.round(numericAmount * 100) };
+    }
+
+    const rzp = getRazorpayInstance();
+    if (!rzp) {
+      return next(new AppError('Razorpay payment gateway is not configured.', 500));
+    }
+
+    const refund = await rzp.payments.refund(paymentId, refundPayload);
+    paymentRecord.status = 'refunded';
+    await paymentRecord.save();
+
     res.status(200).json({ status: 'success', data: { refund } });
   } catch (err) {
     next(new AppError('Refund failed: ' + err.message, 500));
@@ -693,30 +762,61 @@ exports.cancelSubscription = async (req, res, next) => {
 
 exports.cashfreeWebhook = async (req, res, next) => {
   try {
-    const rawBody = req.rawBody; // Make sure rawBody is populated, or you can verify signature
-    // For Cashfree, we use x-webhook-signature
+    const secretKey = (process.env.CASHFREE_SECRET_KEY || '').trim();
+    if (!secretKey) {
+      logger.error('[CASHFREE WEBHOOK] CASHFREE_SECRET_KEY is not configured');
+      return res.status(500).send('Webhook secret not configured');
+    }
+
     const signature = req.headers['x-webhook-signature'];
-    
-    // Verify signature logic can be implemented here based on Cashfree docs
-    // using crypto and process.env.CASHFREE_SECRET_KEY
-    
-    const event = req.body;
-    
+    const timestamp = req.headers['x-webhook-timestamp'];
+    if (!signature || !timestamp || typeof signature !== 'string' || typeof timestamp !== 'string') {
+      return res.status(400).send('Missing webhook signature headers');
+    }
+
+    // Cashfree PG v2/v3 webhook signature: base64(HMAC-SHA256(timestamp + rawBody, secretKey))
+    const rawBodyStr = req.rawBody ? req.rawBody.toString('utf8') : JSON.stringify(req.body || {});
+    const expectedSignature = crypto
+      .createHmac('sha256', secretKey)
+      .update(`${timestamp}${rawBodyStr}`)
+      .digest('base64');
+
+    if (!safeCompareStrings(expectedSignature, signature)) {
+      logger.error('[CASHFREE WEBHOOK] Signature mismatch');
+      return res.status(400).send('Invalid signature');
+    }
+
+    const event = req.body || {};
+
     if (event.type === 'PAYMENT_SUCCESS_WEBHOOK') {
-      const orderId = event.data.order.order_id;
-      const paymentId = event.data.payment.cf_payment_id;
-      
-      const paymentRecord = await Payment.findOne({ cashfreeOrderId: orderId });
-      if (paymentRecord && paymentRecord.status !== 'captured') {
-        paymentRecord.status = 'captured';
-        paymentRecord.cashfreePaymentId = paymentId.toString();
-        await paymentRecord.save();
-        
-        // Find user and upgrade plan similarly to verification
-        // ... (can extract plan upgrading logic if needed)
+      const orderId = event.data?.order?.order_id;
+      const paymentId = event.data?.payment?.cf_payment_id;
+      if (!orderId) {
+        return res.status(200).send('Missing order_id, ignored');
+      }
+
+      const now = new Date();
+      const periodEnd = new Date(now);
+      periodEnd.setMonth(periodEnd.getMonth() + 1);
+
+      const paymentDoc = await Payment.findOneAndUpdate(
+        { cashfreeOrderId: orderId, status: { $ne: 'captured' } },
+        {
+          $set: {
+            status: 'captured',
+            ...(paymentId ? { cashfreePaymentId: paymentId.toString() } : {}),
+            billingPeriod: { start: now, end: periodEnd }
+          }
+        },
+        { new: true }
+      );
+
+      if (paymentDoc) {
+        const planInfo = await resolvePlanSpec(paymentDoc.plan);
+        await activateSubscriptionFromPayment({ paymentDoc, planInfo, now, periodEnd });
       }
     }
-    
+
     res.status(200).send('OK');
   } catch (err) {
     logger.error('Cashfree webhook error:', err);

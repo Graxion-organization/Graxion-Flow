@@ -1,6 +1,6 @@
 const express = require('express');
 const billingController = require('../controllers/billingController');
-const { protect } = require('../middleware/auth');
+const { protect, restrictTo } = require('../middleware/auth');
 
 const router = express.Router();
 
@@ -18,8 +18,8 @@ router.post('/verify-payment', billingController.verifyPayment);
 router.post('/verify', billingController.verifyPayment);
 router.get('/history', billingController.getBillingHistory);
 router.get('/credits/history', billingController.getCreditsHistory);
-router.post('/upgrade', billingController.upgradePlan);
-router.post('/refund', billingController.refundPayment);
+router.post('/upgrade', restrictTo('admin', 'superadmin'), billingController.upgradePlan);
+router.post('/refund', restrictTo('admin', 'superadmin'), billingController.refundPayment);
 router.delete('/cancel', billingController.cancelSubscription);
 
 module.exports = router;

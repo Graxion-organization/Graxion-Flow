@@ -101,11 +101,23 @@ app.use(cors({
       return callback(null, true);
     }
     
-    // Allow all subdomains of graxion.in and localhost
-    if (origin.endsWith('.graxion.in') || origin === 'https://graxion.in' || origin.includes('localhost')) {
-      return callback(null, true);
+    // Strictly parse origin to prevent substring bypasses like evil-localhost.com
+    try {
+      const parsedOrigin = new URL(origin);
+      const isGraxionDomain =
+        parsedOrigin.protocol === 'https:' &&
+        (parsedOrigin.hostname === 'graxion.in' || parsedOrigin.hostname.endsWith('.graxion.in'));
+      const isLocalhost =
+        (parsedOrigin.protocol === 'http:' || parsedOrigin.protocol === 'https:') &&
+        (parsedOrigin.hostname === 'localhost' || parsedOrigin.hostname === '127.0.0.1');
+
+      if (isGraxionDomain || isLocalhost) {
+        return callback(null, true);
+      }
+    } catch {
+      // Malformed Origin header — reject below
     }
-    
+
     if (allowedOrigins.includes(origin)) {
       return callback(null, true);
     }
