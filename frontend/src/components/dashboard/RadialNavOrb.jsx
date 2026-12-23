@@ -211,8 +211,40 @@ function findCarromHitTarget(cx, cy, hubEl, vw, vh) {
   return null;
 }
 
+const MAX_IMPACT_RINGS = 4;
+let activeImpactRings = 0;
+
+function isReducedMotionPreferred() {
+  return (
+    typeof window !== 'undefined' &&
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  );
+}
+
+function probeCarromHitTargets(cx, cy, radius, vx, vy, hubEl, vw, vh) {
+  const speed = Math.hypot(vx, vy);
+  const nx = speed > 0.001 ? vx / speed : 1;
+  const ny = speed > 0.001 ? vy / speed : 0;
+  const px = -ny;
+  const py = nx;
+  const probeR = radius * 0.68;
+  const points = [
+    [cx + nx * probeR, cy + ny * probeR],
+    [cx, cy],
+    [cx + px * probeR, cy + py * probeR],
+    [cx - px * probeR, cy - py * probeR],
+    [cx - nx * probeR * 0.5, cy - ny * probeR * 0.5],
+  ];
+  for (let i = 0; i < points.length; i += 1) {
+    const target = findCarromHitTarget(points[i][0], points[i][1], hubEl, vw, vh);
+    if (target) return target;
+  }
+  return null;
+}
+
 function triggerCarromImpact(el, cx, cy, vx, vy, speed) {
-  if (typeof el?.animate !== 'function') return;
+  if (typeof el?.animate !== 'function' || isReducedMotionPreferred()) return;
   const nx = speed > 0.001 ? vx / speed : 1;
   const ny = speed > 0.001 ? vy / speed : 0;
   const strength = Math.min(1, Math.max(0.25, speed / 1700));
@@ -220,15 +252,19 @@ function triggerCarromImpact(el, cx, cy, vx, vy, speed) {
   const ky = ny * (5 + 10 * strength);
   const tilt = (nx >= 0 ? 1 : -1) * (1.4 + 3.2 * strength);
 
-  // Damped directional knock + carrom wobble (automatically cleans up transform when done)
+  // Preserve any existing CSS transform (e.g., centered translate) so elements don't jump
+  const computed = typeof window !== 'undefined' ? window.getComputedStyle(el).transform : 'none';
+  const base = computed && computed !== 'none' ? `${computed} ` : '';
+
+  // Damped directional knock + carrom wobble (automatically cleans up when done)
   el.animate(
     [
-      { transform: 'translate3d(0, 0, 0) rotate(0deg) scale(1)' },
-      { transform: `translate3d(${kx.toFixed(1)}px, ${ky.toFixed(1)}px, 0) rotate(${tilt.toFixed(1)}deg) scale(1.03)` },
-      { transform: `translate3d(${(-kx * 0.58).toFixed(1)}px, ${(-ky * 0.58).toFixed(1)}px, 0) rotate(${(-tilt * 0.68).toFixed(1)}deg) scale(0.985)` },
-      { transform: `translate3d(${(kx * 0.3).toFixed(1)}px, ${(ky * 0.3).toFixed(1)}px, 0) rotate(${(tilt * 0.36).toFixed(1)}deg) scale(1.01)` },
-      { transform: `translate3d(${(-kx * 0.12).toFixed(1)}px, ${(-ky * 0.12).toFixed(1)}px, 0) rotate(${(-tilt * 0.14).toFixed(1)}deg) scale(0.998)` },
-      { transform: 'translate3d(0, 0, 0) rotate(0deg) scale(1)' },
+      { transform: `${base}translate3d(0, 0, 0) rotate(0deg) scale(1)` },
+      { transform: `${base}translate3d(${kx.toFixed(1)}px, ${ky.toFixed(1)}px, 0) rotate(${tilt.toFixed(1)}deg) scale(1.03)` },
+      { transform: `${base}translate3d(${(-kx * 0.58).toFixed(1)}px, ${(-ky * 0.58).toFixed(1)}px, 0) rotate(${(-tilt * 0.68).toFixed(1)}deg) scale(0.985)` },
+      { transform: `${base}translate3d(${(kx * 0.3).toFixed(1)}px, ${(ky * 0.3).toFixed(1)}px, 0) rotate(${(tilt * 0.36).toFixed(1)}deg) scale(1.01)` },
+      { transform: `${base}translate3d(${(-kx * 0.12).toFixed(1)}px, ${(-ky * 0.12).toFixed(1)}px, 0) rotate(${(-tilt * 0.14).toFixed(1)}deg) scale(0.998)` },
+      { transform: `${base}translate3d(0, 0, 0) rotate(0deg) scale(1)` },
     ],
     {
       duration: 440,
@@ -236,8 +272,9 @@ function triggerCarromImpact(el, cx, cy, vx, vy, speed) {
     }
   );
 
-  // Lightweight self-removing impact shockwave ring at the strike point
-  if (typeof document !== 'undefined' && document.body) {
+  // Lightweight self-removing impact shockwave ring (capped for smooth mobile FPS)
+  if (typeof document !== 'undefined' && document.body && activeImpactRings < MAX_IMPACT_RINGS) {
+    activeImpactRings += 1;
     const ring = document.createElement('div');
     ring.setAttribute('aria-hidden', 'true');
     ring.style.position = 'fixed';
@@ -250,6 +287,13 @@ function triggerCarromImpact(el, cx, cy, vx, vy, speed) {
     ring.style.pointerEvents = 'none';
     ring.style.zIndex = '49';
     document.body.appendChild(ring);
+    let cleaned = false;
+    const cleanup = () => {
+      if (cleaned) return;
+      cleaned = true;
+      activeImpactRings = Math.max(0, activeImpactRings - 1);
+      ring.remove();
+    };
     const ringAnim = ring.animate(
       [
         { transform: 'scale(0.5)', opacity: 0.9 },
@@ -257,8 +301,8 @@ function triggerCarromImpact(el, cx, cy, vx, vy, speed) {
       ],
       { duration: 280, easing: 'ease-out' }
     );
-    ringAnim.onfinish = () => ring.remove();
-    ringAnim.oncancel = () => ring.remove();
+    ringAnim.onfinish = cleanup;
+    ringAnim.oncancel = cleanup;
   }
 }
 
@@ -499,6 +543,9 @@ export default function RadialNavOrb({
   );
   const returnTimerRef = useRef(null);
   const openRef = useRef(false);
+  const itemsRef = useRef([]);
+  const currentPathRef = useRef(currentPath);
+  currentPathRef.current = currentPath;
 
   const spinTarget = useMotionValue(0);
   const spinSpring = useSpring(spinTarget, { stiffness: 300, damping: 32, mass: 0.5 });
@@ -536,6 +583,7 @@ export default function RadialNavOrb({
 
   const triggerBounceSquash = useCallback(
     (axis, impactSpeed = 550) => {
+      if (isReducedMotionPreferred()) return;
       // Scale squish naturally with hit speed: deep on hard slams, delicate on soft taps
       const intensity = Math.min(1, Math.max(0.2, Math.abs(impactSpeed) / 950));
       const squish = 1 - 0.28 * intensity;
@@ -659,12 +707,20 @@ export default function RadialNavOrb({
       let x = orbX.get();
       let y = orbY.get();
       const flickBoost = 1.18; // Effortless energetic toss feel
-      let vx = Math.max(-3200, Math.min(3200, vxInit * flickBoost));
-      let vy = Math.max(-3200, Math.min(3200, vyInit * flickBoost));
+      let vx = vxInit * flickBoost;
+      let vy = vyInit * flickBoost;
+      // Clamp by total speed vector magnitude so shallow diagonal shots stay exact on the aim line
+      const maxSpeed = 3200;
+      const rawSpeed = Math.hypot(vx, vy);
+      if (rawSpeed > maxSpeed) {
+        const k = maxSpeed / rawSpeed;
+        vx *= k;
+        vy *= k;
+      }
       const initialSpeed = Math.hypot(vx, vy);
 
-      // Gentle drop: rest in the middle if dropped there, else stick straight onto the near side
-      if (initialSpeed < 95) {
+      // Gentle drop or reduced-motion: settle cleanly without long wall bouncing
+      if (initialSpeed < 95 || isReducedMotionPreferred()) {
         settleAtPosition({ x, y }, vx * 0.4, vy * 0.4);
         return;
       }
@@ -727,13 +783,13 @@ export default function RadialNavOrb({
 
         const speed = Math.hypot(vx, vy);
 
-        // Knock & jiggle UI buttons/cards struck along the carrom path
-        if (speed > 320 && now - lastProbeTime > 26) {
+        // Knock & jiggle UI buttons/cards struck along the carrom path (center + edge probes)
+        if (speed > 320 && now - lastProbeTime > 34) {
           lastProbeTime = now;
           const half = bounds.size / 2;
           const cx = x + half;
           const cy = y + half;
-          const target = findCarromHitTarget(cx, cy, hubRef.current, vp.w, vp.h);
+          const target = probeCarromHitTargets(cx, cy, half, vx, vy, hubRef.current, vp.w, vp.h);
           if (target) {
             const lastHit = hitCooldownRef.current.get(target) || 0;
             if (now - lastHit > 420) {
@@ -846,6 +902,7 @@ export default function RadialNavOrb({
     return list.slice(0, 12);
   }, [navItems, canSeeCustomers, canSeeFormBot, canSeeSocialHub, unreadCount, onOpenSearch]);
 
+  itemsRef.current = items;
   const isLooping = items.length >= 10;
   const slotStepDeg = isLooping ? 360 / items.length : 32;
   const radius = isMobile ? 150 : 196;
@@ -885,6 +942,8 @@ export default function RadialNavOrb({
           omega = -omega * 0.28;
           if (Math.abs(omega) < 40) {
             wheelRafRef.current = null;
+            const snappedEnd = clampSpin(Math.round(spinTarget.get() / slotStepDeg) * slotStepDeg);
+            spinTarget.set(snappedEnd);
             return;
           }
         } else {
@@ -942,8 +1001,14 @@ export default function RadialNavOrb({
     openRef.current = open;
     if (open) {
       clearReturnTimer();
-      // Start centered on a clean exact slot (Inbox/Customers) so one active item is always highlighted
-      const initialSlot = Math.min(1, Math.max(0, items.length - 1));
+      // Start centered on the current active route when present, otherwise a sensible first slot
+      const currentItems = itemsRef.current;
+      const activePath = currentPathRef.current;
+      const matchedIdx = currentItems.findIndex(
+        (it) => it.to && (activePath === it.to || activePath.startsWith(`${it.to}/`))
+      );
+      const initialSlot =
+        matchedIdx >= 0 ? matchedIdx : Math.min(1, Math.max(0, currentItems.length - 1));
       const initial = clampSpin(-initialSlot * slotStepDeg);
       spinTarget.set(initial);
       spinSpring.jump(initial);
@@ -1025,7 +1090,12 @@ export default function RadialNavOrb({
         return;
       }
       const t = e.touches[0];
-      const fromRightEdge = t.clientX >= window.innerWidth - 44;
+      // Leave the outermost 20px clear so Android/iOS system back gestures don't conflict
+      if (t.clientX >= window.innerWidth - 20) {
+        valid = false;
+        return;
+      }
+      const fromRightEdge = t.clientX >= window.innerWidth - 56;
       if (!fromRightEdge && isEditableOrScrollableX(target)) {
         valid = false;
         return;
@@ -1034,6 +1104,10 @@ export default function RadialNavOrb({
       startY = t.clientY;
       startTime = performance.now();
       valid = true;
+    };
+
+    const onTouchCancel = () => {
+      valid = false;
     };
 
     const onTouchEnd = (e) => {
@@ -1055,9 +1129,11 @@ export default function RadialNavOrb({
 
     window.addEventListener('touchstart', onTouchStart, { passive: true });
     window.addEventListener('touchend', onTouchEnd, { passive: true });
+    window.addEventListener('touchcancel', onTouchCancel, { passive: true });
     return () => {
       window.removeEventListener('touchstart', onTouchStart);
       window.removeEventListener('touchend', onTouchEnd);
+      window.removeEventListener('touchcancel', onTouchCancel);
     };
   }, [hidden, open, stopPhysics, orbX, orbY]);
 
@@ -1092,7 +1168,7 @@ export default function RadialNavOrb({
         samples: [{ x: e.clientX, y: e.clientY, t: now }],
       };
 
-      // Hold ~150ms without dragging to arm Carrom Striker slingshot mode
+      // Hold ~280ms without dragging to arm Carrom Striker slingshot mode (avoids firing on normal drags)
       armTimerRef.current = setTimeout(() => {
         const drag = orbDragRef.current;
         if (!drag.active || drag.moved) return;
@@ -1111,7 +1187,7 @@ export default function RadialNavOrb({
           dirX: 0,
           dirY: 0,
         });
-      }, 150);
+      }, 280);
     },
     [open, stopPhysics, orbX, orbY]
   );
@@ -1201,6 +1277,8 @@ export default function RadialNavOrb({
       }
       const wasMoved = drag.moved;
       const wasSlingshot = drag.slingshot;
+      const originX = drag.originX;
+      const originY = drag.originY;
       const pdx = drag.pullDx;
       const pdy = drag.pullDy;
       const samples = drag.samples;
@@ -1221,6 +1299,9 @@ export default function RadialNavOrb({
           const vy = (-pdy / pullDist) * launchSpeed;
           triggerBounceSquash(Math.abs(vx) >= Math.abs(vy) ? 'x' : 'y', launchSpeed * 0.5);
           runCarromThrow(vx, vy);
+        } else {
+          // Cancelled small pull: spring cleanly back to anchor so the orb never stays stuck off-edge
+          settleAtPosition({ x: originX, y: originY }, 0, 0);
         }
         setTimeout(() => {
           didDragRef.current = false;
@@ -1269,7 +1350,7 @@ export default function RadialNavOrb({
       window.removeEventListener('pointerup', onUp);
       window.removeEventListener('pointercancel', onUp);
     };
-  }, [orbX, orbY, runCarromThrow, triggerBounceSquash]);
+  }, [orbX, orbY, runCarromThrow, triggerBounceSquash, settleAtPosition]);
 
   // Keyboard: Escape closes, arrows spin smoothly one slot at a time, Enter opens highlighted item
   useEffect(() => {
@@ -1627,6 +1708,7 @@ export default function RadialNavOrb({
                 animate={{ opacity: 1, scale: 1 }}
                 exit={{ opacity: 0, scale: 0.85 }}
                 transition={{ duration: 0.16 }}
+                onPointerDown={(e) => e.stopPropagation()}
                 onClick={(e) => {
                   e.stopPropagation();
                   handleSelectItem(activeItem);
@@ -1665,6 +1747,7 @@ export default function RadialNavOrb({
               animate={{ opacity: 1, scale: 1, y: 0 }}
               exit={{ opacity: 0, scale: 0.8, y: isTopHalf ? -6 : 6 }}
               transition={{ type: 'spring', stiffness: 420, damping: 28, delay: 0.05 }}
+              onPointerDown={(e) => e.stopPropagation()}
               onClick={() => {
                 onToggleNavStyle();
                 setOpen(false);
@@ -1725,16 +1808,27 @@ export default function RadialNavOrb({
           <motion.button
             type="button"
             whileTap={{ scale: 0.9 }}
-            onPointerDown={handleOrbPointerDown}
+            onPointerDown={(e) => {
+              e.stopPropagation();
+              handleOrbPointerDown(e);
+            }}
             onClick={() => {
               if (didDragRef.current) return;
               stopPhysics();
               setOrbPos({ x: orbX.get(), y: orbY.get() });
               setOpen((prev) => !prev);
             }}
-            aria-label={open ? 'Close quick navigation orb' : 'Open quick navigation orb (flick to bounce)'}
+            aria-label={
+              open
+                ? 'Close quick navigation orb'
+                : 'Open quick navigation orb (drag to flick, hold and pull to shoot carrom)'
+            }
             aria-expanded={open}
-            title={open ? 'Close radial menu' : 'Quick radial menu — drag or flick to bounce'}
+            title={
+              open
+                ? 'Close radial menu'
+                : 'Quick radial menu — flick to bounce, hold & pull for carrom shot'
+            }
             className={`relative w-full h-full rounded-full flex items-center justify-center text-white shadow-lg transition-all select-none touch-none focus:outline-none focus:ring-2 focus:ring-[#FF6A00]/50 focus:ring-offset-2 ${
               isDark ? 'focus:ring-offset-[#0b101e]' : 'focus:ring-offset-slate-50'
             } ${

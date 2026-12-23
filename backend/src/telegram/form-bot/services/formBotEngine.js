@@ -8,8 +8,13 @@ const { validateFieldResponse, normalizeCommand } = require('../validators/formB
 const { CALLBACK_PREFIX, LIMITS } = require('../utils/formBotConstants');
 
 const truncBtn = (text, max = LIMITS.MAX_BUTTON_TEXT_LEN) => {
-  const s = String(text || '').trim();
-  return s.length > max ? `${s.slice(0, max - 1)}…` : s;
+  const s = String(text ?? '').trim();
+  if (!s) return 'Option';
+  if (s.length <= max) return s;
+  let cut = max - 1;
+  const code = s.charCodeAt(cut - 1);
+  if (code >= 0xd800 && code <= 0xdbff) cut -= 1;
+  return `${s.slice(0, cut)}…`;
 };
 
 const getOrderedFields = (form) =>
@@ -352,7 +357,8 @@ async function finalizeSubmission({ client, config, form, session, tgAccount, ch
     metadata: { fieldCount: answersList.length },
   });
 
-  const confirmText = form.confirmationMessage || 'Thank you! Your submission has been received.';
+  const confirmText =
+    String(form.confirmationMessage ?? '').trim() || 'Thank you! Your submission has been received.';
   const sentConfirm = await client.sendMessage(chatId, confirmText, {
     reply_markup: {
       inline_keyboard: [
@@ -367,7 +373,7 @@ async function finalizeSubmission({ client, config, form, session, tgAccount, ch
   });
   await mirrorFormBotDmToInbox({ tgAccount, chatId, tgUser, content: confirmText, sentMsg: sentConfirm, formId: form._id });
 
-  // Optional admin notification chat
+  // Optional admin notification chat (warn only on failure so user submission flow stays clean)
   if (config?.notifyChatId && String(config.notifyChatId) !== String(chatId)) {
     const summaryLines = [
       `📥 New Form Submission: ${form.title}`,
@@ -375,7 +381,7 @@ async function finalizeSubmission({ client, config, form, session, tgAccount, ch
       '',
       ...answersList.map((a) => `• ${a.label}: ${a.displayValue}`),
     ];
-    await client.sendMessage(config.notifyChatId, summaryLines.join('\n')).catch(() => {});
+    await client.sendMessage(config.notifyChatId, summaryLines.join('\n'), { __optional: true }).catch(() => {});
   }
 
   return submission;
@@ -479,8 +485,12 @@ async function startFormSession({ client, config, form, tgAccount, chatId, tgUse
   });
 
   const intro = isRestart
-    ? (config?.restartMessage || 'Restarting the form from the first question.')
-    : (form.welcomeMessage || config?.welcomeMessage || 'Welcome! Please answer the questions below.');
+    ? (String(config?.restartMessage ?? '').trim() || 'Restarting the form from the first question.')
+    : (
+        String(form.welcomeMessage ?? '').trim() ||
+        String(config?.welcomeMessage ?? '').trim() ||
+        'Welcome! Please answer the questions below.'
+      );
   const sentIntro = await client.sendMessage(chatId, intro);
   await mirrorFormBotDmToInbox({ tgAccount, chatId, tgUser, content: intro, sentMsg: sentIntro, formId: form._id });
   await sendPrompt({ client, chatId, form, session, tgUser, tgAccount });
@@ -553,7 +563,8 @@ async function handleCallbackQuery({ payload, tgAccount, config }) {
         message: `User cancelled form "${form.title}"`,
       });
     }
-    const cancelCbText = config?.cancelMessage || 'Form cancelled. Send your form command anytime to start again.';
+    const cancelCbText =
+      String(config?.cancelMessage ?? '').trim() || 'Form cancelled. Send your form command anytime to start again.';
     const sentCbCancel = await client.sendMessage(chatId, cancelCbText);
     await mirrorFormBotDmToInbox({ tgAccount, chatId, tgUser, content: cancelCbText, sentMsg: sentCbCancel, formId: form._id });
     return { handled: true };
@@ -781,7 +792,8 @@ async function handleTextMessage({ payload, tgAccount, config }) {
           await startFormSession({ client, config, form: forms[0], tgAccount, chatId, tgUser });
           return { handled: true };
         }
-        const pickerText = config.welcomeMessage || 'Welcome! Please choose a form below to get started.';
+        const pickerText =
+          String(config?.welcomeMessage ?? '').trim() || 'Welcome! Please choose a form below to get started.';
         const sentPicker = await client.sendMessage(
           chatId,
           pickerText,
@@ -856,7 +868,7 @@ async function handleTextMessage({ payload, tgAccount, config }) {
     activeSession.status = 'cancelled';
     activeSession.multiSelectDraft = [];
     await activeSession.save();
-    const cancelText = config?.cancelMessage || 'Form cancelled.';
+    const cancelText = String(config?.cancelMessage ?? '').trim() || 'Form cancelled.';
     const sentCancel = await client.sendMessage(chatId, cancelText);
     await mirrorFormBotDmToInbox({ tgAccount, chatId, tgUser, content: cancelText, sentMsg: sentCancel, formId: form._id });
     return { handled: true };
