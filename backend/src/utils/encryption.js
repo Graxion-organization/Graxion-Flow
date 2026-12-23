@@ -11,6 +11,18 @@ if (!rawEncryptionKey) {
 }
 const KEY = Buffer.from(rawEncryptionKey, 'utf8').slice(0, 32);
 
+const isEncrypted = (value) => {
+  if (!value || typeof value !== 'string') return false;
+  const parts = value.split(':');
+  return (
+    parts.length === 3 &&
+    parts[0].length === 32 &&
+    parts[1].length === 32 &&
+    parts[2].length > 0 &&
+    parts.every((p) => /^[0-9a-f]+$/i.test(p))
+  );
+};
+
 const encrypt = (text) => {
   const iv = crypto.randomBytes(16);
   const cipher = crypto.createCipheriv(ALGORITHM, KEY, iv);
@@ -18,6 +30,12 @@ const encrypt = (text) => {
   encrypted += cipher.final('hex');
   const authTag = cipher.getAuthTag().toString('hex');
   return `${iv.toString('hex')}:${authTag}:${encrypted}`;
+};
+
+const encryptIfNeeded = (value) => {
+  if (!value || typeof value !== 'string') return value;
+  if (isEncrypted(value)) return value;
+  return encrypt(value);
 };
 
 const decrypt = (encryptedText) => {
@@ -42,10 +60,7 @@ const decrypt = (encryptedText) => {
  */
 const safeDecrypt = (value) => {
   if (!value || typeof value !== 'string') return value;
-  // Our encrypted format is exactly three colon-separated hex parts.
-  const parts = value.split(':');
-  const looksEncrypted = parts.length === 3 && parts.every((p) => /^[0-9a-f]+$/i.test(p));
-  if (!looksEncrypted) return value;
+  if (!isEncrypted(value)) return value;
   try {
     return decrypt(value);
   } catch (err) {
@@ -56,4 +71,4 @@ const safeDecrypt = (value) => {
   }
 };
 
-module.exports = { encrypt, decrypt, safeDecrypt };
+module.exports = { encrypt, decrypt, safeDecrypt, isEncrypted, encryptIfNeeded };

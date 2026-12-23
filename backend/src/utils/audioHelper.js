@@ -83,7 +83,7 @@ const deleteTempAudio = async (filePath) => {
   }
 };
 
-const { exec } = require('child_process');
+const { execFile } = require('child_process');
 let ffmpegPath;
 try {
   ffmpegPath = require('ffmpeg-static');
@@ -94,11 +94,14 @@ try {
 const convertToFlac = (inputPath, outputPath) => {
   return new Promise((resolve, reject) => {
     if (!ffmpegPath) return reject(new Error('ffmpeg not installed'));
-    const command = `"${ffmpegPath}" -i "${inputPath}" -y -ar 16000 -ac 1 -c:a flac "${outputPath}"`;
-    exec(command, (error) => {
-      if (error) return reject(error);
-      resolve(outputPath);
-    });
+    execFile(
+      ffmpegPath,
+      ['-i', String(inputPath), '-y', '-ar', '16000', '-ac', '1', '-c:a', 'flac', String(outputPath)],
+      (error) => {
+        if (error) return reject(error);
+        resolve(outputPath);
+      }
+    );
   });
 };
 
@@ -120,17 +123,27 @@ const convertAudioToVideo = (audioPath, videoPath) => {
     
     if (!ffmpegPath) return reject(new Error('ffmpeg not installed'));
 
-    const { exec } = require('child_process');
-    // Generate a 1-fps black video matching the audio length
-    const command = `"${ffmpegPath}" -f lavfi -i color=c=black:s=640x480:r=1 -i "${audioPath}" -c:v libx264 -c:a aac -shortest "${videoPath}" -y`;
-    
-    exec(command, (error) => {
-      if (error) {
-        logger.error(`Error converting audio to video: ${error.message}`);
-        return reject(error);
+    // Generate a 1-fps black video matching the audio length without invoking a shell
+    execFile(
+      ffmpegPath,
+      [
+        '-f', 'lavfi',
+        '-i', 'color=c=black:s=640x480:r=1',
+        '-i', String(audioPath),
+        '-c:v', 'libx264',
+        '-c:a', 'aac',
+        '-shortest',
+        String(videoPath),
+        '-y',
+      ],
+      (error) => {
+        if (error) {
+          logger.error(`Error converting audio to video: ${error.message}`);
+          return reject(error);
+        }
+        resolve(videoPath);
       }
-      resolve(videoPath);
-    });
+    );
   });
 };
 

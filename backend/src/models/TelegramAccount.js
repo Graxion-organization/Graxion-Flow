@@ -1,4 +1,5 @@
 const mongoose = require('mongoose');
+const { encryptIfNeeded } = require('../utils/encryption');
 
 const telegramAccountSchema = new mongoose.Schema({
   user: {
@@ -11,7 +12,7 @@ const telegramAccountSchema = new mongoose.Schema({
     ref: 'Organization',
     required: true,
   },
-  // Telegram Bot Token (encrypted in production, but storing raw for now if encryption utility not fully mapped)
+  // Telegram Bot Token (stored AES-256-GCM encrypted)
   botToken: {
     type: String,
     required: true,
@@ -47,5 +48,21 @@ const telegramAccountSchema = new mongoose.Schema({
 telegramAccountSchema.index({ user: 1 });
 telegramAccountSchema.index({ organization: 1 });
 telegramAccountSchema.index({ botUsername: 1 }, { unique: true });
+
+telegramAccountSchema.pre('save', function (next) {
+  if (this.isModified('botToken') && this.botToken) {
+    this.botToken = encryptIfNeeded(this.botToken);
+  }
+  next();
+});
+
+telegramAccountSchema.pre('findOneAndUpdate', function (next) {
+  const update = this.getUpdate();
+  if (update) {
+    if (update.botToken) update.botToken = encryptIfNeeded(update.botToken);
+    if (update.$set?.botToken) update.$set.botToken = encryptIfNeeded(update.$set.botToken);
+  }
+  next();
+});
 
 module.exports = mongoose.model('TelegramAccount', telegramAccountSchema);

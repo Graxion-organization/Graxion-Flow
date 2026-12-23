@@ -1,11 +1,11 @@
 const { S3Client, PutObjectCommand } = require('@aws-sdk/client-s3');
-const { exec } = require('child_process');
+const { execFile } = require('child_process');
 const fs = require('fs');
 const path = require('path');
 const util = require('util');
 const cron = require('node-cron');
 const logger = require('../utils/logger');
-const execAsync = util.promisify(exec);
+const execFileAsync = util.promisify(execFile);
 
 // Configure S3
 const s3Client = process.env.AWS_REGION ? new S3Client({
@@ -37,8 +37,12 @@ const runBackup = async () => {
   try {
     logger.info(`[BACKUP] Starting MongoDB dump to ${backupPath}...`);
     
-    // Run mongodump
-    await execAsync(`mongodump --uri="${process.env.MONGODB_URI}" --archive="${backupPath}" --gzip`);
+    // Run mongodump without shell interpolation
+    await execFileAsync('mongodump', [
+      `--uri=${process.env.MONGODB_URI}`,
+      `--archive=${backupPath}`,
+      '--gzip',
+    ]);
     logger.info('[BACKUP] Dump completed. Uploading to S3...');
 
     // Upload to S3

@@ -14,6 +14,7 @@ const User = require('../models/User');
 const crypto = require('crypto');
 const logger = require('../utils/logger');
 const { emitToUser } = require('../utils/socket');
+const { safeDecrypt } = require('../utils/encryption');
 
 const MAX_GBP_TEXT = 1500;
 
@@ -274,7 +275,7 @@ class SocialPostOrchestratorService {
           modelId: targetModelId,
           platform: 'facebook',
           name: p.name,
-          accessToken: acc.pageAccessToken,
+          accessToken: safeDecrypt(acc.pageAccessToken),
           pageId: acc.pageId,
           status: acc.status === 'error' || acc.status === 'disconnected' ? 'error' : 'connected',
           reconnectPath: '/facebook',
@@ -319,7 +320,7 @@ class SocialPostOrchestratorService {
           modelId: targetModelId,
           platform: 'telegram',
           name: p.name || acc.botName || acc.botUsername,
-          botToken: acc.botToken,
+          botToken: safeDecrypt(acc.botToken),
           status: acc.status === 'error' || acc.status === 'disconnected' ? 'error' : 'connected',
           defaultChatId: acc.defaultChatId || '',
           reconnectPath: '/telegram',

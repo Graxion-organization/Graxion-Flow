@@ -1,10 +1,11 @@
 const axios = require('axios');
 const logger = require('../utils/logger');
 const { getMetaApiVersion } = require('../utils/metaApi');
+const { safeDecrypt } = require('../utils/encryption');
 
 class FacebookService {
   constructor(pageAccessToken, pageId) {
-    this.accessToken = pageAccessToken;
+    this.accessToken = safeDecrypt(pageAccessToken);
     this.pageId = pageId;
     this.apiVersion = getMetaApiVersion();
     this.baseUrl = `https://graph.facebook.com/${this.apiVersion}`;

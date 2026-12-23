@@ -1,5 +1,6 @@
 const express = require('express');
 const Course = require('../models/Course');
+const { protect, restrictTo } = require('../middleware/auth');
 const router = express.Router();
 
 // @desc    Get all courses
@@ -17,7 +18,7 @@ router.get('/', async (req, res) => {
 // @desc    Create a course
 // @route   POST /api/courses
 // @access  Private/Admin
-router.post('/', async (req, res) => {
+router.post('/', protect, restrictTo('admin', 'superadmin'), async (req, res) => {
   try {
     const { title, description, instructorName, price, syllabus } = req.body;
     const course = new Course({

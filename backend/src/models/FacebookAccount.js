@@ -1,4 +1,5 @@
 const mongoose = require('mongoose');
+const { encryptIfNeeded } = require('../utils/encryption');
 
 const facebookAccountSchema = new mongoose.Schema({
   user: {
@@ -51,5 +52,23 @@ const facebookAccountSchema = new mongoose.Schema({
 facebookAccountSchema.index({ user: 1 });
 facebookAccountSchema.index({ organization: 1 });
 facebookAccountSchema.index({ pageId: 1 }, { unique: true });
+
+facebookAccountSchema.pre('save', function (next) {
+  if (this.isModified('pageAccessToken') && this.pageAccessToken) {
+    this.pageAccessToken = encryptIfNeeded(this.pageAccessToken);
+  }
+  next();
+});
+
+facebookAccountSchema.pre('findOneAndUpdate', function (next) {
+  const update = this.getUpdate();
+  if (update) {
+    if (update.pageAccessToken) update.pageAccessToken = encryptIfNeeded(update.pageAccessToken);
+    if (update.$set?.pageAccessToken) {
+      update.$set.pageAccessToken = encryptIfNeeded(update.$set.pageAccessToken);
+    }
+  }
+  next();
+});
 
 module.exports = mongoose.model('FacebookAccount', facebookAccountSchema);

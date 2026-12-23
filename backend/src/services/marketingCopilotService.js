@@ -2,7 +2,7 @@ const { GoogleGenAI } = require('@google/genai');
 const OpenAI = require('openai');
 const Anthropic = require('@anthropic-ai/sdk');
 const axios = require('axios');
-const { exec } = require('child_process');
+const { execFile } = require('child_process');
 const path = require('path');
 const fs = require('fs');
 const CloudinaryService = require('./cloudinaryService');
@@ -248,10 +248,32 @@ Strategy:
     const tempVidPath = path.join(tempDir, `vid_${Date.now()}.mp4`);
 
     try {
-      logger.info(`[MarketingCopilot] Downloading AI image to convert to video: ${imageUrl}`);
+      let parsedUrl;
+      try {
+        parsedUrl = new URL(String(imageUrl || ''));
+      } catch {
+        throw new AppError('Invalid image URL for video conversion.', 400);
+      }
+      const host = parsedUrl.hostname.toLowerCase();
+      const isPrivateOrLocal =
+        host === 'localhost' ||
+        host === '127.0.0.1' ||
+        host === '::1' ||
+        host === '0.0.0.0' ||
+        host === '169.254.169.254' ||
+        /^10\./.test(host) ||
+        /^192\.168\./.test(host) ||
+        /^172\.(1[6-9]|2\d|3[01])\./.test(host);
+      if (!['http:', 'https:'].includes(parsedUrl.protocol) || isPrivateOrLocal) {
+        throw new AppError('Disallowed image URL host or protocol.', 400);
+      }
+
+      logger.info(`[MarketingCopilot] Downloading AI image to convert to video: ${parsedUrl.origin}${parsedUrl.pathname}`);
       const imageResponse = await axios({
-        url: imageUrl,
-        responseType: 'stream'
+        url: parsedUrl.toString(),
+        responseType: 'stream',
+        timeout: 15000,
+        maxContentLength: 15 * 1024 * 1024,
       });
 
       await new Promise((resolve, reject) => {
@@ -262,18 +284,30 @@ Strategy:
 
       // 5 second visual zoom / loop video from single image
       // Scale to 540x960 (9:16 portrait) optimized for low memory usage (prevents 512MB OOM)
-      const ffmpegCmd = `ffmpeg -y -loop 1 -i "${tempImgPath}" -c:v libx264 -preset ultrafast -t 5 -pix_fmt yuv420p -vf "scale=540:960:force_original_aspect_ratio=increase,crop=540:960" "${tempVidPath}"`;
-      
       logger.info(`[MarketingCopilot] Compiling video with FFmpeg...`);
       await new Promise((resolve, reject) => {
-        exec(ffmpegCmd, (error, stdout, stderr) => {
-          if (error) {
-            logger.error('[MarketingCopilot] FFmpeg error:', stderr || error.message);
-            reject(error);
-          } else {
-            resolve();
+        execFile(
+          'ffmpeg',
+          [
+            '-y',
+            '-loop', '1',
+            '-i', tempImgPath,
+            '-c:v', 'libx264',
+            '-preset', 'ultrafast',
+            '-t', '5',
+            '-pix_fmt', 'yuv420p',
+            '-vf', 'scale=540:960:force_original_aspect_ratio=increase,crop=540:960',
+            tempVidPath,
+          ],
+          (error, stdout, stderr) => {
+            if (error) {
+              logger.error('[MarketingCopilot] FFmpeg error:', stderr || error.message);
+              reject(error);
+            } else {
+              resolve();
+            }
           }
-        });
+        );
       });
 
       logger.info(`[MarketingCopilot] Uploading video to Cloudinary...`);

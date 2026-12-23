@@ -434,13 +434,14 @@ export default function YouTubeTool() {
                               </div>
                               <div 
                                 onClick={() => setSelectedComment({id: parentCommentId, username: username})}
-                                className={`px-4 py-2.5 rounded-2xl rounded-tl-sm text-sm cursor-pointer transition-colors shadow-sm ${
+                                className={`px-4 py-2.5 rounded-2xl rounded-tl-sm text-sm cursor-pointer transition-colors shadow-sm whitespace-pre-wrap break-words ${
                                   selectedComment?.id === parentCommentId
                                     ? 'bg-blue-100 text-blue-900 border border-blue-200 dark:bg-blue-900/40 dark:text-blue-100 dark:border-blue-800' 
                                     : 'bg-slate-100 text-slate-800 dark:bg-white/5 dark:text-gray-200'
                                 }`}
-                                dangerouslySetInnerHTML={{ __html: text }}
-                              />
+                              >
+                                {text}
+                              </div>
                             </div>
                           </div>
 
@@ -460,7 +461,9 @@ export default function YouTubeTool() {
                                     <span className="text-[9px] text-slate-400">{new Date(rTs).toLocaleTimeString()}</span>
                                     <span className="font-bold text-xs text-red-500">{rUser}</span>
                                   </div>
-                                  <div className="px-4 py-2.5 rounded-2xl rounded-tr-sm text-sm bg-red-500 text-white shadow-sm" dangerouslySetInnerHTML={{ __html: rText }} />
+                                  <div className="px-4 py-2.5 rounded-2xl rounded-tr-sm text-sm bg-red-500 text-white shadow-sm whitespace-pre-wrap break-words">
+                                    {rText}
+                                  </div>
                                 </div>
                                 <div className="w-8 h-8 rounded-full bg-red-500 flex items-center justify-center shrink-0">
                                   <Youtube className="w-4 h-4 text-white" />

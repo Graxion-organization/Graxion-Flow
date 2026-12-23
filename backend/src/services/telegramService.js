@@ -1,10 +1,11 @@
 const axios = require('axios');
 const logger = require('../utils/logger');
+const { safeDecrypt } = require('../utils/encryption');
 
 class TelegramService {
   constructor(botToken) {
-    this.botToken = botToken;
-    this.apiUrl = `https://api.telegram.org/bot${botToken}`;
+    this.botToken = String(safeDecrypt(botToken) || '').trim();
+    this.apiUrl = `https://api.telegram.org/bot${this.botToken}`;
   }
 
   async sendAction(chatId, action = 'typing') {

@@ -3,6 +3,7 @@ const AppError = require('../utils/AppError');
 const logger = require('../utils/logger');
 const axios = require('axios');
 const { getMetaApiVersion } = require('../utils/metaApi');
+const { safeDecrypt } = require('../utils/encryption');
 
 exports.autoConnect = async (req, res, next) => {
   try {
@@ -157,7 +158,7 @@ exports.updateBotSettings = async (req, res, next) => {
         await axios.post(`https://graph.facebook.com/${apiVersion}/${account.pageId}/subscribed_apps`, null, {
           params: {
             subscribed_fields: 'messages,messaging_postbacks,feed',
-            access_token: account.pageAccessToken
+            access_token: safeDecrypt(account.pageAccessToken)
           }
         });
         logger.info(`Force-refreshed webhook subscription for FB page ${account.pageId}`);

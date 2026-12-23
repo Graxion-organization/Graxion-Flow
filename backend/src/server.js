@@ -96,9 +96,9 @@ app.use(cors({
     // allow requests with no origin (like mobile apps, curl requests)
     if (!origin) return callback(null, true);
     
-    // If ALLOWED_ORIGINS has '*', allow all origins
-    if (allowedOrigins.includes('*')) {
-      return callback(null, true);
+    // Never permit wildcard origins when credentials (cookies/auth headers) are enabled
+    if (origin === '*') {
+      return callback(new Error('Wildcard CORS origin is not permitted'), false);
     }
     
     // Strictly parse origin to prevent substring bypasses like evil-localhost.com
@@ -325,12 +325,12 @@ app.use('/api/batches', batchRoutes);
 app.use('/api/deals', dealsRoutes);
 app.use('/api/integrations', require('./routes/integrations'));
 
-app.use('/api/webhooks/telegram', telegramWebhookRoutes);
+app.use('/api/webhooks/telegram', webhookIpLimiter, telegramWebhookRoutes);
 
 // Ecommerce Webhooks (public for external services)
-app.use('/api/webhooks/ecommerce', ecommerceRoutes);
+app.use('/api/webhooks/ecommerce', webhookIpLimiter, ecommerceRoutes);
 
-app.use('/api/webhooks/linkedin', linkedinWebhookRoutes);
+app.use('/api/webhooks/linkedin', webhookIpLimiter, linkedinWebhookRoutes);
 
 // ─── Dedicated Developer Management API (S2S v1) ──────────
 const developerV1Routes = require('./developer/routes/v1');

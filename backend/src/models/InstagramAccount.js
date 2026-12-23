@@ -1,4 +1,5 @@
 const mongoose = require('mongoose');
+const { encryptIfNeeded } = require('../utils/encryption');
 
 const instagramAccountSchema = new mongoose.Schema({
   user: {
@@ -93,5 +94,32 @@ instagramAccountSchema.index({ organization: 1 });
 instagramAccountSchema.index({ igAccountId: 1 }, { unique: true });
 instagramAccountSchema.index({ instagramAppScopedId: 1 }, { sparse: true });
 instagramAccountSchema.index({ instagramUserId: 1 }, { sparse: true });
+
+instagramAccountSchema.pre('save', function (next) {
+  if (this.isModified('pageAccessToken') && this.pageAccessToken) {
+    this.pageAccessToken = encryptIfNeeded(this.pageAccessToken);
+  }
+  if (this.isModified('instagramAccessToken') && this.instagramAccessToken) {
+    this.instagramAccessToken = encryptIfNeeded(this.instagramAccessToken);
+  }
+  next();
+});
+
+instagramAccountSchema.pre('findOneAndUpdate', function (next) {
+  const update = this.getUpdate();
+  if (update) {
+    if (update.pageAccessToken) update.pageAccessToken = encryptIfNeeded(update.pageAccessToken);
+    if (update.instagramAccessToken) {
+      update.instagramAccessToken = encryptIfNeeded(update.instagramAccessToken);
+    }
+    if (update.$set?.pageAccessToken) {
+      update.$set.pageAccessToken = encryptIfNeeded(update.$set.pageAccessToken);
+    }
+    if (update.$set?.instagramAccessToken) {
+      update.$set.instagramAccessToken = encryptIfNeeded(update.$set.instagramAccessToken);
+    }
+  }
+  next();
+});
 
 module.exports = mongoose.model('InstagramAccount', instagramAccountSchema);

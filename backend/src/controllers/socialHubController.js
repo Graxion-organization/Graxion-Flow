@@ -15,6 +15,7 @@ const GeminiImageService = require('../services/geminiImageService');
 const AICaptionService = require('../services/aiCaptionService');
 const logger = require('../utils/logger');
 const creditHelper = require('../utils/creditHelper');
+const { safeDecrypt } = require('../utils/encryption');
 const normalizePostType = (type = 'post') => {
   const value = String(type || 'post').trim().toLowerCase();
   if (value === 'carosul') return 'carousel';
@@ -426,7 +427,7 @@ exports.updateProfile = async (req, res, next) => {
             id: p.id,
             platform: 'facebook',
             name: p.name,
-            accessToken: acc.pageAccessToken,
+            accessToken: safeDecrypt(acc.pageAccessToken),
             pageId: acc.pageId,
           });
         }
@@ -530,7 +531,7 @@ exports.getFeed = async (req, res, next) => {
         platformConfigs.push({
           id: `fb_native_${acc._id}`,
           platform: 'facebook',
-          accessToken: acc.pageAccessToken,
+          accessToken: safeDecrypt(acc.pageAccessToken),
           pageId: acc.pageId
         });
       }
@@ -617,7 +618,7 @@ exports.deletePost = async (req, res, next) => {
       await SocialMediaHubService.deletePost({
         platform,
         postId,
-        accessToken: acc.pageAccessToken,
+        accessToken: safeDecrypt(acc.pageAccessToken),
         pageId: acc.pageId
       });
       return res.status(200).json({ status: 'success' });
@@ -800,7 +801,7 @@ exports.getInsights = async (req, res, next) => {
       }
       
       if (!acc || !acc.pageAccessToken) throw new Error('Account or Access Token not found');
-      accessToken = acc.pageAccessToken;
+      accessToken = safeDecrypt(acc.pageAccessToken);
       pageId = acc.pageId;
       
       const fbService = new (require('../services/facebookService'))(accessToken, pageId);

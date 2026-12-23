@@ -1,5 +1,6 @@
 const axios = require('axios');
 const logger = require('../../../utils/logger');
+const { safeDecrypt } = require('../../../utils/encryption');
 
 const TRANSIENT_CODES = new Set([
   'ECONNRESET',
@@ -96,7 +97,7 @@ function getRetryDelayMs(err, attempt) {
  */
 class FormBotTelegramClient {
   constructor(botToken) {
-    this.botToken = String(botToken || '').trim();
+    this.botToken = String(safeDecrypt(botToken) || '').trim();
     this.apiUrl = `https://api.telegram.org/bot${this.botToken}`;
   }
 

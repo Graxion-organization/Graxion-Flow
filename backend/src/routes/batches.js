@@ -1,5 +1,6 @@
 const express = require('express');
 const Batch = require('../models/Batch');
+const { protect, restrictTo } = require('../middleware/auth');
 const router = express.Router();
 
 // @desc    Get all batches
@@ -17,7 +18,7 @@ router.get('/', async (req, res) => {
 // @desc    Create a batch
 // @route   POST /api/batches
 // @access  Private/Admin
-router.post('/', async (req, res) => {
+router.post('/', protect, restrictTo('admin', 'superadmin'), async (req, res) => {
   try {
     const { courseId, name, schedule, aiInstructions } = req.body;
     const batch = new Batch({

@@ -415,13 +415,14 @@ export default function LinkedInTool() {
                               </div>
                               <div 
                                 onClick={() => setSelectedComment({id: comment.id, username: username})}
-                                className={`px-4 py-2.5 rounded-2xl rounded-tl-sm text-sm cursor-pointer transition-colors shadow-sm ${
+                                className={`px-4 py-2.5 rounded-2xl rounded-tl-sm text-sm cursor-pointer transition-colors shadow-sm whitespace-pre-wrap break-words ${
                                   selectedComment?.id === comment.id 
                                     ? 'bg-blue-100 text-blue-900 border border-blue-200 dark:bg-blue-900/40 dark:text-blue-100 dark:border-blue-800' 
                                     : 'bg-slate-100 text-slate-800 dark:bg-white/5 dark:text-gray-200'
                                 }`}
-                                dangerouslySetInnerHTML={{ __html: text }}
-                              />
+                              >
+                                {text}
+                              </div>
                             </div>
                           </div>
 
@@ -437,7 +438,9 @@ export default function LinkedInTool() {
                                     <span className="text-[9px] text-slate-400">{new Date(rTs).toLocaleTimeString()}</span>
                                     <span className="font-bold text-xs text-blue-600">{rUser.substring(0, 15)}...</span>
                                   </div>
-                                  <div className="px-4 py-2.5 rounded-2xl rounded-tr-sm text-sm bg-blue-600 text-white shadow-sm" dangerouslySetInnerHTML={{ __html: rText }} />
+                                  <div className="px-4 py-2.5 rounded-2xl rounded-tr-sm text-sm bg-blue-600 text-white shadow-sm whitespace-pre-wrap break-words">
+                                    {rText}
+                                  </div>
                                 </div>
                                 <div className="w-8 h-8 rounded-full bg-blue-600 flex items-center justify-center shrink-0">
                                   <Linkedin className="w-4 h-4 text-white" />
