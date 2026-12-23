@@ -17,7 +17,10 @@ import {
   ListChecks,
   X,
   AlertTriangle,
-  Zap
+  Zap,
+  Copy,
+  Sparkles,
+  Check
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { api } from '../../services/api';
@@ -93,6 +96,7 @@ export default function CommentDmTracker({
   selectedAccount,
   mediaItems = [],
   onConfigurePost,
+  onConfigureDefaultRule,
   onAutomationsChanged,
   refreshNonce = 0,
 }) {
@@ -114,6 +118,12 @@ export default function CommentDmTracker({
   const [confirmDeleteId, setConfirmDeleteId] = useState(null);
   const [retryingLogId, setRetryingLogId] = useState(null);
   const [pickerMediaId, setPickerMediaId] = useState('');
+  const [applySourceAuto, setApplySourceAuto] = useState(null);
+  const [applySelectedIds, setApplySelectedIds] = useState([]);
+  const [applySearch, setApplySearch] = useState('');
+  const [applyReelsOnly, setApplyReelsOnly] = useState(true);
+  const [applyOverwrite, setApplyOverwrite] = useState(false);
+  const [applyingBulk, setApplyingBulk] = useState(false);
 
   const accountId = selectedAccount?._id || '';
   const accountIdRef = useRef(accountId);
@@ -139,9 +149,21 @@ export default function CommentDmTracker({
     return map;
   }, [safeMediaItems]);
 
-  const configuredMediaIds = useMemo(
-    () => new Set(automations.filter((a) => a?.mediaId !== undefined && a?.mediaId !== null).map((a) => String(a.mediaId))),
+  const FUTURE_REELS_MEDIA_ID = '__future_reels__';
+
+  const defaultFutureRule = useMemo(
+    () => automations.find((a) => a?.scope === 'future_reels' || String(a?.mediaId) === FUTURE_REELS_MEDIA_ID) || null,
     [automations]
+  );
+
+  const postAutomations = useMemo(
+    () => automations.filter((a) => a?.scope !== 'future_reels' && String(a?.mediaId) !== FUTURE_REELS_MEDIA_ID),
+    [automations]
+  );
+
+  const configuredMediaIds = useMemo(
+    () => new Set(postAutomations.filter((a) => a?.mediaId !== undefined && a?.mediaId !== null).map((a) => String(a.mediaId))),
+    [postAutomations]
   );
 
   const unconfiguredMedia = useMemo(
@@ -322,6 +344,11 @@ export default function CommentDmTracker({
   };
 
   const handleEditAutomation = (auto) => {
+    const isFutureDefault = auto.scope === 'future_reels' || String(auto.mediaId) === FUTURE_REELS_MEDIA_ID;
+    if (isFutureDefault && onConfigureDefaultRule) {
+      onConfigureDefaultRule(auto);
+      return;
+    }
     const matchedMedia = mediaMap.get(String(auto.mediaId));
     const mediaPayload = matchedMedia || {
       id: auto.mediaId,
@@ -332,8 +359,74 @@ export default function CommentDmTracker({
     if (onConfigurePost) onConfigurePost(mediaPayload);
   };
 
-  const activePostsCount = automations.filter((a) => a.isActive).length;
-  const pausedPostsCount = automations.length - activePostsCount;
+  const openApplyModal = (auto) => {
+    setApplySourceAuto(auto);
+    setApplySelectedIds([]);
+    setApplySearch('');
+    setApplyReelsOnly(true);
+    setApplyOverwrite(false);
+  };
+
+  const applyCandidates = useMemo(() => {
+    if (!applySourceAuto) return [];
+    const q = applySearch.trim().toLowerCase();
+    return safeMediaItems.filter((m) => {
+      if (!m?.id) return false;
+      if (String(m.id) === String(applySourceAuto.mediaId)) return false;
+      const productType = String(m.media_product_type || '').toUpperCase();
+      const mediaType = String(m.media_type || '').toUpperCase();
+      if (applyReelsOnly && !(productType === 'REELS' || mediaType === 'VIDEO')) return false;
+      if (q) {
+        const cap = String(m.caption || '').toLowerCase();
+        if (!cap.includes(q) && !String(m.id).toLowerCase().includes(q)) return false;
+      }
+      return true;
+    });
+  }, [applySourceAuto, safeMediaItems, applySearch, applyReelsOnly]);
+
+  const toggleApplyMediaId = (mediaId) => {
+    const key = String(mediaId);
+    setApplySelectedIds((prev) =>
+      prev.includes(key) ? prev.filter((id) => id !== key) : [...prev, key]
+    );
+  };
+
+  const handleConfirmApplyToReels = async () => {
+    if (!applySourceAuto || applySelectedIds.length === 0) return;
+    setApplyingBulk(true);
+    try {
+      const selectedMediaPayload = applySelectedIds
+        .map((id) => mediaMap.get(String(id)))
+        .filter(Boolean)
+        .map((m) => ({
+          id: m.id,
+          caption: m.caption || '',
+          thumbnail_url: m.thumbnail_url || m.media_url || '',
+          media_type: m.media_product_type || m.media_type || 'POST',
+        }));
+
+      const res = await api.post(`/post-automations/${applySourceAuto._id}/apply-to-media`, {
+        mediaItems: selectedMediaPayload,
+        overwriteExisting: applyOverwrite,
+      });
+      const statsRes = res.data?.data || {};
+      const parts = [];
+      if (statsRes.appliedCount > 0) parts.push(`${statsRes.appliedCount} applied`);
+      if (statsRes.updatedCount > 0) parts.push(`${statsRes.updatedCount} updated`);
+      if (statsRes.skippedCount > 0) parts.push(`${statsRes.skippedCount} skipped`);
+      toast.success(parts.length > 0 ? `Rule copied (${parts.join(', ')})` : 'No changes made');
+      setApplySourceAuto(null);
+      setApplySelectedIds([]);
+      fetchAutomations(true);
+    } catch (err) {
+      toast.error(err.response?.data?.message || 'Failed to apply rule to selected reels');
+    } finally {
+      setApplyingBulk(false);
+    }
+  };
+
+  const activePostsCount = postAutomations.filter((a) => a.isActive).length;
+  const pausedPostsCount = postAutomations.length - activePostsCount;
 
   const selectedFilterPost = useMemo(() => {
     if (!selectedMediaFilter) return null;
@@ -356,7 +449,7 @@ export default function CommentDmTracker({
             </span>
             <ListChecks className="w-4 h-4 text-indigo-500" />
           </div>
-          <div className="text-2xl font-black text-slate-900 dark:text-white">{automations.length}</div>
+          <div className="text-2xl font-black text-slate-900 dark:text-white">{postAutomations.length}</div>
           <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-1 font-medium">
             <span className="text-emerald-600 dark:text-emerald-400 font-bold">{activePostsCount} Active</span>
             {' · '}
@@ -418,7 +511,21 @@ export default function CommentDmTracker({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            {automations.length > 0 && (
+            {onConfigureDefaultRule && (
+              <button
+                onClick={() => onConfigureDefaultRule(defaultFutureRule)}
+                className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold transition-all shadow-sm border ${
+                  defaultFutureRule?.isActive
+                    ? 'bg-orange-50 text-[#FF6A00] border-orange-200 hover:bg-orange-100 dark:bg-orange-500/15 dark:border-orange-500/30 dark:hover:bg-orange-500/25'
+                    : 'bg-[#FF6A00] hover:bg-[#FF6A00]/90 text-white border-transparent'
+                }`}
+              >
+                <Sparkles className="w-3.5 h-3.5" />
+                {defaultFutureRule ? 'Edit Next Reels Rule' : 'Set Next Reels Auto-DM'}
+              </button>
+            )}
+
+            {postAutomations.length > 0 && (
               <button
                 onClick={handleStartAllAndSync}
                 disabled={startingAll}
@@ -500,25 +607,36 @@ export default function CommentDmTracker({
         ) : (
           <div className="divide-y divide-slate-100 dark:divide-white/5">
             {automations.map((auto) => {
-              const liveMedia = mediaMap.get(String(auto.mediaId));
-              const thumb = liveMedia?.thumbnail_url || liveMedia?.media_url || auto.mediaThumbnail || '';
-              const caption = liveMedia?.caption || auto.mediaCaption || `Post ID: ${auto.mediaId}`;
-              const mediaType = liveMedia?.media_type || auto.mediaType || 'POST';
-              const isSelectedFilter = String(selectedMediaFilter) === String(auto.mediaId);
+              const isFutureDefault = auto.scope === 'future_reels' || String(auto.mediaId) === FUTURE_REELS_MEDIA_ID;
+              const liveMedia = isFutureDefault ? null : mediaMap.get(String(auto.mediaId));
+              const thumb = isFutureDefault ? '' : (liveMedia?.thumbnail_url || liveMedia?.media_url || auto.mediaThumbnail || '');
+              const caption = isFutureDefault
+                ? (auto.ruleName || 'Auto-Apply to Next Reels')
+                : (auto.ruleName || liveMedia?.caption || auto.mediaCaption || `Post ID: ${auto.mediaId}`);
+              const mediaType = isFutureDefault
+                ? (auto.applyToMediaTypes === 'ALL' ? 'ALL' : 'REELS')
+                : (liveMedia?.media_type || auto.mediaType || 'POST');
+              const isSelectedFilter = !isFutureDefault && String(selectedMediaFilter) === String(auto.mediaId);
               const stats = auto.stats || { total: 0, success: 0, failed: 0, notStarted: 0 };
 
               return (
                 <div
                   key={auto._id}
                   className={`p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4 transition-colors ${
-                    isSelectedFilter
+                    isFutureDefault
+                      ? 'bg-orange-50/40 dark:bg-orange-500/[0.06] border-l-4 border-[#FF6A00]'
+                      : isSelectedFilter
                       ? 'bg-indigo-50/60 dark:bg-indigo-500/10'
                       : 'hover:bg-slate-50/80 dark:hover:bg-white/[0.02]'
                   }`}
                 >
                   {/* Left: Post preview & rule */}
                   <div className="flex items-start gap-3 min-w-0 flex-1">
-                    {thumb ? (
+                    {isFutureDefault ? (
+                      <div className="w-14 h-14 rounded-xl bg-gradient-to-tr from-[#FF6A00] to-pink-500 flex items-center justify-center shrink-0 text-white shadow-sm">
+                        <Sparkles className="w-6 h-6" />
+                      </div>
+                    ) : thumb ? (
                       <img
                         src={thumb}
                         alt="Post"
@@ -532,6 +650,24 @@ export default function CommentDmTracker({
 
                     <div className="min-w-0 flex-1">
                       <div className="flex flex-wrap items-center gap-2 mb-1">
+                        {isFutureDefault && (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-orange-100 text-[#FF6A00] border border-orange-200 dark:bg-orange-500/20 dark:border-orange-500/30">
+                            Default · {auto.applyToMediaTypes === 'ALL' ? 'All New Posts' : 'Next Reels Only'}
+                          </span>
+                        )}
+
+                        {!isFutureDefault && auto.sourceTemplateId && (
+                          <span
+                            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold border ${
+                              auto.isCustomized
+                                ? 'bg-purple-50 text-purple-700 border-purple-200 dark:bg-purple-500/15 dark:text-purple-300 dark:border-purple-500/30'
+                                : 'bg-indigo-50 text-indigo-700 border-indigo-200 dark:bg-indigo-500/15 dark:text-indigo-300 dark:border-indigo-500/30'
+                            }`}
+                          >
+                            {auto.isCustomized ? 'Custom Override' : 'Linked Rule'}
+                          </span>
+                        )}
+
                         {auto.isActive ? (
                           <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 dark:bg-emerald-500/15 dark:text-emerald-300 dark:border-emerald-500/30">
                             <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
@@ -567,18 +703,31 @@ export default function CommentDmTracker({
                     </div>
                   </div>
 
-                  {/* Middle: Per-post stats */}
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <span className="px-2.5 py-1 rounded-lg text-xs font-bold bg-emerald-50 text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-300">
-                      Success: {stats.success}
-                    </span>
-                    <span className="px-2.5 py-1 rounded-lg text-xs font-bold bg-rose-50 text-rose-700 dark:bg-rose-500/10 dark:text-rose-300">
-                      Failed: {stats.failed}
-                    </span>
-                    <span className="px-2.5 py-1 rounded-lg text-xs font-bold bg-amber-50 text-amber-700 dark:bg-amber-500/10 dark:text-amber-300">
-                      Not Started: {stats.notStarted}
-                    </span>
-                  </div>
+                  {/* Middle: Per-post stats or template linked stats */}
+                  {isFutureDefault ? (
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="px-2.5 py-1 rounded-lg text-xs font-bold bg-indigo-50 text-indigo-700 dark:bg-indigo-500/10 dark:text-indigo-300">
+                        Linked: {auto.linkedCount || 0}
+                      </span>
+                      {(auto.customizedCount || 0) > 0 && (
+                        <span className="px-2.5 py-1 rounded-lg text-xs font-bold bg-purple-50 text-purple-700 dark:bg-purple-500/10 dark:text-purple-300">
+                          Custom: {auto.customizedCount}
+                        </span>
+                      )}
+                    </div>
+                  ) : (
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="px-2.5 py-1 rounded-lg text-xs font-bold bg-emerald-50 text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-300">
+                        Success: {stats.success}
+                      </span>
+                      <span className="px-2.5 py-1 rounded-lg text-xs font-bold bg-rose-50 text-rose-700 dark:bg-rose-500/10 dark:text-rose-300">
+                        Failed: {stats.failed}
+                      </span>
+                      <span className="px-2.5 py-1 rounded-lg text-xs font-bold bg-amber-50 text-amber-700 dark:bg-amber-500/10 dark:text-amber-300">
+                        Not Started: {stats.notStarted}
+                      </span>
+                    </div>
+                  )}
 
                   {/* Right: Actions */}
                   <div className="flex items-center gap-1.5 shrink-0 flex-wrap">
@@ -602,22 +751,33 @@ export default function CommentDmTracker({
                     </button>
 
                     <button
-                      onClick={() => setSelectedMediaFilter(isSelectedFilter ? '' : auto.mediaId)}
-                      className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-xs font-bold transition-colors ${
-                        isSelectedFilter
-                          ? 'bg-indigo-600 text-white'
-                          : 'bg-slate-100 hover:bg-slate-200 text-slate-700 dark:bg-white/5 dark:hover:bg-white/10 dark:text-slate-200'
-                      }`}
-                      title="Filter delivery logs for this post"
+                      onClick={() => openApplyModal(auto)}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-xs font-bold bg-slate-100 hover:bg-slate-200 text-slate-700 dark:bg-white/5 dark:hover:bg-white/10 dark:text-slate-200 transition-colors"
+                      title="Copy/apply this automation to other reels or posts"
                     >
-                      <Filter className="w-3.5 h-3.5" />
-                      Logs
+                      <Copy className="w-3.5 h-3.5" />
+                      Apply
                     </button>
+
+                    {!isFutureDefault && (
+                      <button
+                        onClick={() => setSelectedMediaFilter(isSelectedFilter ? '' : auto.mediaId)}
+                        className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-xs font-bold transition-colors ${
+                          isSelectedFilter
+                            ? 'bg-indigo-600 text-white'
+                            : 'bg-slate-100 hover:bg-slate-200 text-slate-700 dark:bg-white/5 dark:hover:bg-white/10 dark:text-slate-200'
+                        }`}
+                        title="Filter delivery logs for this post"
+                      >
+                        <Filter className="w-3.5 h-3.5" />
+                        Logs
+                      </button>
+                    )}
 
                     <button
                       onClick={() => handleEditAutomation(auto)}
                       className="p-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-600 dark:bg-white/5 dark:hover:bg-white/10 dark:text-slate-300 transition-colors"
-                      title="Edit Comment-to-DM Flow"
+                      title={isFutureDefault ? 'Edit Next Reels Default Rule' : 'Edit Comment-to-DM Flow (customize this post)'}
                     >
                       <Pencil className="w-3.5 h-3.5" />
                     </button>
@@ -924,6 +1084,182 @@ export default function CommentDmTracker({
           </>
         )}
       </div>
+
+      {/* APPLY TO OTHER REELS / POSTS MODAL */}
+      {applySourceAuto && (
+        <div
+          className="fixed inset-0 z-[180] flex items-center justify-center bg-black/60 backdrop-blur-sm p-3 sm:p-4"
+          onClick={() => !applyingBulk && setApplySourceAuto(null)}
+        >
+          <div
+            className="bg-white dark:bg-[#111827] rounded-2xl w-full max-w-2xl max-h-[88vh] flex flex-col border border-slate-200 dark:border-slate-800 shadow-2xl overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3 shrink-0">
+              <div className="min-w-0">
+                <h3 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                  <Copy className="w-4 h-4 text-[#FF6A00]" />
+                  Apply Rule to Other Reels / Posts
+                </h3>
+                <p className="text-xs text-slate-500 dark:text-slate-400 truncate mt-0.5">
+                  Source: {applySourceAuto.ruleName || applySourceAuto.mediaCaption || applySourceAuto.dmMessage}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => !applyingBulk && setApplySourceAuto(null)}
+                className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100 dark:hover:bg-white/10"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-4 border-b border-slate-200 dark:border-slate-800 space-y-3 shrink-0 bg-slate-50/70 dark:bg-black/20">
+              <div className="flex flex-col sm:flex-row gap-2">
+                <div className="relative flex-1">
+                  <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    value={applySearch}
+                    onChange={(e) => setApplySearch(e.target.value)}
+                    placeholder="Search caption or post ID..."
+                    className="w-full pl-9 pr-3 py-2 rounded-xl text-xs bg-white dark:bg-[#0b1220] border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white focus:outline-none focus:border-[#FF6A00]"
+                  />
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setApplyReelsOnly((v) => !v)}
+                  className={`px-3 py-2 rounded-xl text-xs font-bold border transition-colors shrink-0 ${
+                    applyReelsOnly
+                      ? 'bg-orange-50 text-[#FF6A00] border-orange-200 dark:bg-orange-500/15 dark:border-orange-500/30'
+                      : 'bg-white text-slate-600 border-slate-200 dark:bg-[#0b1220] dark:text-slate-300 dark:border-slate-700'
+                  }`}
+                >
+                  {applyReelsOnly ? 'Reels Only' : 'All Posts'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const candidateIds = applyCandidates.map((m) => String(m.id));
+                    const allSelected = candidateIds.length > 0 && candidateIds.slice(0, 50).every((id) => applySelectedIds.includes(id));
+                    if (allSelected) {
+                      setApplySelectedIds([]);
+                    } else {
+                      if (candidateIds.length > 50) {
+                        toast('Max 50 reels can be applied in one batch — first 50 selected.');
+                      }
+                      setApplySelectedIds(candidateIds.slice(0, 50));
+                    }
+                  }}
+                  className="px-3 py-2 rounded-xl text-xs font-bold bg-slate-200/70 hover:bg-slate-200 dark:bg-white/10 dark:hover:bg-white/15 text-slate-700 dark:text-slate-200 shrink-0"
+                >
+                  {applyCandidates.length > 0 && applyCandidates.slice(0, 50).every((m) => applySelectedIds.includes(String(m.id)))
+                    ? 'Clear All'
+                    : 'Select All'}
+                </button>
+              </div>
+
+              <label className="flex items-center gap-2 text-xs text-slate-600 dark:text-slate-300 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={applyOverwrite}
+                  onChange={(e) => setApplyOverwrite(e.target.checked)}
+                  className="rounded border-slate-300 text-[#FF6A00] focus:ring-[#FF6A00]"
+                />
+                Overwrite existing rules (Custom Override posts bhi replace hongi; unchecked = safely skip)
+              </label>
+            </div>
+
+            <div className="flex-1 overflow-y-auto custom-scrollbar divide-y divide-slate-100 dark:divide-white/5">
+              {applyCandidates.length === 0 ? (
+                <div className="p-8 text-center text-xs text-slate-500 dark:text-slate-400">
+                  No matching {applyReelsOnly ? 'reels' : 'posts'} found. Try toggling "{applyReelsOnly ? 'Reels Only' : 'All Posts'}".
+                </div>
+              ) : (
+                applyCandidates.map((m) => {
+                  const idStr = String(m.id);
+                  const checked = applySelectedIds.includes(idStr);
+                  const hasRule = configuredMediaIds.has(idStr);
+                  const thumb = m.thumbnail_url || m.media_url || '';
+                  return (
+                    <button
+                      key={idStr}
+                      type="button"
+                      onClick={() => toggleApplyMediaId(idStr)}
+                      className={`w-full p-3.5 flex items-center gap-3 text-left transition-colors ${
+                        checked
+                          ? 'bg-orange-50/70 dark:bg-orange-500/10'
+                          : 'hover:bg-slate-50 dark:hover:bg-white/[0.03]'
+                      }`}
+                    >
+                      <div
+                        className={`w-5 h-5 rounded-md border flex items-center justify-center shrink-0 transition-colors ${
+                          checked
+                            ? 'bg-[#FF6A00] border-[#FF6A00] text-white'
+                            : 'border-slate-300 dark:border-slate-600 bg-white dark:bg-[#0b1220]'
+                        }`}
+                      >
+                        {checked && <Check className="w-3.5 h-3.5" />}
+                      </div>
+                      {thumb ? (
+                        <img
+                          src={thumb}
+                          alt="Reel"
+                          className="w-11 h-11 rounded-lg object-cover shrink-0 bg-slate-200 dark:bg-black/40"
+                        />
+                      ) : (
+                        <div className="w-11 h-11 rounded-lg bg-slate-100 dark:bg-white/5 flex items-center justify-center shrink-0 text-[10px] font-bold text-slate-400">
+                          {m.media_type || 'POST'}
+                        </div>
+                      )}
+                      <div className="flex-1 min-w-0">
+                        <div className="flex items-center gap-2 mb-0.5">
+                          <span className="text-[10px] font-bold uppercase text-pink-500">
+                            {m.media_product_type || m.media_type || 'POST'}
+                          </span>
+                          {hasRule && (
+                            <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-amber-100 text-amber-700 dark:bg-amber-500/20 dark:text-amber-300">
+                              Already has rule
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-xs font-semibold text-slate-800 dark:text-slate-100 line-clamp-1">
+                          {m.caption || `Post ${idStr}`}
+                        </p>
+                      </div>
+                    </button>
+                  );
+                })
+              )}
+            </div>
+
+            <div className="px-5 py-3.5 border-t border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3 bg-white dark:bg-[#111827] shrink-0">
+              <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+                <span className="tabular-nums">{applySelectedIds.length}</span> selected
+              </span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setApplySourceAuto(null)}
+                  disabled={applyingBulk}
+                  className="px-4 py-2 rounded-xl text-xs font-bold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-white/10"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={handleConfirmApplyToReels}
+                  disabled={applyingBulk || applySelectedIds.length === 0}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold bg-[#FF6A00] hover:bg-[#FF6A00]/90 disabled:opacity-40 text-white"
+                >
+                  {applyingBulk ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Copy className="w-3.5 h-3.5" />}
+                  Apply to {applySelectedIds.length || ''} {applySelectedIds.length === 1 ? 'Reel' : 'Reels'}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

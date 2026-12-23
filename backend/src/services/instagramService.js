@@ -913,13 +913,33 @@ class InstagramService {
       const mediaOwner = this.igAccountId || 'me';
       const response = await axios.get(`${this.baseUrl}/${mediaOwner}/media`, {
         params: {
-          fields: 'id,caption,media_type,media_url,permalink,thumbnail_url,timestamp',
+          fields: 'id,caption,media_type,media_product_type,media_url,permalink,thumbnail_url,timestamp',
           access_token: this.accessToken
         }
       });
       return response.data.data;
     } catch (error) {
       this._handleError(error, "API");
+    }
+  }
+
+  /**
+   * Fetch metadata for a single Instagram media item (used for future-reels auto-apply guards).
+   */
+  async getMediaDetails(mediaId) {
+    if (!mediaId) return null;
+    try {
+      const response = await axios.get(`${this.baseUrl}/${mediaId}`, {
+        params: {
+          fields: 'id,caption,media_type,media_product_type,media_url,thumbnail_url,timestamp',
+          access_token: this.accessToken,
+        },
+        timeout: 10000,
+      });
+      return response.data || null;
+    } catch (error) {
+      logger.warn(`[InstagramService] getMediaDetails failed for ${mediaId}: ${error.response?.data?.error?.message || error.message}`);
+      return null;
     }
   }
 

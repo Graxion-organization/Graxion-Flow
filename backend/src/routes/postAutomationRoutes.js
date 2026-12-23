@@ -16,6 +16,7 @@ router.post('/start-all', postAutomationController.startAllAndSync);
 router.get('/logs', postAutomationController.listLogs);
 router.post('/logs/:logId/retry', postAutomationController.retryLog);
 router.patch('/:id/toggle', postAutomationController.toggleAutomation);
+router.post('/:id/apply-to-media', postAutomationController.applyAutomationToMedia);
 router.delete('/:id', postAutomationController.deleteAutomation);
 router.get('/:platform/:accountId/:mediaId', postAutomationController.getAutomation);
 

@@ -26,6 +26,9 @@ const activeCommentLocks = new Set();
 const PROCESSING_LOCK_TTL_MS = 90 * 1000;
 let livePollerTimer = null;
 let isPollCycleRunning = false;
+let lastDefaultDiscoveryAt = 0;
+const FUTURE_REELS_MEDIA_ID = PostAutomation.FUTURE_REELS_MEDIA_ID || '__future_reels__';
+const DEFAULT_DISCOVERY_INTERVAL_MS = 60 * 1000;
 
 /**
  * Returns the initial DM message text WITHOUT merging button responses or links into plain text.
@@ -974,6 +977,198 @@ async function syncAutomationComments(automation, { lookbackHours = 24, retryNot
 }
 
 /**
+ * Checks whether an Instagram media item qualifies for an active "Next Reels" default rule.
+ * Enforces activatedAt timestamp guard so older posts never get accidental auto-DMs.
+ */
+function isMediaEligibleForDefaultRule(defaultRule, mediaDetails) {
+  if (!defaultRule || !defaultRule.isActive) return false;
+  if (defaultRule.scope !== 'future_reels' && defaultRule.mediaId !== FUTURE_REELS_MEDIA_ID) return false;
+
+  const productType = String(mediaDetails?.media_product_type || '').toUpperCase();
+  const mediaType = String(mediaDetails?.media_type || '').toUpperCase();
+
+  // Never auto-attach to ephemeral Stories
+  if (productType === 'STORY') return false;
+
+  if (defaultRule.applyToMediaTypes !== 'ALL') {
+    const isReelOrVideo = productType === 'REELS' || mediaType === 'VIDEO';
+    if (!isReelOrVideo) return false;
+  }
+
+  if (defaultRule.activatedAt) {
+    if (!mediaDetails?.timestamp) return false;
+    const postedMs = new Date(mediaDetails.timestamp).getTime();
+    const activatedMs = new Date(defaultRule.activatedAt).getTime();
+    // 60s cushion for minor clock skew between Instagram API and server clock
+    if (!Number.isFinite(postedMs) || postedMs < activatedMs - 60000) return false;
+  }
+
+  return true;
+}
+
+/**
+ * Returns the exact post-specific rule for mediaId, or auto-attaches the account's active
+ * "Next Reels" default rule if the media qualifies (published after activation).
+ * Priority: Post-specific/custom rule > Future-reels default rule > null.
+ */
+async function resolveOrAttachAutomationForMedia({ igAccount, mediaId, mediaDetails = null, igService = null }) {
+  if (!igAccount || !mediaId) return null;
+  const cleanMediaId = String(mediaId).trim();
+  if (!cleanMediaId || cleanMediaId === FUTURE_REELS_MEDIA_ID) return null;
+
+  const existing = await PostAutomation.findOne({
+    organization: igAccount.organization,
+    platform: 'instagram',
+    accountId: igAccount._id,
+    mediaId: cleanMediaId,
+    scope: { $ne: 'future_reels' },
+  });
+  if (existing) return existing;
+
+  const defaultRule = await PostAutomation.findOne({
+    organization: igAccount.organization,
+    platform: 'instagram',
+    accountId: igAccount._id,
+    scope: 'future_reels',
+    isActive: true,
+  }).lean();
+  if (!defaultRule) return null;
+
+  let resolvedDetails = mediaDetails;
+  if (!resolvedDetails && igService && typeof igService.getMediaDetails === 'function') {
+    resolvedDetails = await igService.getMediaDetails(cleanMediaId);
+  }
+  if (!isMediaEligibleForDefaultRule(defaultRule, resolvedDetails)) {
+    return null;
+  }
+
+  const freshButtons = (Array.isArray(defaultRule.buttons) ? defaultRule.buttons : []).map((b, idx) => ({
+    buttonId: b.buttonId,
+    title: b.title,
+    actionType: b.actionType,
+    responseMessage: b.responseMessage || '',
+    url: b.url || '',
+    urlButtonTitle: b.urlButtonTitle || '',
+    order: idx,
+    clickCount: 0,
+  }));
+
+  const safeThumb = sanitizeHttpUrl(resolvedDetails?.thumbnail_url || resolvedDetails?.media_url || '');
+  const caption = typeof resolvedDetails?.caption === 'string'
+    ? resolvedDetails.caption.trim().slice(0, 300)
+    : '';
+  const mType = String(resolvedDetails?.media_product_type || resolvedDetails?.media_type || 'REELS').slice(0, 40);
+
+  const rawResult = await PostAutomation.findOneAndUpdate(
+    {
+      organization: igAccount.organization,
+      platform: 'instagram',
+      accountId: igAccount._id,
+      mediaId: cleanMediaId,
+    },
+    {
+      $setOnInsert: {
+        organization: igAccount.organization,
+        platform: 'instagram',
+        accountId: igAccount._id,
+        mediaId: cleanMediaId,
+        ruleName: defaultRule.ruleName || '',
+        scope: 'post',
+        sourceTemplateId: defaultRule._id,
+        isCustomized: false,
+        mediaCaption: caption,
+        mediaThumbnail: safeThumb,
+        mediaType: mType,
+        triggerType: defaultRule.triggerType,
+        keywords: Array.isArray(defaultRule.keywords) ? defaultRule.keywords : [],
+        dmMessage: defaultRule.dmMessage,
+        commentReply: defaultRule.commentReply,
+        isActive: true,
+        templateType: defaultRule.templateType || 'auto',
+        buttons: freshButtons,
+        hasButton: Boolean(defaultRule.hasButton),
+        buttonText: defaultRule.buttonText || '',
+        buttonNextMessage: defaultRule.buttonNextMessage || '',
+        buttonNextLink: defaultRule.buttonNextLink || '',
+      },
+    },
+    { upsert: true, new: true, includeResultMetadata: true }
+  );
+
+  const attached = rawResult?.value || rawResult;
+  const wasInserted = rawResult?.lastErrorObject
+    ? rawResult.lastErrorObject.updatedExisting === false
+    : false;
+
+  if (wasInserted && attached?._id && igAccount.user) {
+    try {
+      emitToUser(
+        igAccount.user.toString(),
+        'post_automation_attached',
+        { accountId: igAccount._id.toString(), mediaId: cleanMediaId, automationId: attached._id.toString() },
+        igAccount.organization?.toString()
+      );
+    } catch (emitErr) {
+      logger.debug(`[CommentDmEngine] Attachment socket emit skipped: ${emitErr.message}`);
+    }
+  }
+
+  return attached;
+}
+
+/**
+ * Fallback discovery: periodically checks recent media for accounts that have an active
+ * "Next Reels" default rule, so new reels auto-attach even if a webhook is delayed.
+ */
+async function discoverNewMediaForDefaultRules() {
+  const now = Date.now();
+  if (now - lastDefaultDiscoveryAt < DEFAULT_DISCOVERY_INTERVAL_MS) return;
+  lastDefaultDiscoveryAt = now;
+
+  try {
+    const defaultRules = await PostAutomation.find({
+      platform: 'instagram',
+      scope: 'future_reels',
+      isActive: true,
+    })
+      .sort({ updatedAt: -1 })
+      .limit(20)
+      .lean();
+
+    if (defaultRules.length === 0) return;
+
+    for (const rule of defaultRules) {
+      try {
+        const igAccount = await InstagramAccount.findOne({
+          _id: rule.accountId,
+          organization: rule.organization,
+          isActive: true,
+        }).select('+pageAccessToken +instagramAccessToken');
+        if (!igAccount) continue;
+
+        const igService = InstagramService.fromAccount(igAccount);
+        const recentMedia = await igService.getMedia();
+        const mediaList = Array.isArray(recentMedia) ? recentMedia.slice(0, 15) : [];
+
+        for (const item of mediaList) {
+          if (!item?.id || !isMediaEligibleForDefaultRule(rule, item)) continue;
+          await resolveOrAttachAutomationForMedia({
+            igAccount,
+            mediaId: String(item.id),
+            mediaDetails: item,
+            igService,
+          });
+        }
+      } catch (ruleErr) {
+        logger.debug(`[CommentDmEngine] Default rule discovery skipped for ${rule._id}: ${ruleErr.message}`);
+      }
+    }
+  } catch (err) {
+    logger.debug(`[CommentDmEngine] Default rule discovery cycle failed: ${err.message}`);
+  }
+}
+
+/**
  * Background live poller: checks all active Comment-to-DM posts every 20 seconds so even if Meta
  * delays or drops an Instagram comment webhook, comments still receive DMs + replies immediately.
  */
@@ -982,9 +1177,13 @@ async function pollActiveCommentAutomations() {
   isPollCycleRunning = true;
 
   try {
+    await discoverNewMediaForDefaultRules();
+
     const activeAutomations = await PostAutomation.find({
       platform: 'instagram',
       isActive: true,
+      mediaId: { $ne: FUTURE_REELS_MEDIA_ID },
+      scope: { $ne: 'future_reels' },
     })
       .sort({ updatedAt: -1 })
       .limit(50)
@@ -1033,6 +1232,8 @@ module.exports = {
   recordInstagramAdminEvent,
   processCommentForAutomation,
   syncAutomationComments,
+  isMediaEligibleForDefaultRule,
+  resolveOrAttachAutomationForMedia,
   pollActiveCommentAutomations,
   startCommentDmLiveEngine,
 };

@@ -566,14 +566,15 @@ async function handleInstagramComment(event, igAccount, agent) {
   }
 
   if (mediaId) {
-    const PostAutomation = require('../models/PostAutomation');
-    const { processCommentForAutomation } = require('../services/commentDmEngine');
+    const {
+      resolveOrAttachAutomationForMedia,
+      processCommentForAutomation,
+    } = require('../services/commentDmEngine');
 
-    const postAutomation = await PostAutomation.findOne({
-      organization: igAccount.organization,
-      platform: 'instagram',
-      accountId: igAccount._id,
+    const postAutomation = await resolveOrAttachAutomationForMedia({
+      igAccount,
       mediaId: String(mediaId),
+      igService,
     });
 
     if (postAutomation) {

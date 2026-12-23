@@ -31,6 +31,20 @@ const escapeRegex = (str) => String(str).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 exports.composeDmBody = composeDmBody;
 
+const FUTURE_REELS_MEDIA_ID = PostAutomation.FUTURE_REELS_MEDIA_ID || '__future_reels__';
+
+const cloneButtonsFresh = (buttons = []) =>
+  (Array.isArray(buttons) ? buttons : []).map((b, idx) => ({
+    buttonId: b.buttonId,
+    title: b.title,
+    actionType: b.actionType,
+    responseMessage: b.responseMessage || '',
+    url: b.url || '',
+    urlButtonTitle: b.urlButtonTitle || '',
+    order: idx,
+    clickCount: 0,
+  }));
+
 exports.listAutomations = async (req, res, next) => {
   try {
     const orgId = req.organization._id;
@@ -49,14 +63,16 @@ exports.listAutomations = async (req, res, next) => {
 
     const automations = await PostAutomation.find(query).sort({ updatedAt: -1 }).lean();
 
-    const mediaIds = automations.map((a) => a.mediaId);
+    const realMediaIds = automations
+      .filter((a) => a.mediaId !== FUTURE_REELS_MEDIA_ID)
+      .map((a) => a.mediaId);
     const statsMatch = {
       organization: new mongoose.Types.ObjectId(orgId),
       ...(query.accountId ? { accountId: query.accountId } : {}),
-      ...(mediaIds.length > 0 ? { mediaId: { $in: mediaIds } } : {}),
+      ...(realMediaIds.length > 0 ? { mediaId: { $in: realMediaIds } } : {}),
     };
 
-    const statsRows = mediaIds.length > 0
+    const statsRows = realMediaIds.length > 0
       ? await CommentDmLog.aggregate([
           { $match: statsMatch },
           {
@@ -74,6 +90,18 @@ exports.listAutomations = async (req, res, next) => {
 
     const statsMap = new Map(statsRows.map((row) => [row._id, row]));
 
+    // Track how many posts inherit from each template/default rule
+    const linkedCountsMap = new Map();
+    automations.forEach((a) => {
+      if (a.sourceTemplateId && a.mediaId !== FUTURE_REELS_MEDIA_ID) {
+        const key = String(a.sourceTemplateId);
+        const cur = linkedCountsMap.get(key) || { total: 0, customized: 0 };
+        cur.total += 1;
+        if (a.isCustomized) cur.customized += 1;
+        linkedCountsMap.set(key, cur);
+      }
+    });
+
     const enriched = automations.map((auto) => {
       const s = statsMap.get(auto.mediaId) || {
         total: 0,
@@ -84,11 +112,18 @@ exports.listAutomations = async (req, res, next) => {
       };
       const normalizedButtons = normalizeAutomationButtons(auto);
       const totalButtonClicks = normalizedButtons.reduce((acc, b) => acc + (b.clickCount || 0), 0);
+      const linkStats = linkedCountsMap.get(String(auto._id)) || { total: 0, customized: 0 };
+      const isFutureDefault = auto.scope === 'future_reels' || auto.mediaId === FUTURE_REELS_MEDIA_ID;
       return {
         ...auto,
+        scope: isFutureDefault ? 'future_reels' : 'post',
+        applyToMediaTypes: auto.applyToMediaTypes === 'ALL' ? 'ALL' : 'REELS_ONLY',
         buttons: normalizedButtons,
         templateType: auto.templateType || 'auto',
         totalButtonClicks,
+        linkedCount: linkStats.total,
+        customizedCount: linkStats.customized,
+        linkedNonCustomCount: Math.max(0, linkStats.total - linkStats.customized),
         runStatus: auto.isActive ? 'active' : 'not_started',
         stats: {
           total: s.total,
@@ -98,6 +133,13 @@ exports.listAutomations = async (req, res, next) => {
           lastTriggeredAt: s.lastTriggeredAt,
         },
       };
+    });
+
+    // Pin default future-reels rule at the top
+    enriched.sort((a, b) => {
+      if (a.scope === 'future_reels' && b.scope !== 'future_reels') return -1;
+      if (b.scope === 'future_reels' && a.scope !== 'future_reels') return 1;
+      return new Date(b.updatedAt || 0) - new Date(a.updatedAt || 0);
     });
 
     res.status(200).json({
@@ -189,6 +231,10 @@ exports.saveAutomation = async (req, res, next) => {
       platform = 'instagram',
       accountId,
       mediaId,
+      ruleName = '',
+      scope = 'post',
+      applyToMediaTypes = 'REELS_ONLY',
+      syncLinkedNonCustom = false,
       mediaCaption = '',
       mediaThumbnail = '',
       mediaType = '',
@@ -206,7 +252,16 @@ exports.saveAutomation = async (req, res, next) => {
       buttonNextLink,
     } = req.body;
 
-    if (!platform || !accountId || !mediaId || !triggerType || !dmMessage || !commentReply) {
+    const validScope = scope === 'future_reels' || String(mediaId || '').trim() === FUTURE_REELS_MEDIA_ID
+      ? 'future_reels'
+      : 'post';
+    const effectiveMediaId = validScope === 'future_reels'
+      ? FUTURE_REELS_MEDIA_ID
+      : String(mediaId || '').trim();
+    const validApplyTo = applyToMediaTypes === 'ALL' ? 'ALL' : 'REELS_ONLY';
+    const cleanRuleName = typeof ruleName === 'string' ? ruleName.trim().slice(0, 120) : '';
+
+    if (!platform || !accountId || !effectiveMediaId || !triggerType || !dmMessage || !commentReply) {
       return next(new AppError('Missing required fields', 400));
     }
     if (!mongoose.Types.ObjectId.isValid(accountId)) {
@@ -236,6 +291,10 @@ exports.saveAutomation = async (req, res, next) => {
     const cleanKeywords = Array.isArray(keywords)
       ? keywords.map((k) => String(k).trim()).filter(Boolean).slice(0, 50)
       : [];
+
+    if (triggerType === 'KEYWORD' && cleanKeywords.length === 0) {
+      return next(new AppError('Add at least one keyword when trigger type is set to specific keywords.', 400));
+    }
 
     // Validate & normalize buttons[] (or migrate legacy single-button input)
     let normalizedButtons = [];
@@ -281,10 +340,11 @@ exports.saveAutomation = async (req, res, next) => {
       organization: req.organization._id,
       platform,
       accountId,
-      mediaId: String(mediaId).trim(),
+      mediaId: effectiveMediaId,
     });
 
     if (automation) {
+      const wasActive = Boolean(automation.isActive);
       // Preserve historical clickCount for existing buttons matched by buttonId
       const existingClicks = new Map(
         (automation.buttons || []).map((b) => [b.buttonId, b.clickCount || 0])
@@ -295,6 +355,9 @@ exports.saveAutomation = async (req, res, next) => {
         clickCount: existingClicks.get(b.buttonId) ?? b.clickCount ?? 0,
       }));
 
+      automation.ruleName = cleanRuleName;
+      automation.scope = validScope;
+      automation.applyToMediaTypes = validScope === 'future_reels' ? validApplyTo : automation.applyToMediaTypes || 'REELS_ONLY';
       automation.triggerType = triggerType;
       automation.keywords = cleanKeywords;
       automation.dmMessage = String(dmMessage).trim();
@@ -307,24 +370,60 @@ exports.saveAutomation = async (req, res, next) => {
       automation.buttonText = syncedButtonText;
       automation.buttonNextMessage = syncedButtonNextMessage;
       automation.buttonNextLink = syncedButtonNextLink;
-      if (typeof mediaCaption === 'string' && mediaCaption.trim()) automation.mediaCaption = mediaCaption.trim().slice(0, 300);
-      if (safeThumb) automation.mediaThumbnail = safeThumb;
-      if (typeof mediaType === 'string' && mediaType.trim()) automation.mediaType = mediaType.trim().slice(0, 40);
+
+      if (validScope === 'future_reels') {
+        if (!automation.activatedAt || (!wasActive && automation.isActive)) {
+          automation.activatedAt = automation.isActive ? new Date() : automation.activatedAt;
+        }
+        automation.mediaCaption = cleanRuleName || 'Auto-Apply to Next Reels';
+        automation.mediaType = validApplyTo === 'ALL' ? 'ALL POSTS' : 'REELS ONLY';
+      } else {
+        if (automation.sourceTemplateId) {
+          const prevKeywords = Array.isArray(automation.keywords) ? automation.keywords.map((k) => String(k).trim().toLowerCase()) : [];
+          const nextKeywords = cleanKeywords.map((k) => String(k).trim().toLowerCase());
+          const prevBtnsSig = JSON.stringify((automation.buttons || []).map((b) => [b.buttonId, b.title, b.actionType, b.responseMessage || '', b.url || '', b.urlButtonTitle || '']));
+          const nextBtnsSig = JSON.stringify(normalizedButtons.map((b) => [b.buttonId, b.title, b.actionType, b.responseMessage || '', b.url || '', b.urlButtonTitle || '']));
+          const behaviorChanged =
+            automation.triggerType !== triggerType ||
+            prevKeywords.join('|') !== nextKeywords.join('|') ||
+            String(automation.dmMessage || '').trim() !== String(dmMessage).trim() ||
+            String(automation.commentReply || '').trim() !== String(commentReply).trim() ||
+            (automation.templateType || 'auto') !== validTemplateType ||
+            prevBtnsSig !== nextBtnsSig;
+          if (behaviorChanged) {
+            automation.isCustomized = true;
+          }
+        }
+        if (typeof mediaCaption === 'string' && mediaCaption.trim()) automation.mediaCaption = mediaCaption.trim().slice(0, 300);
+        if (safeThumb) automation.mediaThumbnail = safeThumb;
+        if (typeof mediaType === 'string' && mediaType.trim()) automation.mediaType = mediaType.trim().slice(0, 40);
+      }
       await automation.save();
     } else {
+      const nextIsActive = isActive !== undefined ? Boolean(isActive) : true;
       automation = await PostAutomation.create({
         organization: req.organization._id,
         platform,
         accountId,
-        mediaId: String(mediaId).trim(),
-        mediaCaption: typeof mediaCaption === 'string' ? mediaCaption.trim().slice(0, 300) : '',
-        mediaThumbnail: safeThumb,
-        mediaType: typeof mediaType === 'string' ? mediaType.trim().slice(0, 40) : '',
+        mediaId: effectiveMediaId,
+        ruleName: cleanRuleName,
+        scope: validScope,
+        applyToMediaTypes: validApplyTo,
+        activatedAt: validScope === 'future_reels' && nextIsActive ? new Date() : null,
+        sourceTemplateId: null,
+        isCustomized: false,
+        mediaCaption: validScope === 'future_reels'
+          ? (cleanRuleName || 'Auto-Apply to Next Reels')
+          : (typeof mediaCaption === 'string' ? mediaCaption.trim().slice(0, 300) : ''),
+        mediaThumbnail: validScope === 'future_reels' ? '' : safeThumb,
+        mediaType: validScope === 'future_reels'
+          ? (validApplyTo === 'ALL' ? 'ALL POSTS' : 'REELS ONLY')
+          : (typeof mediaType === 'string' ? mediaType.trim().slice(0, 40) : ''),
         triggerType,
         keywords: cleanKeywords,
         dmMessage: String(dmMessage).trim(),
         commentReply: String(commentReply).trim(),
-        isActive: isActive !== undefined ? Boolean(isActive) : true,
+        isActive: nextIsActive,
         templateType: validTemplateType,
         buttons: normalizedButtons,
         testRecipientId: safeTestRecipient,
@@ -333,6 +432,45 @@ exports.saveAutomation = async (req, res, next) => {
         buttonNextMessage: syncedButtonNextMessage,
         buttonNextLink: syncedButtonNextLink,
       });
+    }
+
+    let syncedLinkedCount = 0;
+    if (validScope === 'future_reels' && syncLinkedNonCustom) {
+      const linkedPosts = await PostAutomation.find({
+        organization: req.organization._id,
+        platform,
+        accountId,
+        sourceTemplateId: automation._id,
+        mediaId: { $ne: FUTURE_REELS_MEDIA_ID },
+        isCustomized: { $ne: true },
+      });
+      for (const linked of linkedPosts) {
+        const linkedClicks = new Map(
+          (linked.buttons || []).map((b) => [b.buttonId, b.clickCount || 0])
+        );
+        linked.triggerType = automation.triggerType;
+        linked.keywords = [...automation.keywords];
+        linked.dmMessage = automation.dmMessage;
+        linked.commentReply = automation.commentReply;
+        linked.templateType = automation.templateType;
+        linked.buttons = (automation.buttons || []).map((b, idx) => ({
+          buttonId: b.buttonId,
+          title: b.title,
+          actionType: b.actionType,
+          responseMessage: b.responseMessage || '',
+          url: b.url || '',
+          urlButtonTitle: b.urlButtonTitle || '',
+          order: idx,
+          clickCount: linkedClicks.get(b.buttonId) ?? 0,
+        }));
+        linked.hasButton = automation.hasButton;
+        linked.buttonText = automation.buttonText;
+        linked.buttonNextMessage = automation.buttonNextMessage;
+        linked.buttonNextLink = automation.buttonNextLink;
+        if (cleanRuleName) linked.ruleName = cleanRuleName;
+        await linked.save();
+        syncedLinkedCount += 1;
+      }
     }
 
     if (automation.isActive && platform === 'instagram') {
@@ -344,7 +482,9 @@ exports.saveAutomation = async (req, res, next) => {
             organization: req.organization._id,
           }).select('+pageAccessToken +instagramAccessToken');
           if (igAcc) await ensurePageWebhookSubscribed(igAcc);
-          await syncAutomationComments(autoPlain, { lookbackHours: 48, retryNotStarted: true });
+          if (autoPlain.mediaId !== FUTURE_REELS_MEDIA_ID && autoPlain.scope !== 'future_reels') {
+            await syncAutomationComments(autoPlain, { lookbackHours: 48, retryNotStarted: true });
+          }
         } catch (bgErr) {
           logger.warn(`[saveAutomation] Background Comment-to-DM sync warning: ${bgErr.message}`);
         }
@@ -354,6 +494,7 @@ exports.saveAutomation = async (req, res, next) => {
     res.status(200).json({
       status: 'success',
       data: automation,
+      syncedLinkedCount,
     });
   } catch (err) {
     logger.error('Error in saveAutomation:', err);
@@ -373,7 +514,12 @@ exports.toggleAutomation = async (req, res, next) => {
     });
     if (!automation) return next(new AppError('Post automation not found', 404));
 
+    const wasActive = Boolean(automation.isActive);
     automation.isActive = req.body.isActive !== undefined ? Boolean(req.body.isActive) : !automation.isActive;
+    const isFutureDefault = automation.scope === 'future_reels' || automation.mediaId === FUTURE_REELS_MEDIA_ID;
+    if (isFutureDefault && !wasActive && automation.isActive) {
+      automation.activatedAt = new Date();
+    }
     await automation.save();
 
     let syncSummary = null;
@@ -384,10 +530,12 @@ exports.toggleAutomation = async (req, res, next) => {
           organization: req.organization._id,
         }).select('+pageAccessToken +instagramAccessToken');
         if (igAcc) await ensurePageWebhookSubscribed(igAcc);
-        syncSummary = await syncAutomationComments(automation.toObject(), {
-          lookbackHours: 168,
-          retryNotStarted: true,
-        });
+        if (!isFutureDefault) {
+          syncSummary = await syncAutomationComments(automation.toObject(), {
+            lookbackHours: 168,
+            retryNotStarted: true,
+          });
+        }
       } catch (syncErr) {
         logger.warn(`[toggleAutomation] Sync warning: ${syncErr.message}`);
       }
@@ -429,13 +577,23 @@ exports.startAllAndSync = async (req, res, next) => {
       query.accountId = igAcc._id;
     }
 
-    // Activate any paused/not-started post automations
+    // Activate any paused/not-started post automations (never auto-resume global future_reels default rule with a stale activatedAt)
     const updateRes = await PostAutomation.updateMany(
-      { ...query, isActive: { $ne: true } },
+      {
+        ...query,
+        isActive: { $ne: true },
+        mediaId: { $ne: FUTURE_REELS_MEDIA_ID },
+        scope: { $ne: 'future_reels' },
+      },
       { $set: { isActive: true } }
     );
 
-    const activeAutomations = await PostAutomation.find({ ...query, isActive: true }).lean();
+    const activeAutomations = await PostAutomation.find({
+      ...query,
+      isActive: true,
+      mediaId: { $ne: FUTURE_REELS_MEDIA_ID },
+      scope: { $ne: 'future_reels' },
+    }).lean();
 
     const totals = {
       activatedCount: updateRes.modifiedCount || 0,
@@ -482,6 +640,166 @@ exports.deleteAutomation = async (req, res, next) => {
     res.status(200).json({ status: 'success', data: null });
   } catch (err) {
     logger.error('Error in deleteAutomation:', err);
+    next(err);
+  }
+};
+
+exports.applyAutomationToMedia = async (req, res, next) => {
+  try {
+    if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
+      return next(new AppError('Invalid automation ID', 400));
+    }
+
+    const source = await PostAutomation.findOne({
+      _id: req.params.id,
+      organization: req.organization._id,
+    }).lean();
+
+    if (!source) {
+      return next(new AppError('Source automation not found', 404));
+    }
+
+    const { mediaItems = [], overwriteExisting = false } = req.body || {};
+    if (!Array.isArray(mediaItems) || mediaItems.length === 0) {
+      return next(new AppError('Select at least one post or reel to apply this rule to.', 400));
+    }
+
+    const cleanedItems = mediaItems
+      .filter((m) => m && m.id !== undefined && m.id !== null)
+      .map((m) => ({
+        id: String(m.id).trim(),
+        caption: typeof m.caption === 'string' ? m.caption.trim().slice(0, 300) : '',
+        thumbnail: sanitizeHttpUrl(m.thumbnail_url || m.media_url || m.mediaThumbnail || ''),
+        mediaType: typeof (m.media_type || m.mediaType) === 'string'
+          ? String(m.media_type || m.mediaType).trim().slice(0, 40)
+          : '',
+      }))
+      .filter((m) => m.id && m.id !== FUTURE_REELS_MEDIA_ID && m.id !== String(source.mediaId))
+      .slice(0, 50);
+
+    if (cleanedItems.length === 0) {
+      return next(new AppError('No valid target reels/posts selected.', 400));
+    }
+
+    const templateId = source.scope === 'future_reels'
+      ? source._id
+      : (source.sourceTemplateId || source._id);
+
+    const existingRows = await PostAutomation.find({
+      organization: req.organization._id,
+      platform: source.platform,
+      accountId: source.accountId,
+      mediaId: { $in: cleanedItems.map((m) => m.id) },
+    });
+    const existingMap = new Map(existingRows.map((row) => [String(row.mediaId), row]));
+
+    let appliedCount = 0;
+    let updatedCount = 0;
+    let skippedCount = 0;
+    const toSync = [];
+
+    for (const item of cleanedItems) {
+      const existing = existingMap.get(item.id);
+      if (existing) {
+        if (!overwriteExisting) {
+          skippedCount += 1;
+          continue;
+        }
+        const existingClicks = new Map(
+          (existing.buttons || []).map((b) => [b.buttonId, b.clickCount || 0])
+        );
+        existing.ruleName = source.ruleName || existing.ruleName || '';
+        existing.scope = 'post';
+        existing.sourceTemplateId = templateId;
+        existing.isCustomized = false;
+        existing.triggerType = source.triggerType;
+        existing.keywords = Array.isArray(source.keywords) ? [...source.keywords] : [];
+        existing.dmMessage = source.dmMessage;
+        existing.commentReply = source.commentReply;
+        existing.isActive = Boolean(source.isActive);
+        existing.templateType = source.templateType || 'auto';
+        existing.buttons = (Array.isArray(source.buttons) ? source.buttons : []).map((b, idx) => ({
+          buttonId: b.buttonId,
+          title: b.title,
+          actionType: b.actionType,
+          responseMessage: b.responseMessage || '',
+          url: b.url || '',
+          urlButtonTitle: b.urlButtonTitle || '',
+          order: idx,
+          clickCount: existingClicks.get(b.buttonId) ?? 0,
+        }));
+        existing.hasButton = Boolean(source.hasButton);
+        existing.buttonText = source.buttonText || '';
+        existing.buttonNextMessage = source.buttonNextMessage || '';
+        existing.buttonNextLink = source.buttonNextLink || '';
+        if (item.caption) existing.mediaCaption = item.caption;
+        if (item.thumbnail) existing.mediaThumbnail = item.thumbnail;
+        if (item.mediaType) existing.mediaType = item.mediaType;
+        await existing.save();
+        updatedCount += 1;
+        if (existing.isActive && source.platform === 'instagram') {
+          toSync.push(existing.toObject());
+        }
+      } else {
+        const created = await PostAutomation.create({
+          organization: req.organization._id,
+          platform: source.platform,
+          accountId: source.accountId,
+          mediaId: item.id,
+          ruleName: source.ruleName || '',
+          scope: 'post',
+          sourceTemplateId: templateId,
+          isCustomized: false,
+          mediaCaption: item.caption,
+          mediaThumbnail: item.thumbnail,
+          mediaType: item.mediaType,
+          triggerType: source.triggerType,
+          keywords: Array.isArray(source.keywords) ? [...source.keywords] : [],
+          dmMessage: source.dmMessage,
+          commentReply: source.commentReply,
+          isActive: Boolean(source.isActive),
+          templateType: source.templateType || 'auto',
+          buttons: cloneButtonsFresh(source.buttons),
+          hasButton: Boolean(source.hasButton),
+          buttonText: source.buttonText || '',
+          buttonNextMessage: source.buttonNextMessage || '',
+          buttonNextLink: source.buttonNextLink || '',
+        });
+        appliedCount += 1;
+        if (created.isActive && source.platform === 'instagram') {
+          toSync.push(created.toObject());
+        }
+      }
+    }
+
+    if (toSync.length > 0) {
+      setImmediate(async () => {
+        try {
+          const igAcc = await InstagramAccount.findOne({
+            _id: source.accountId,
+            organization: req.organization._id,
+          }).select('+pageAccessToken +instagramAccessToken');
+          if (igAcc) await ensurePageWebhookSubscribed(igAcc);
+          for (const autoPlain of toSync.slice(0, 10)) {
+            await syncAutomationComments(autoPlain, { lookbackHours: 48, retryNotStarted: true }).catch(() => {});
+          }
+        } catch (bgErr) {
+          logger.warn(`[applyAutomationToMedia] Background sync warning: ${bgErr.message}`);
+        }
+      });
+    }
+
+    res.status(200).json({
+      status: 'success',
+      data: {
+        appliedCount,
+        updatedCount,
+        skippedCount,
+        totalAffected: appliedCount + updatedCount,
+      },
+    });
+  } catch (err) {
+    logger.error('Error in applyAutomationToMedia:', err);
     next(err);
   }
 };

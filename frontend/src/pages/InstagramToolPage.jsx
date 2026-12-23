@@ -57,6 +57,13 @@ export default function InstagramTool() {
   const [showAutoReplyModal, setShowAutoReplyModal] = useState(false);
   const [autoReplyTargetMedia, setAutoReplyTargetMedia] = useState(null);
   const [autoReplyConfig, setAutoReplyConfig] = useState({
+    ruleName: '',
+    scope: 'post',
+    applyToMediaTypes: 'REELS_ONLY',
+    syncLinkedNonCustom: false,
+    sourceTemplateId: null,
+    isCustomized: false,
+    linkedNonCustomCount: 0,
     triggerType: 'ALL_COMMENTS',
     keywords: '',
     dmMessage: '',
@@ -75,7 +82,9 @@ export default function InstagramTool() {
   const syncAutomationsMap = React.useCallback((list = []) => {
     const next = {};
     (Array.isArray(list) ? list : []).forEach((a) => {
-      if (a?.mediaId) next[String(a.mediaId)] = a;
+      if (a?.mediaId && a.mediaId !== '__future_reels__' && a.scope !== 'future_reels') {
+        next[String(a.mediaId)] = a;
+      }
     });
     setAutomationsMap(next);
   }, []);
@@ -123,12 +132,21 @@ export default function InstagramTool() {
       }
     };
 
+    const handleAutomationAttached = (data) => {
+      const currentAccount = selectedAccountRef.current;
+      if (currentAccount && data && String(data.accountId) === String(currentAccount._id)) {
+        setTrackerRefreshNonce((n) => n + 1);
+      }
+    };
+
     socket?.on('ig_auto_reply_progress', handleProgress);
     socket?.on('new_instagram_comment', handleNewComment);
+    socket?.on('post_automation_attached', handleAutomationAttached);
 
     return () => {
       socket?.off('ig_auto_reply_progress', handleProgress);
       socket?.off('new_instagram_comment', handleNewComment);
+      socket?.off('post_automation_attached', handleAutomationAttached);
     };
   }, []);
 
@@ -321,12 +339,26 @@ export default function InstagramTool() {
             : [];
         setAutoReplyConfig({
           ...loaded,
+          ruleName: loaded.ruleName || '',
+          scope: loaded.scope === 'future_reels' ? 'future_reels' : 'post',
+          applyToMediaTypes: loaded.applyToMediaTypes === 'ALL' ? 'ALL' : 'REELS_ONLY',
+          syncLinkedNonCustom: false,
+          sourceTemplateId: loaded.sourceTemplateId || null,
+          isCustomized: Boolean(loaded.isCustomized),
+          linkedNonCustomCount: loaded.linkedNonCustomCount || 0,
           templateType: loaded.templateType || 'auto',
           buttons: normalizedButtons,
           keywords: Array.isArray(loaded.keywords) ? loaded.keywords.join(', ') : String(loaded.keywords || '')
         });
       } else {
         setAutoReplyConfig({
+          ruleName: '',
+          scope: 'post',
+          applyToMediaTypes: 'REELS_ONLY',
+          syncLinkedNonCustom: false,
+          sourceTemplateId: null,
+          isCustomized: false,
+          linkedNonCustomCount: 0,
           triggerType: 'ALL_COMMENTS',
           keywords: '',
           dmMessage: '',
@@ -348,13 +380,72 @@ export default function InstagramTool() {
     }
   };
 
+  const openDefaultFutureReelsRule = (existingRule = null) => {
+    if (!selectedAccount) return;
+    setAutoReplyTargetMedia({
+      id: '__future_reels__',
+      caption: 'Auto-Apply to Next Reels',
+      media_type: 'REELS',
+    });
+    if (existingRule) {
+      const normalizedButtons = Array.isArray(existingRule.buttons) ? existingRule.buttons : [];
+      setAutoReplyConfig({
+        ...existingRule,
+        ruleName: existingRule.ruleName || '',
+        scope: 'future_reels',
+        applyToMediaTypes: existingRule.applyToMediaTypes === 'ALL' ? 'ALL' : 'REELS_ONLY',
+        syncLinkedNonCustom: false,
+        linkedNonCustomCount: existingRule.linkedNonCustomCount || 0,
+        templateType: existingRule.templateType || 'auto',
+        buttons: normalizedButtons,
+        keywords: Array.isArray(existingRule.keywords)
+          ? existingRule.keywords.join(', ')
+          : String(existingRule.keywords || ''),
+      });
+    } else {
+      setAutoReplyConfig({
+        ruleName: 'Default Next-Reels Rule',
+        scope: 'future_reels',
+        applyToMediaTypes: 'REELS_ONLY',
+        syncLinkedNonCustom: false,
+        sourceTemplateId: null,
+        isCustomized: false,
+        linkedNonCustomCount: 0,
+        triggerType: 'KEYWORD',
+        keywords: '',
+        dmMessage: '',
+        commentReply: '',
+        isActive: true,
+        templateType: 'auto',
+        buttons: [],
+        hasButton: false,
+        buttonText: '',
+        buttonNextMessage: '',
+        buttonNextLink: '',
+      });
+    }
+    setShowAutoReplyModal(true);
+  };
+
   const savePostAutomation = async () => {
-    const targetMedia = autoReplyTargetMedia || selectedMedia;
+    const isFutureDefault = autoReplyConfig.scope === 'future_reels';
+    const targetMedia = isFutureDefault
+      ? { id: '__future_reels__', caption: autoReplyConfig.ruleName || 'Auto-Apply to Next Reels' }
+      : (autoReplyTargetMedia || selectedMedia);
     if (!targetMedia || !selectedAccount) {
       return toast.error('No post selected.');
     }
     if (!autoReplyConfig.dmMessage || !autoReplyConfig.commentReply) {
       return toast.error('DM message and comment reply are required.');
+    }
+    const parsedKeywords = (typeof autoReplyConfig.keywords === 'string'
+      ? autoReplyConfig.keywords.split(',')
+      : Array.isArray(autoReplyConfig.keywords)
+        ? autoReplyConfig.keywords
+        : []
+    ).map(k => String(k).trim()).filter(Boolean);
+    if (autoReplyConfig.triggerType === 'KEYWORD' && parsedKeywords.length === 0) {
+      return toast.error('Please enter at least one keyword (comma separated).');
     }
     const cleanButtons = (Array.isArray(autoReplyConfig.buttons) ? autoReplyConfig.buttons : []).map((btn, idx) => ({
       ...btn,
@@ -371,16 +462,15 @@ export default function InstagramTool() {
         platform: 'instagram',
         accountId: selectedAccount._id,
         mediaId: targetMedia.id,
+        ruleName: autoReplyConfig.ruleName || '',
+        scope: isFutureDefault ? 'future_reels' : 'post',
+        applyToMediaTypes: autoReplyConfig.applyToMediaTypes || 'REELS_ONLY',
+        syncLinkedNonCustom: Boolean(autoReplyConfig.syncLinkedNonCustom),
         mediaCaption: targetMedia.caption || '',
         mediaThumbnail: targetMedia.thumbnail_url || targetMedia.media_url || '',
         mediaType: targetMedia.media_type || '',
         triggerType: autoReplyConfig.triggerType,
-        keywords: (typeof autoReplyConfig.keywords === 'string'
-          ? autoReplyConfig.keywords.split(',')
-          : Array.isArray(autoReplyConfig.keywords)
-            ? autoReplyConfig.keywords
-            : []
-        ).map(k => String(k).trim()).filter(Boolean),
+        keywords: parsedKeywords,
         dmMessage: autoReplyConfig.dmMessage,
         commentReply: autoReplyConfig.commentReply,
         isActive: autoReplyConfig.isActive,
@@ -391,11 +481,18 @@ export default function InstagramTool() {
         buttonNextMessage: firstBtn ? firstBtn.responseMessage : '',
         buttonNextLink: firstBtn ? firstBtn.url : ''
       });
-      if (res.data?.data) {
+      if (!isFutureDefault && res.data?.data) {
         setAutomationsMap(prev => ({ ...prev, [String(targetMedia.id)]: res.data.data }));
       }
       setTrackerRefreshNonce(n => n + 1);
-      toast.success('Post automation saved successfully');
+      const syncedCount = res.data?.syncedLinkedCount || 0;
+      toast.success(
+        isFutureDefault
+          ? (syncedCount > 0
+              ? `Default Next-Reels rule saved & ${syncedCount} linked post(s) updated`
+              : 'Default Next-Reels rule saved')
+          : 'Post automation saved successfully'
+      );
       setShowAutoReplyModal(false);
     } catch (err) {
       toast.error(err.response?.data?.message || 'Failed to save post automation config');
@@ -555,6 +652,7 @@ export default function InstagramTool() {
           selectedAccount={selectedAccount}
           mediaItems={mediaItems}
           onConfigurePost={(media) => fetchPostAutomation(media)}
+          onConfigureDefaultRule={openDefaultFutureReelsRule}
           onAutomationsChanged={syncAutomationsMap}
           refreshNonce={trackerRefreshNonce}
         />

@@ -18,6 +18,7 @@ import {
   AlertCircle,
   X,
   Eye,
+  Sparkles,
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { api } from '../../services/api';
@@ -297,7 +298,7 @@ export default function AutoDmBuilderModal({
             </div>
             <div className="min-w-0">
               <h2 className="text-base sm:text-lg font-bold text-slate-900 dark:text-white truncate">
-                Instagram Auto-DM Builder
+                {config?.scope === 'future_reels' ? 'Default Next-Reels Auto-DM Rule' : 'Instagram Auto-DM Builder'}
               </h2>
               <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
                 {accountHandle} · {formatLabel} · <span className="tabular-nums">{buttons.length}</span> {buttons.length === 1 ? 'button' : 'buttons'}
@@ -342,14 +343,92 @@ export default function AutoDmBuilderModal({
           <div className="lg:col-span-7 xl:col-span-8 lg:overflow-y-auto custom-scrollbar p-4 sm:p-6 space-y-6">
             {/* Trigger & Public Reply */}
             <section className="bg-white dark:bg-[#111827] rounded-xl border border-slate-200 dark:border-slate-800 p-4 sm:p-5 space-y-4">
-              <div className="flex items-center justify-between">
+              <div className="flex items-center justify-between gap-2">
                 <h3 className="text-sm font-bold text-slate-900 dark:text-white">
                   1. Trigger and public comment reply
                 </h3>
-                <span className="text-xs text-slate-500 dark:text-slate-400">
-                  Post ID: <span className="font-mono tabular-nums">{String(targetMedia?.id || '').slice(-8)}</span>
-                </span>
+                {config?.scope === 'future_reels' ? (
+                  <span className="inline-flex items-center gap-1 text-[11px] font-bold text-[#FF6A00] bg-orange-50 dark:bg-orange-500/10 border border-orange-200 dark:border-orange-500/30 px-2.5 py-0.5 rounded-full shrink-0">
+                    <Sparkles className="w-3 h-3" />
+                    Auto-Apply: Next Reels
+                  </span>
+                ) : (
+                  <span className="text-xs text-slate-500 dark:text-slate-400">
+                    Post ID: <span className="font-mono tabular-nums">{String(targetMedia?.id || '').slice(-8)}</span>
+                  </span>
+                )}
               </div>
+
+              {config?.scope === 'future_reels' && (
+                <div className="rounded-xl border border-orange-200 dark:border-orange-500/30 bg-orange-50/70 dark:bg-orange-500/10 p-3.5 space-y-3">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1">
+                        Rule name (optional)
+                      </label>
+                      <input
+                        type="text"
+                        value={config.ruleName || ''}
+                        onChange={(e) => setConfig({ ...config, ruleName: e.target.value })}
+                        placeholder="e.g. Default Reel Guide DM"
+                        className="w-full bg-white dark:bg-[#0b1220] border border-orange-200 dark:border-slate-700 rounded-lg px-3 py-2 text-sm text-slate-900 dark:text-white focus:outline-none focus:border-[#FF6A00]"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1">
+                        Auto-apply to new uploads
+                      </label>
+                      <select
+                        value={config.applyToMediaTypes || 'REELS_ONLY'}
+                        onChange={(e) => setConfig({ ...config, applyToMediaTypes: e.target.value })}
+                        className="w-full bg-white dark:bg-[#0b1220] border border-orange-200 dark:border-slate-700 rounded-lg px-3 py-2 text-sm text-slate-900 dark:text-white focus:outline-none focus:border-[#FF6A00]"
+                      >
+                        <option value="REELS_ONLY">Reels & Videos only</option>
+                        <option value="ALL">All Posts (Reels, Photos & Carousels)</option>
+                      </select>
+                    </div>
+                  </div>
+                  <p className="text-[11px] text-orange-800 dark:text-orange-200 leading-relaxed">
+                    Ye rule sirf activation ke <strong>baad upload ki gayi nayi posts/reels</strong> par automatic lagega — purani reels par galti se spam DM nahi jayega.
+                  </p>
+                  {config._id && (config.linkedNonCustomCount || 0) > 0 && (
+                    <label className="flex items-start gap-2 pt-1 cursor-pointer select-none">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(config.syncLinkedNonCustom)}
+                        onChange={(e) => setConfig({ ...config, syncLinkedNonCustom: e.target.checked })}
+                        className="mt-0.5 rounded border-slate-300 text-[#FF6A00] focus:ring-[#FF6A00]"
+                      />
+                      <span className="text-xs font-medium text-slate-700 dark:text-slate-200">
+                        Update <strong className="tabular-nums">{config.linkedNonCustomCount}</strong> linked post(s) jinka keyword custom change nahi hua hai (customized reels safe rahengi).
+                      </span>
+                    </label>
+                  )}
+                </div>
+              )}
+
+              {config?.scope !== 'future_reels' && config?.sourceTemplateId && (
+                <div className="rounded-xl border border-indigo-200 dark:border-indigo-500/30 bg-indigo-50/70 dark:bg-indigo-500/10 px-3.5 py-2.5 text-xs text-indigo-800 dark:text-indigo-200 leading-relaxed">
+                  {config.isCustomized
+                    ? 'Ye post customized hai — iska keyword ya message default rule se alag hai aur future template updates se overwrite nahi hoga.'
+                    : 'Ye rule default template se linked hai. Agar aap yaha keyword ya message badal kar Save karoge to sirf isi reel par change hoga.'}
+                </div>
+              )}
+
+              {config?.scope !== 'future_reels' && (
+                <div>
+                  <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1.5">
+                    Rule name (optional)
+                  </label>
+                  <input
+                    type="text"
+                    value={config.ruleName || ''}
+                    onChange={(e) => setConfig({ ...config, ruleName: e.target.value })}
+                    placeholder="e.g. Free PDF Offer"
+                    className="w-full bg-slate-50 dark:bg-[#0b1220] border border-slate-200 dark:border-slate-700 rounded-lg px-3.5 py-2 text-sm text-slate-900 dark:text-white focus:outline-none focus:border-[#FF6A00]"
+                  />
+                </div>
+              )}
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
