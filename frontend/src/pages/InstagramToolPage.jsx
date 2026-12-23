@@ -74,7 +74,7 @@ export default function InstagramTool() {
 
   const syncAutomationsMap = React.useCallback((list = []) => {
     const next = {};
-    list.forEach((a) => {
+    (Array.isArray(list) ? list : []).forEach((a) => {
       if (a?.mediaId) next[String(a.mediaId)] = a;
     });
     setAutomationsMap(next);
@@ -123,12 +123,12 @@ export default function InstagramTool() {
       }
     };
 
-    socket.on('ig_auto_reply_progress', handleProgress);
-    socket.on('new_instagram_comment', handleNewComment);
+    socket?.on('ig_auto_reply_progress', handleProgress);
+    socket?.on('new_instagram_comment', handleNewComment);
 
     return () => {
-      socket.off('ig_auto_reply_progress', handleProgress);
-      socket.off('new_instagram_comment', handleNewComment);
+      socket?.off('ig_auto_reply_progress', handleProgress);
+      socket?.off('new_instagram_comment', handleNewComment);
     };
   }, []);
 
@@ -172,7 +172,7 @@ export default function InstagramTool() {
     try {
       // JWT via cookies
       const res = await api.get(`/instagram/manual/accounts`);
-      const fetchedAccounts = res.data.data.accounts || [];
+      const fetchedAccounts = Array.isArray(res.data?.data?.accounts) ? res.data.data.accounts : [];
       setAccounts(fetchedAccounts);
       if (fetchedAccounts.length > 0) {
         fetchMedia(fetchedAccounts[0]);
@@ -206,12 +206,12 @@ export default function InstagramTool() {
         api.get(`/social-hub/posts/ai-toggles`).catch(() => ({ data: { data: [] } })),
         api.get(`/post-automations`, { params: { platform: 'instagram', accountId: account._id } }).catch(() => ({ data: { data: { automations: [] } } }))
       ]);
-      setMediaItems(res.data.data.media || []);
+      setMediaItems(Array.isArray(res.data?.data?.media) ? res.data.data.media : []);
       
       const map = {};
-      (togglesRes.data.data || []).forEach(t => { map[t.mediaId] = t.isAiEnabled; });
+      (Array.isArray(togglesRes.data?.data) ? togglesRes.data.data : []).forEach(t => { if (t?.mediaId) map[t.mediaId] = t.isAiEnabled; });
       setPostAIToggles(map);
-      syncAutomationsMap(autosRes.data?.data?.automations || []);
+      syncAutomationsMap(Array.isArray(autosRes.data?.data?.automations) ? autosRes.data.data.automations : []);
     } catch (err) {
       toast.error('Failed to fetch media for this account');
     } finally {
@@ -235,7 +235,7 @@ export default function InstagramTool() {
     try {
       // JWT via cookies
       const res = await api.get(`/instagram/manual/${accountToUse._id}/media/${media.id}/comments`);
-      const fetchedComments = res.data.data.comments || [];
+      const fetchedComments = Array.isArray(res.data?.data?.comments) ? res.data.data.comments : [];
       const sortedComments = [...fetchedComments].sort((a, b) => new Date(b.timestamp || b.createdAt || b.created_time) - new Date(a.timestamp || a.createdAt || a.created_time));
       setComments(sortedComments);
     } catch (err) {
@@ -323,7 +323,7 @@ export default function InstagramTool() {
           ...loaded,
           templateType: loaded.templateType || 'auto',
           buttons: normalizedButtons,
-          keywords: loaded.keywords ? loaded.keywords.join(', ') : ''
+          keywords: Array.isArray(loaded.keywords) ? loaded.keywords.join(', ') : String(loaded.keywords || '')
         });
       } else {
         setAutoReplyConfig({
@@ -375,7 +375,12 @@ export default function InstagramTool() {
         mediaThumbnail: targetMedia.thumbnail_url || targetMedia.media_url || '',
         mediaType: targetMedia.media_type || '',
         triggerType: autoReplyConfig.triggerType,
-        keywords: autoReplyConfig.keywords.split(',').map(k => k.trim()).filter(k => k),
+        keywords: (typeof autoReplyConfig.keywords === 'string'
+          ? autoReplyConfig.keywords.split(',')
+          : Array.isArray(autoReplyConfig.keywords)
+            ? autoReplyConfig.keywords
+            : []
+        ).map(k => String(k).trim()).filter(Boolean),
         dmMessage: autoReplyConfig.dmMessage,
         commentReply: autoReplyConfig.commentReply,
         isActive: autoReplyConfig.isActive,
@@ -672,16 +677,19 @@ export default function InstagramTool() {
                   ) : comments.length === 0 ? (
                     <div className="text-center text-slate-400 dark:text-gray-500 text-xs py-8">No comments on this post yet.</div>
                   ) : (
-                    comments.map(comment => (
+                    comments.map(comment => {
+                      const commentUsername = String(comment.username || comment.from?.username || 'Instagram User');
+                      const replyList = Array.isArray(comment.replies?.data) ? comment.replies.data : [];
+                      return (
                       <div key={comment.id} className="flex flex-col gap-2">
                         {/* User Comment Bubble */}
                         <div className="flex gap-3">
                           <div className="w-8 h-8 rounded-full bg-slate-200 dark:bg-slate-700 flex items-center justify-center shrink-0 overflow-hidden">
-                            <span className="text-xs font-bold text-slate-500 dark:text-slate-300">{comment.username.charAt(0).toUpperCase()}</span>
+                            <span className="text-xs font-bold text-slate-500 dark:text-slate-300">{commentUsername.charAt(0).toUpperCase()}</span>
                           </div>
                           <div className="flex flex-col items-start max-w-[85%]">
                             <div className="flex items-baseline gap-2 mb-1">
-                              <span className="font-bold text-xs text-slate-700 dark:text-gray-300">{comment.username}</span>
+                              <span className="font-bold text-xs text-slate-700 dark:text-gray-300">{commentUsername}</span>
                               <span className="text-[9px] text-slate-400">{new Date(comment.timestamp || comment.createdAt || comment.created_time).toLocaleTimeString()}</span>
                             </div>
                             <div 
@@ -698,12 +706,12 @@ export default function InstagramTool() {
                         </div>
 
                         {/* Replies */}
-                        {comment.replies?.data?.map(reply => (
+                        {replyList.map(reply => (
                           <div key={reply.id} className="flex gap-3 justify-end pl-12">
                             <div className="flex flex-col items-end max-w-[85%]">
                               <div className="flex items-baseline gap-2 mb-1">
                                 <span className="text-[9px] text-slate-400">{new Date(reply.timestamp || reply.createdAt || reply.created_time).toLocaleTimeString()}</span>
-                                <span className="font-bold text-xs text-pink-500">{reply.username}</span>
+                                <span className="font-bold text-xs text-pink-500">{reply.username || reply.from?.username || 'Instagram User'}</span>
                               </div>
                               <div className="px-4 py-2.5 rounded-2xl rounded-tr-sm text-sm bg-gradient-to-tr from-pink-500 to-orange-400 text-white shadow-sm">
                                 {reply.text}
@@ -715,7 +723,8 @@ export default function InstagramTool() {
                           </div>
                         ))}
                       </div>
-                    ))
+                      );
+                    })
                   )}
                 </div>
 
@@ -724,7 +733,7 @@ export default function InstagramTool() {
                   {selectedComment && (
                     <div className="flex items-center justify-between mb-2 px-1">
                       <span className="text-[11px] font-bold text-blue-500 flex items-center gap-1">
-                        Replying to @{selectedComment.username}
+                        Replying to @{selectedComment.username || selectedComment.from?.username || 'user'}
                       </span>
                       <button onClick={() => setSelectedComment(null)} className="text-[10px] font-bold text-rose-500 hover:text-rose-600 bg-rose-50 dark:bg-rose-500/10 px-2 py-0.5 rounded-md">Cancel Reply</button>
                     </div>

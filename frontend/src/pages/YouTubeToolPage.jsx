@@ -13,7 +13,8 @@ import {
   CheckCircle2,
   AlertCircle,
   Cpu,
-  BarChart3
+  BarChart3,
+  Bot
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import api from '../services/api';
@@ -83,12 +84,12 @@ export default function YouTubeTool() {
       }
     };
 
-    socket.on('yt_auto_reply_progress', handleProgress);
-    socket.on('new_youtube_comment', handleNewComment);
+    socket?.on('yt_auto_reply_progress', handleProgress);
+    socket?.on('new_youtube_comment', handleNewComment);
 
     return () => {
-      socket.off('yt_auto_reply_progress', handleProgress);
-      socket.off('new_youtube_comment', handleNewComment);
+      socket?.off('yt_auto_reply_progress', handleProgress);
+      socket?.off('new_youtube_comment', handleNewComment);
     };
   }, []);
 
@@ -131,7 +132,7 @@ export default function YouTubeTool() {
     setLoadingAccounts(true);
     try {
       const res = await api.get('/youtube/manual/accounts');
-      const fetchedAccounts = res.data.data.accounts || [];
+      const fetchedAccounts = Array.isArray(res.data?.data?.accounts) ? res.data.data.accounts : [];
       setAccounts(fetchedAccounts);
       if (fetchedAccounts.length > 0) {
         fetchMedia(fetchedAccounts[0]);
@@ -160,7 +161,7 @@ export default function YouTubeTool() {
       .finally(() => setLoadingStats(false));
 
       const res = await api.get(`/youtube/manual/${account._id}/media`);
-      setMediaItems(res.data.data.media || []);
+      setMediaItems(Array.isArray(res.data?.data?.media) ? res.data.data.media : []);
     } catch (err) {
       toast.error('Failed to fetch media for this account');
     } finally {
@@ -183,7 +184,7 @@ export default function YouTubeTool() {
     
     try {
       const res = await api.get(`/youtube/manual/${accountToUse._id}/media/${media.id}/comments`);
-      const fetchedComments = res.data.data.comments || [];
+      const fetchedComments = Array.isArray(res.data?.data?.comments) ? res.data.data.comments : [];
       const sortedComments = [...fetchedComments].sort((a, b) => {
         const dateA = a.snippet?.topLevelComment?.snippet?.publishedAt || a.publishedAt || a.createdAt;
         const dateB = b.snippet?.topLevelComment?.snippet?.publishedAt || b.publishedAt || b.createdAt;
@@ -411,13 +412,14 @@ export default function YouTubeTool() {
                     <div className="text-center text-slate-400 dark:text-gray-500 text-xs py-8">No comments on this video yet.</div>
                   ) : (
                     comments.map(comment => {
-                      const username = comment.snippet?.topLevelComment?.snippet?.authorDisplayName || comment.authorDisplayName || "Unknown";
+                      const username = String(comment.snippet?.topLevelComment?.snippet?.authorDisplayName || comment.authorDisplayName || "Unknown");
                       const text = comment.snippet?.topLevelComment?.snippet?.textDisplay || comment.text || "";
-                      const ts = comment.snippet?.topLevelComment?.snippet?.publishedAt || comment.publishedAt || comment.createdAt || comment.timestamp || new Date().toISOString();
+                      const ts = comment.snippet?.topLevelComment?.snippet?.publishedAt || comment.publishedAt || comment.createdAt || comment.created_time || comment.timestamp || new Date().toISOString();
                       // YouTube returns nested replies as `replies.comments`. The
                       // `replies.data` fallback keeps the view compatible with the
                       // normalized shapes returned by other social providers.
-                      const replies = comment.replies?.comments || comment.replies?.data || [];
+                      const rawReplies = comment.replies?.comments || comment.replies?.data;
+                      const replies = Array.isArray(rawReplies) ? rawReplies : [];
                       const parentCommentId = comment.snippet?.topLevelComment?.id || comment.id;
 
                       return (

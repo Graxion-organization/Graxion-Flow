@@ -804,11 +804,16 @@ export default function AutoDmBuilderModal({
               {/* Chat Canvas */}
               <div className="flex-1 overflow-y-auto custom-scrollbar p-4 space-y-3">
                 {/* Comment Trigger Context */}
-                {config.triggerType === 'KEYWORD' && config.keywords?.trim() && (
-                  <div className="text-center text-[11px] text-slate-400 pb-1">
-                    Triggered when user comments: {config.keywords}
-                  </div>
-                )}
+                {(() => {
+                  const keywordText = Array.isArray(config?.keywords)
+                    ? config.keywords.join(', ')
+                    : String(config?.keywords || '');
+                  return config?.triggerType === 'KEYWORD' && keywordText.trim() ? (
+                    <div className="text-center text-[11px] text-slate-400 pb-1">
+                      Triggered when user comments: {keywordText}
+                    </div>
+                  ) : null;
+                })()}
 
                 {/* Initial DM Message Card / Bubble */}
                 <div className="max-w-[88%] rounded-2xl bg-slate-100 dark:bg-zinc-900 border border-slate-200/70 dark:border-zinc-800 overflow-hidden">

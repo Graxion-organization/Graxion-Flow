@@ -82,12 +82,12 @@ export default function LinkedInTool() {
       }
     };
 
-    socket.on('li_auto_reply_progress', handleProgress);
-    socket.on('new_linkedin_comment', handleNewComment);
+    socket?.on('li_auto_reply_progress', handleProgress);
+    socket?.on('new_linkedin_comment', handleNewComment);
 
     return () => {
-      socket.off('li_auto_reply_progress', handleProgress);
-      socket.off('new_linkedin_comment', handleNewComment);
+      socket?.off('li_auto_reply_progress', handleProgress);
+      socket?.off('new_linkedin_comment', handleNewComment);
     };
   }, []);
 
@@ -130,7 +130,8 @@ export default function LinkedInTool() {
     setLoadingAccounts(true);
     try {
       const res = await api.get('/social-hub/linkedin/manual/accounts');
-      const fetchedAccounts = res.data.data.accounts || res.data.accounts || [];
+      const rawAccounts = res.data?.data?.accounts || res.data?.accounts;
+      const fetchedAccounts = Array.isArray(rawAccounts) ? rawAccounts : [];
       setAccounts(fetchedAccounts);
       if (fetchedAccounts.length > 0) {
         fetchMedia(fetchedAccounts[0]);
@@ -159,7 +160,8 @@ export default function LinkedInTool() {
       .finally(() => setLoadingStats(false));
 
       const res = await api.get(`/social-hub/linkedin/manual/${account._id}/media`);
-      setMediaItems(res.data.data.media || res.data.posts || []);
+      const rawMedia = res.data?.data?.media || res.data?.posts;
+      setMediaItems(Array.isArray(rawMedia) ? rawMedia : []);
     } catch (err) {
       toast.error('Failed to fetch media for this account');
     } finally {
@@ -182,7 +184,8 @@ export default function LinkedInTool() {
     
     try {
       const res = await api.get(`/social-hub/linkedin/manual/${accountToUse._id}/media/${media.id}/comments`);
-      const fetchedComments = res.data.data.comments || res.data.comments || [];
+      const rawComments = res.data?.data?.comments || res.data?.comments;
+      const fetchedComments = Array.isArray(rawComments) ? rawComments : [];
       const sortedComments = [...fetchedComments].sort((a, b) => new Date(b.createdAt || b.created || b.timestamp) - new Date(a.createdAt || a.created || a.timestamp));
       setComments(sortedComments);
     } catch (err) {
@@ -397,7 +400,7 @@ export default function LinkedInTool() {
                     <div className="text-center text-slate-400 dark:text-gray-500 text-xs py-8">No comments on this post yet.</div>
                   ) : (
                     comments.map(comment => {
-                      const username = comment.actor?.urn || comment.author || "LinkedIn User";
+                      const username = String(comment.actor?.urn || comment.author || "LinkedIn User");
                       const text = comment.message?.text || comment.text || "Comment text";
                       const ts = comment.timestamp || comment.createdAt || comment.created || new Date().toISOString();
 
@@ -427,8 +430,8 @@ export default function LinkedInTool() {
                           </div>
 
                           {/* Replies */}
-                          {(comment.replies)?.data?.map(reply => {
-                            const rUser = reply.username || reply.actor?.urn || "LinkedIn User";
+                          {(Array.isArray(comment.replies?.data) ? comment.replies.data : []).map(reply => {
+                            const rUser = String(reply.username || reply.actor?.urn || "LinkedIn User");
                             const rText = reply.text || reply.message?.text || "";
                             const rTs = reply.timestamp || reply.createdAt || reply.created || new Date().toISOString();
                             return (
@@ -459,7 +462,7 @@ export default function LinkedInTool() {
                   {selectedComment && (
                     <div className="flex items-center justify-between mb-2 px-1">
                       <span className="text-[11px] font-bold text-blue-500 flex items-center gap-1">
-                        Replying to @{selectedComment.username.substring(0, 15)}...
+                        Replying to @{String(selectedComment.username || 'user').substring(0, 15)}...
                       </span>
                       <button onClick={() => setSelectedComment(null)} className="text-[10px] font-bold text-rose-500 hover:text-rose-600 bg-rose-50 dark:bg-rose-500/10 px-2 py-0.5 rounded-md">Cancel Reply</button>
                     </div>

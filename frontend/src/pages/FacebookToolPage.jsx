@@ -83,12 +83,12 @@ export default function FacebookTool() {
       }
     };
 
-    socket.on('fb_auto_reply_progress', handleProgress);
-    socket.on('new_facebook_comment', handleNewComment);
+    socket?.on('fb_auto_reply_progress', handleProgress);
+    socket?.on('new_facebook_comment', handleNewComment);
 
     return () => {
-      socket.off('fb_auto_reply_progress', handleProgress);
-      socket.off('new_facebook_comment', handleNewComment);
+      socket?.off('fb_auto_reply_progress', handleProgress);
+      socket?.off('new_facebook_comment', handleNewComment);
     };
   }, []);
 
@@ -132,7 +132,7 @@ export default function FacebookTool() {
     try {
       // JWT via cookies
       const res = await api.get(`/facebook/manual/accounts`);
-      const fetchedAccounts = res.data.data.accounts || [];
+      const fetchedAccounts = Array.isArray(res.data?.data?.accounts) ? res.data.data.accounts : [];
       setAccounts(fetchedAccounts);
       if (fetchedAccounts.length > 0) {
         fetchMedia(fetchedAccounts[0]);
@@ -162,7 +162,7 @@ export default function FacebookTool() {
       .finally(() => setLoadingStats(false));
 
       const res = await api.get(`/facebook/manual/${account._id}/media`);
-      setMediaItems(res.data.data.media || []);
+      setMediaItems(Array.isArray(res.data?.data?.media) ? res.data.data.media : []);
     } catch (err) {
       toast.error('Failed to fetch media for this account');
     } finally {
@@ -185,7 +185,7 @@ export default function FacebookTool() {
     
     try {
       const res = await api.get(`/facebook/manual/${accountToUse._id}/media/${media.id}/comments`);
-      const fetchedComments = res.data.data.comments || [];
+      const fetchedComments = Array.isArray(res.data?.data?.comments) ? res.data.data.comments : [];
       const sortedComments = [...fetchedComments].sort((a, b) => new Date(b.created_time || b.timestamp || b.createdAt) - new Date(a.created_time || a.timestamp || a.createdAt));
       setComments(sortedComments);
     } catch (err) {

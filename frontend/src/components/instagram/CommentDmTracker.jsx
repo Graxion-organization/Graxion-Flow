@@ -126,20 +126,27 @@ export default function CommentDmTracker({
     return () => clearTimeout(t);
   }, [searchInput]);
 
+  const safeMediaItems = useMemo(
+    () => (Array.isArray(mediaItems) ? mediaItems : []),
+    [mediaItems]
+  );
+
   const mediaMap = useMemo(() => {
     const map = new Map();
-    mediaItems.forEach((m) => map.set(String(m.id), m));
+    safeMediaItems.forEach((m) => {
+      if (m?.id !== undefined && m?.id !== null) map.set(String(m.id), m);
+    });
     return map;
-  }, [mediaItems]);
+  }, [safeMediaItems]);
 
   const configuredMediaIds = useMemo(
-    () => new Set(automations.map((a) => String(a.mediaId))),
+    () => new Set(automations.filter((a) => a?.mediaId !== undefined && a?.mediaId !== null).map((a) => String(a.mediaId))),
     [automations]
   );
 
   const unconfiguredMedia = useMemo(
-    () => mediaItems.filter((m) => !configuredMediaIds.has(String(m.id))),
-    [mediaItems, configuredMediaIds]
+    () => safeMediaItems.filter((m) => m && !configuredMediaIds.has(String(m.id))),
+    [safeMediaItems, configuredMediaIds]
   );
 
   const fetchAutomations = useCallback(async (silent = false) => {
@@ -149,7 +156,7 @@ export default function CommentDmTracker({
       const res = await api.get('/post-automations', {
         params: { platform: 'instagram', accountId },
       });
-      const list = res.data?.data?.automations || [];
+      const list = Array.isArray(res.data?.data?.automations) ? res.data.data.automations : [];
       setAutomations(list);
       if (onAutomationsChanged) onAutomationsChanged(list);
     } catch (err) {
@@ -172,7 +179,7 @@ export default function CommentDmTracker({
       if (debouncedSearch) params.search = debouncedSearch;
 
       const res = await api.get('/post-automations/logs', { params });
-      setLogs(res.data?.data?.logs || []);
+      setLogs(Array.isArray(res.data?.data?.logs) ? res.data.data.logs : []);
       setSummary(res.data?.data?.summary || { total: 0, success: 0, failed: 0, notStarted: 0 });
     } catch (err) {
       if (!silent) toast.error('Failed to load Comment-to-DM delivery logs');
@@ -204,7 +211,7 @@ export default function CommentDmTracker({
       fetchAutomations(true);
       fetchLogs(true);
     };
-    socket.on('comment_dm_updated', handleCommentDmUpdated);
+    socket?.on('comment_dm_updated', handleCommentDmUpdated);
 
     const interval = setInterval(() => {
       if (!accountIdRef.current) return;
@@ -213,7 +220,7 @@ export default function CommentDmTracker({
     }, 15000);
 
     return () => {
-      socket.off('comment_dm_updated', handleCommentDmUpdated);
+      socket?.off('comment_dm_updated', handleCommentDmUpdated);
       clearInterval(interval);
     };
   }, [fetchAutomations, fetchLogs]);
@@ -539,7 +546,7 @@ export default function CommentDmTracker({
 
                         <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-md bg-slate-100 dark:bg-white/5 text-slate-600 dark:text-slate-300">
                           {auto.triggerType === 'KEYWORD'
-                            ? `Keywords: ${(auto.keywords || []).join(', ') || 'None'}`
+                            ? `Keywords: ${(Array.isArray(auto.keywords) ? auto.keywords.join(', ') : String(auto.keywords || '')) || 'None'}`
                             : 'All Comments'}
                         </span>
                       </div>
