@@ -165,7 +165,7 @@
   }
 
   .animate-view-fade {
-    animation: dashboard-fade-in 0.2s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+    animation: dashboard-fade-in 0.2s cubic-bezier(0.16, 1, 0.3, 1);
   }
 
   /* Shimmer effect for loading states */

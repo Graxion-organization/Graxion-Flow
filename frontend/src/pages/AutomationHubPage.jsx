@@ -19,7 +19,7 @@ export default function AutomationHubPage() {
   const activePlatform = PLATFORM_TABS.some((t) => t.key === candidate) ? candidate : 'instagram';
 
   return (
-    <div className="absolute inset-0 flex flex-col bg-slate-50 dark:bg-[#0b101e] animate-fade-in z-10">
+    <div className="h-full w-full min-h-0 flex flex-col bg-slate-50 dark:bg-[#0b101e] animate-fade-in">
       <div className="px-2 sm:px-4 lg:px-6 pt-2 sm:pt-3 lg:pt-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 mb-2.5 shrink-0">
         <p className="hidden sm:block text-xs sm:text-sm text-slate-500 dark:text-slate-400">
           Manage automated comment replies and DMs across connected social platforms.

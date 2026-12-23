@@ -9,6 +9,9 @@ import SEO from "./components/seo/SEO";
 import useCentralTracker from "./hooks/useCentralTracker";
 import OfflineIndicator from "./components/common/OfflineIndicator";
 import ConfirmDialogHost from "./components/common/ConfirmDialog";
+// Static layouts and wrappers (Kept static to ensure structural stability and avoid layout flashes)
+import DashboardLayout from "./components/dashboard/DashboardLayout";
+import ErrorBoundary from "./components/ErrorBoundary";
 
 // Traffic Tracker Component
 const TrafficTracker = () => {
@@ -44,9 +47,6 @@ const ScrollToTop = () => {
   return null;
 };
 
-// Static layouts and wrappers (Kept static to ensure structural stability and avoid layout flashes)
-import DashboardLayout from "./components/dashboard/DashboardLayout";
-import ErrorBoundary from "./components/ErrorBoundary";
 
 // Resilient lazy-loading helper with automatic retry on chunk failure
 const lazyWithRetry = (componentImport) =>

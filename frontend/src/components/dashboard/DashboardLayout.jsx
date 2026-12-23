@@ -1012,7 +1012,7 @@ export default function DashboardLayout() {
         </div>
       </aside>
 
-      <div className="flex-1 flex flex-col min-w-0">
+      <div className="flex-1 flex flex-col min-w-0 min-h-0">
         {/* Mobile Top Header (Visible on screens < 640px) */}
         <header className={`sm:hidden sticky top-0 z-30 px-3 py-2 border-b backdrop-blur-2xl transition-colors flex items-center justify-between gap-2 ${
           isDark ? "bg-[#0b101e]/95 border-white/10" : "bg-white/95 border-slate-200/90"
@@ -1303,7 +1303,7 @@ export default function DashboardLayout() {
           </div>
         </header>
 
-        <main className={`flex-1 ${location.pathname.startsWith('/app/conversations') ? 'overflow-hidden p-0' : 'overflow-y-auto px-3 sm:px-4 lg:px-6 py-4 sm:py-6 pb-6'} custom-scrollbar relative`}>
+        <main className={`flex-1 ${location.pathname.startsWith('/app/conversations') || location.pathname.startsWith('/app/automation') ? 'overflow-hidden p-0' : 'overflow-y-auto px-3 sm:px-4 lg:px-6 py-4 sm:py-6 pb-6'} custom-scrollbar relative`}>
           <div className="h-full animate-in fade-in duration-500 max-w-[1600px] mx-auto w-full">
             {!currentOrganization ? (
               <div className="flex flex-col items-center justify-center min-h-[60vh]">
@@ -1322,7 +1322,7 @@ export default function DashboardLayout() {
                 <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-[#FF6A00]"></div>
               </div>
             ) : (
-              <div className="space-y-6 min-h-full">
+              <div className={location.pathname.startsWith('/app/automation') ? 'h-full min-h-0' : 'space-y-6 min-h-full'}>
                 {/* Keep nested hub tabs (/app/telegram/* and /app/automation/*) mounted smoothly without flicker */}
                 <div
                   key={`${currentOrganization?._id || 'org'}_${
