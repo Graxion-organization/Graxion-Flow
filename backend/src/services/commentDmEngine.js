@@ -445,6 +445,7 @@ async function processCommentForAutomation({
     let metaMessageId = '';
     let deliveryFormat = '';
     let buttonsSentCount = 0;
+    let resolvedCommenterId = String(commenterId || '');
     let commentReplyStatus = existingLog?.commentReplyStatus || 'not_started';
 
     if (dmBody) {
@@ -459,13 +460,16 @@ async function processCommentForAutomation({
         metaMessageId = outcome.confirmation.messageId;
         deliveryFormat = outcome.deliveryFormat;
         buttonsSentCount = outcome.buttonsSentCount;
+        if (!resolvedCommenterId && outcome.confirmation.recipientId) {
+          resolvedCommenterId = String(outcome.confirmation.recipientId);
+        }
         dmReason = outcome.fallbackUsed
           ? `DM sent via ${outcome.deliveryFormat} fallback`
           : `DM sent successfully (${outcome.deliveryFormat})`;
 
         await mirrorAutoDmToInbox({
           igAccount,
-          recipientId: outcome.confirmation.recipientId || commenterId,
+          recipientId: outcome.confirmation.recipientId || resolvedCommenterId,
           recipientName: commenterUsername,
           content: dmBody,
           messageId: outcome.confirmation.messageId,
@@ -518,7 +522,7 @@ async function processCommentForAutomation({
       igAccount,
       mediaId: postAutomation.mediaId,
       commentId,
-      commenterId,
+      commenterId: resolvedCommenterId,
       commenterUsername,
       commentText,
       fields: {

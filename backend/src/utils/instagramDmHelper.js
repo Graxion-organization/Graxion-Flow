@@ -389,6 +389,9 @@ const buildInteractiveDmPlan = (automation) => {
       message: buildQuickRepliesMessage(text, buttons, automationId),
       buttons,
       fallbackFormat: buttons.length <= META_LIMITS.BUTTON_TEMPLATE_MAX_BUTTONS ? 'button_template' : null,
+      ...(buttons.length <= META_LIMITS.BUTTON_TEMPLATE_MAX_BUTTONS
+        ? { fallbackMessage: buildButtonTemplateMessage(text, buttons, automationId) }
+        : {}),
     };
   }
 

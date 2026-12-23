@@ -763,7 +763,8 @@ class InstagramService {
         { 
           params: { 
             access_token: this.accessToken,
-            fields: 'id,text,username,timestamp,replies{id,text,username,timestamp}'
+            fields: 'id,text,username,timestamp,replies{id,text,username,timestamp}',
+            limit: 50
           } 
         }
       );
