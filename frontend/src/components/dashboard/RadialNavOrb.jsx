@@ -1137,6 +1137,80 @@ export default function RadialNavOrb({
     };
   }, [hidden, open, stopPhysics, orbX, orbY]);
 
+  // Left-to-right swipe anywhere on screen closes the open radial navigation wheel
+  useEffect(() => {
+    if (hidden || !open) return undefined;
+    let startX = 0;
+    let startY = 0;
+    let startTime = 0;
+    let maxAbsDy = 0;
+    let valid = false;
+
+    const onTouchStart = (e) => {
+      if (e.touches.length !== 1) {
+        valid = false;
+        return;
+      }
+      const t = e.touches[0];
+      // Leave the outermost left 20px clear so Android/iOS system back gestures don't conflict
+      if (t.clientX <= 20) {
+        valid = false;
+        return;
+      }
+      startX = t.clientX;
+      startY = t.clientY;
+      startTime = performance.now();
+      maxAbsDy = 0;
+      valid = true;
+    };
+
+    const onTouchMove = (e) => {
+      if (!valid) return;
+      if (e.touches.length !== 1) {
+        valid = false;
+        return;
+      }
+      const absDy = Math.abs(e.touches[0].clientY - startY);
+      if (absDy > maxAbsDy) maxAbsDy = absDy;
+    };
+
+    const onTouchCancel = () => {
+      valid = false;
+    };
+
+    const onTouchEnd = (e) => {
+      if (!valid || !e.changedTouches.length) return;
+      valid = false;
+      const t = e.changedTouches[0];
+      const dx = t.clientX - startX; // positive = left-to-right swipe
+      const dy = Math.abs(t.clientY - startY);
+      const elapsed = Math.max(80, performance.now() - startTime);
+      // Mirror swipe-open thresholds and reject curved arc drags so wheel spinning stays intact
+      if (dx >= 68 && dx > dy * 1.5 && dx > maxAbsDy * 1.35 && elapsed <= 650) {
+        wheelDragRef.current.active = false;
+        wheelDragRef.current.samples = [];
+        pendingSwipeSpinRef.current = 0;
+        didDragRef.current = true;
+        stopWheelPhysics();
+        setOpen(false);
+        setTimeout(() => {
+          didDragRef.current = false;
+        }, 0);
+      }
+    };
+
+    window.addEventListener('touchstart', onTouchStart, { passive: true });
+    window.addEventListener('touchmove', onTouchMove, { passive: true });
+    window.addEventListener('touchend', onTouchEnd, { passive: true });
+    window.addEventListener('touchcancel', onTouchCancel, { passive: true });
+    return () => {
+      window.removeEventListener('touchstart', onTouchStart);
+      window.removeEventListener('touchmove', onTouchMove);
+      window.removeEventListener('touchend', onTouchEnd);
+      window.removeEventListener('touchcancel', onTouchCancel);
+    };
+  }, [hidden, open, stopWheelPhysics]);
+
   // Close automatically when navigating to a new route
   useEffect(() => {
     setOpen(false);
