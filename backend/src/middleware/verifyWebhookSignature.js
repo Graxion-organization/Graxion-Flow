@@ -10,14 +10,27 @@ const cleanSecret = (value) =>
   typeof value === 'string' ? value.trim().replace(/^['"]|['"]$/g, '') : value;
 
 exports.verifyMetaSignature = (req, res, next) => {
+  const isProduction = process.env.NODE_ENV === 'production';
+
   if (process.env.BYPASS_WEBHOOK_SIGNATURE === 'true') {
-    logger.info('[Webhook Signature] Bypassing signature verification (BYPASS_WEBHOOK_SIGNATURE=true)');
-    return next();
+    if (!isProduction) {
+      logger.info('[Webhook Signature] Bypassing signature verification (BYPASS_WEBHOOK_SIGNATURE=true, non-production)');
+      return next();
+    }
+    logger.warn('[Webhook Signature] Ignoring BYPASS_WEBHOOK_SIGNATURE=true in production environment.');
+  }
+
+  // Enforce strictly when explicitly enabled OR automatically in production (unless explicitly opted out with 'false')
+  const enforceStrict =
+    process.env.ENFORCE_WEBHOOK_SIGNATURE === 'true' ||
+    (isProduction && process.env.ENFORCE_WEBHOOK_SIGNATURE !== 'false');
+
+  if (isProduction && process.env.ENFORCE_WEBHOOK_SIGNATURE === 'false') {
+    logger.warn('[Webhook Signature] Security warning: ENFORCE_WEBHOOK_SIGNATURE=false is set in production.');
   }
 
   const signatureHeader = req.headers['x-hub-signature-256'];
-  const isProduction = process.env.NODE_ENV === 'production';
-  
+
   // Collect all available secrets (Instagram, Meta, Facebook, WhatsApp).
   // Secrets are trimmed/cleaned because values pasted with quotes into the
   // hosting dashboard would otherwise never match Meta's HMAC.
@@ -32,33 +45,34 @@ exports.verifyMetaSignature = (req, res, next) => {
 
   const hasAppSecret = appSecrets.length > 0;
 
-  if (!signatureHeader) {
-    if (process.env.ENFORCE_WEBHOOK_SIGNATURE === 'true') {
+  if (!signatureHeader || typeof signatureHeader !== 'string') {
+    if (enforceStrict) {
       logger.error('Missing X-Hub-Signature-256 header on incoming webhook request');
       return next(new AppError('Unauthorized: Webhook signature is missing.', 401));
     }
-    logger.warn('[Webhook Signature] Missing X-Hub-Signature-256 header. Allowing request (set ENFORCE_WEBHOOK_SIGNATURE=true to strictly block).');
+    logger.warn('[Webhook Signature] Missing X-Hub-Signature-256 header. Allowing request in non-strict mode.');
     return next();
   }
 
   if (!hasAppSecret) {
-    if (process.env.ENFORCE_WEBHOOK_SIGNATURE === 'true') {
+    if (enforceStrict) {
       logger.error('No Meta App Secrets are configured in environment variables');
       return next(new AppError('Server configuration error: Webhooks cannot be verified.', 500));
     }
-    logger.warn('[Webhook Signature] No Meta App Secrets configured in environment. Allowing incoming webhook.');
+    logger.warn('[Webhook Signature] No Meta App Secrets configured in environment. Allowing incoming webhook in non-strict mode.');
     return next();
   }
 
   try {
     const signatureParts = signatureHeader.split('=');
+    const signatureAlgo = signatureParts[0];
     const signatureHash = signatureParts[1];
 
-    if (!signatureHash) {
-      if (process.env.ENFORCE_WEBHOOK_SIGNATURE === 'true') {
+    if (signatureParts.length !== 2 || signatureAlgo !== 'sha256' || !signatureHash) {
+      if (enforceStrict) {
         return next(new AppError('Unauthorized: Invalid signature format.', 401));
       }
-      logger.warn('[Webhook Signature] Invalid signature format, allowing request.');
+      logger.warn('[Webhook Signature] Invalid signature format, allowing request in non-strict mode.');
       return next();
     }
 
@@ -84,20 +98,18 @@ exports.verifyMetaSignature = (req, res, next) => {
     if (!isValid) {
       const safeSecrets = appSecrets.map(s => s ? s.substring(0, 3) + '***' : 'null');
       logger.warn(`[Webhook Signature Warning] Signature mismatch for ${req.originalUrl}. Tested secrets: ${safeSecrets.join(', ')}.`);
-      
-      if (process.env.ENFORCE_WEBHOOK_SIGNATURE === 'true') {
-        logger.error(`[DEBUG] Received Hash: ${signatureHash}`);
-        logger.error(`[DEBUG] req.rawBody length: ${payload.length}`);
+
+      if (enforceStrict) {
         return next(new AppError('Unauthorized: Webhook signature mismatch.', 401));
       }
 
-      logger.info('[Webhook Signature] Allowing webhook through despite mismatch (ENFORCE_WEBHOOK_SIGNATURE is not true).');
+      logger.info('[Webhook Signature] Allowing webhook through despite mismatch in non-strict mode.');
     }
 
     next();
   } catch (err) {
     logger.error('Webhook signature verification error:', err);
-    if (process.env.ENFORCE_WEBHOOK_SIGNATURE === 'true') {
+    if (enforceStrict) {
       return next(new AppError('Unauthorized: Signature verification error.', 401));
     }
     next();

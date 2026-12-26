@@ -205,14 +205,7 @@ exports.processWebhookPayload = async (body) => {
     }
 
     if (!igAccount) {
-      igAccount = await InstagramAccount.findOne({ isActive: true }).select('+pageAccessToken +instagramAccessToken');
-      if (igAccount) {
-        logger.info(`[ACCOUNT_MATCHED_FALLBACK] Matched active Instagram account ${igAccount.igAccountId} for entry ${igAccountId}`);
-      }
-    }
-
-    if (!igAccount) {
-      logger.warn(`[ACCOUNT_NOT_FOUND] No active Instagram account for ID: ${igAccountId}`);
+      logger.warn(`[ACCOUNT_NOT_FOUND] No matching Instagram account found for webhook entry ID: ${igAccountId}. Ignoring event to prevent cross-account routing.`);
       continue;
     }
 

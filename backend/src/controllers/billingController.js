@@ -122,33 +122,36 @@ const processPartnerCommission = async (user, paymentAmountInRupees, planCode, p
 
 exports.getPlans = async (req, res, next) => {
   try {
-    // Auto-seed or update plans
+    // Seed default plans ONLY when missing so admin edits are never overwritten
     const defaultPlans = [
       { name: 'Starter', code: 'starter', price: 599, credits: 500, messageLimit: 1000, agentLimit: 3 },
       { name: 'Pro', code: 'pro', price: 799, credits: 2000, messageLimit: 5000, agentLimit: 10 },
       { name: 'Enterprise', code: 'enterprise', price: 999, credits: 10000, messageLimit: 50000, agentLimit: 50 }
     ];
-    
+
     for (const dp of defaultPlans) {
       await Plan.findOneAndUpdate(
-        { code: dp.code }, 
-        { price: dp.price, messageLimit: dp.messageLimit, agentLimit: dp.agentLimit, credits: dp.credits },
+        { code: dp.code },
+        { $setOnInsert: dp },
         { upsert: true, setDefaultsOnInsert: true }
       );
     }
 
-    const plans = await Plan.find({ isActive: true });
+    const plans = await Plan.find({ isActive: true }).sort({ price: 1 });
     res.status(200).json({
       status: 'success',
       data: {
         plans: plans.map((p) => ({
           id: p.code,
+          _id: p._id,
           label: p.name,
           amount: p.price * 100, // Razorpay amount in paisa
           amountInRupees: p.price,
           messages: p.messageLimit,
           agents: p.agentLimit,
           credits: p.credits,
+          postCreditCost: p.postCreditCost,
+          agentMsgCreditCost: p.agentMsgCreditCost,
           description: p.description,
         })),
         currentPlan: req.user.subscription?.plan,
@@ -162,22 +165,25 @@ exports.getPlans = async (req, res, next) => {
 // WA-004: Create Order / Subscription (Production Razorpay Order Creation)
 exports.createSubscription = async (req, res, next) => {
   try {
-    const planId = req.body.planId || req.body.plan;
-    const numberOfOrgs = parseInt(req.body.numberOfOrgs) || 1;
+    const planId = String(req.body.planId || req.body.plan || '').trim().toLowerCase();
+    const numberOfOrgs = Math.max(1, parseInt(req.body.numberOfOrgs, 10) || 1);
     const { customerStateCode } = req.body;
 
     // Check if Cashfree is selected
     const gateway = req.body.gateway || 'razorpay';
-    
-    // Fetch plan
-    let planInfo = await Plan.findOne({ code: planId, isActive: true });
-    if (!planInfo) {
-      const defaultPlans = {
-        starter: { name: 'Starter', price: 599, messageLimit: 1000, agentLimit: 3, credits: 500 },
-        pro: { name: 'Pro', price: 799, messageLimit: 5000, agentLimit: 10, credits: 2000 },
-        enterprise: { name: 'Enterprise', price: 999, messageLimit: 50000, agentLimit: 50, credits: 10000 },
-      };
-      planInfo = defaultPlans[planId] || defaultPlans.starter;
+
+    if (!planId) {
+      return next(new AppError('Please select a valid plan.', 400));
+    }
+
+    // Fetch live plan from DB; never silently fall back for unknown or deactivated plans
+    let planInfo = await Plan.findOne({ code: planId });
+    if (planInfo) {
+      if (!planInfo.isActive) {
+        return next(new AppError('Selected plan is currently inactive.', 400));
+      }
+    } else {
+      planInfo = DEFAULT_PLAN_SPECS[planId] || null;
     }
     if (!planInfo) return next(new AppError('Invalid plan selected.', 400));
     

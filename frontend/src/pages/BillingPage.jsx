@@ -7,10 +7,10 @@ import toast from 'react-hot-toast';
 import CustomQuoteModal from '../components/dashboard/CustomQuoteModal';
 
 const PLAN_ICONS = { starter: Zap, pro: Crown, enterprise: Building2 };
-const PLAN_FEATURES = {
-  starter: ['1,000 messages/month', '3 AI agents', 'OpenAI + Claude support', 'Basic analytics', 'Email support'],
-  pro: ['5,000 messages/month', '10 AI agents', 'All AI models', 'Advanced analytics', 'Priority support', 'Business hours config'],
-  enterprise: ['50,000 messages/month', '50 AI agents', 'All features', 'Custom analytics', 'Dedicated support', 'SLA guarantee'],
+const PLAN_PERKS = {
+  starter: ['OpenAI + Claude support', 'Basic analytics', 'Email support'],
+  pro: ['All AI models', 'Advanced analytics', 'Priority support', 'Business hours config'],
+  enterprise: ['All features', 'Custom analytics', 'Dedicated support', 'SLA guarantee'],
 };
 
 export default function BillingPage() {
@@ -380,8 +380,14 @@ export default function BillingPage() {
               </div>
 
               <ul className="space-y-2.5 mb-6">
-                {(PLAN_FEATURES[plan.id] || [`${plan.credits?.toLocaleString() || 0} Credits Included`, `${plan.messages?.toLocaleString() || 0} Messages / Month`, `${plan.agents || 0} Active AI Agents`, plan.description || 'Premium features']).map((f) => (
-                  <li key={f} className={`flex items-center gap-2 text-sm ${'text-slate-700 dark:text-slate-300'}`}>
+                {[
+                  `${Number(plan.messages || 0).toLocaleString()} messages/month`,
+                  `${Number(plan.agents || 0).toLocaleString()} AI agents`,
+                  `${Number(plan.credits || 0).toLocaleString()} credits included`,
+                  ...(plan.description ? [plan.description] : []),
+                  ...(PLAN_PERKS[plan.id] || ['Premium features']),
+                ].map((f, idx) => (
+                  <li key={`${plan.id}-feat-${idx}`} className={`flex items-center gap-2 text-sm ${'text-slate-700 dark:text-slate-300'}`}>
                     <Check size={15} className="shrink-0" style={{ color: '#FF6A00' }} />
                     {f}
                   </li>

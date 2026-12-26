@@ -881,10 +881,60 @@ exports.createPlan = async (req, res, next) => {
  */
 exports.updatePlan = async (req, res, next) => {
   try {
-    const plan = await Plan.findByIdAndUpdate(req.params.id, req.body, {
-      new: true,
-      runValidators: true
-    });
+    if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
+      return next(new AppError('Invalid plan ID', 400));
+    }
+
+    const body = req.body || {};
+    const updates = {};
+
+    if (body.name !== undefined) {
+      const cleanName = String(body.name).trim();
+      if (!cleanName) return next(new AppError('Plan name cannot be empty', 400));
+      updates.name = cleanName;
+    }
+    if (body.code !== undefined) {
+      const cleanCode = String(body.code).trim().toLowerCase();
+      if (!cleanCode) return next(new AppError('Plan code cannot be empty', 400));
+      updates.code = cleanCode;
+    }
+    if (body.description !== undefined) {
+      updates.description = String(body.description).trim();
+    }
+    if (body.isActive !== undefined) {
+      updates.isActive = Boolean(body.isActive);
+    }
+
+    const numericFields = [
+      'price',
+      'credits',
+      'messageLimit',
+      'agentLimit',
+      'postCreditCost',
+      'agentMsgCreditCost',
+    ];
+    for (const field of numericFields) {
+      if (body[field] !== undefined && body[field] !== '') {
+        const num = Number(body[field]);
+        if (!Number.isFinite(num) || num < 0) {
+          return next(new AppError(`${field} must be a non-negative number`, 400));
+        }
+        updates[field] = num;
+      }
+    }
+
+    if (Object.keys(updates).length === 0) {
+      return next(new AppError('No valid plan fields provided to update', 400));
+    }
+
+    const plan = await Plan.findByIdAndUpdate(
+      req.params.id,
+      { $set: updates },
+      {
+        new: true,
+        runValidators: true,
+      }
+    );
 
     if (!plan) {
       return next(new AppError('Plan not found', 404));
@@ -895,6 +945,9 @@ exports.updatePlan = async (req, res, next) => {
       data: { plan }
     });
   } catch (err) {
+    if (err && (err.code === 11000 || err.code === 11001)) {
+      return next(new AppError('Plan name or code already exists', 409));
+    }
     next(err);
   }
 };

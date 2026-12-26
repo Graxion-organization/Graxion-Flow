@@ -345,6 +345,25 @@ exports.saveAutomation = async (req, res, next) => {
 
     if (automation) {
       const wasActive = Boolean(automation.isActive);
+      // Snapshot behavior fields BEFORE mutation so linked-post customization is detected accurately
+      const prevTriggerType = automation.triggerType;
+      const prevKeywords = Array.isArray(automation.keywords)
+        ? automation.keywords.map((k) => String(k).trim().toLowerCase())
+        : [];
+      const prevDmMessage = String(automation.dmMessage || '').trim();
+      const prevCommentReply = String(automation.commentReply || '').trim();
+      const prevTemplateType = automation.templateType || 'auto';
+      const prevBtnsSig = JSON.stringify(
+        (automation.buttons || []).map((b) => [
+          b.buttonId,
+          b.title,
+          b.actionType,
+          b.responseMessage || '',
+          b.url || '',
+          b.urlButtonTitle || '',
+        ])
+      );
+
       // Preserve historical clickCount for existing buttons matched by buttonId
       const existingClicks = new Map(
         (automation.buttons || []).map((b) => [b.buttonId, b.clickCount || 0])
@@ -379,16 +398,23 @@ exports.saveAutomation = async (req, res, next) => {
         automation.mediaType = validApplyTo === 'ALL' ? 'ALL POSTS' : 'REELS ONLY';
       } else {
         if (automation.sourceTemplateId) {
-          const prevKeywords = Array.isArray(automation.keywords) ? automation.keywords.map((k) => String(k).trim().toLowerCase()) : [];
           const nextKeywords = cleanKeywords.map((k) => String(k).trim().toLowerCase());
-          const prevBtnsSig = JSON.stringify((automation.buttons || []).map((b) => [b.buttonId, b.title, b.actionType, b.responseMessage || '', b.url || '', b.urlButtonTitle || '']));
-          const nextBtnsSig = JSON.stringify(normalizedButtons.map((b) => [b.buttonId, b.title, b.actionType, b.responseMessage || '', b.url || '', b.urlButtonTitle || '']));
+          const nextBtnsSig = JSON.stringify(
+            normalizedButtons.map((b) => [
+              b.buttonId,
+              b.title,
+              b.actionType,
+              b.responseMessage || '',
+              b.url || '',
+              b.urlButtonTitle || '',
+            ])
+          );
           const behaviorChanged =
-            automation.triggerType !== triggerType ||
+            prevTriggerType !== triggerType ||
             prevKeywords.join('|') !== nextKeywords.join('|') ||
-            String(automation.dmMessage || '').trim() !== String(dmMessage).trim() ||
-            String(automation.commentReply || '').trim() !== String(commentReply).trim() ||
-            (automation.templateType || 'auto') !== validTemplateType ||
+            prevDmMessage !== String(dmMessage).trim() ||
+            prevCommentReply !== String(commentReply).trim() ||
+            prevTemplateType !== validTemplateType ||
             prevBtnsSig !== nextBtnsSig;
           if (behaviorChanged) {
             automation.isCustomized = true;
@@ -805,19 +831,27 @@ exports.applyAutomationToMedia = async (req, res, next) => {
 };
 
 exports.retryLog = async (req, res, next) => {
+  const RETRY_LOCK_TTL_MS = 90 * 1000;
+  let claimedLog = null;
+  let finalized = false;
+
   try {
     if (!mongoose.Types.ObjectId.isValid(req.params.logId)) {
       return next(new AppError('Invalid log ID', 400));
     }
 
-    const logDoc = await CommentDmLog.findOne({
+    const existingLog = await CommentDmLog.findOne({
       _id: req.params.logId,
       organization: req.organization._id,
     });
-    if (!logDoc) return next(new AppError('Comment DM log not found', 404));
+    if (!existingLog) return next(new AppError('Comment DM log not found', 404));
+
+    if (existingLog.dmStatus === 'success') {
+      return next(new AppError('DM has already been sent for this comment.', 400));
+    }
 
     const igAccount = await InstagramAccount.findOne({
-      _id: logDoc.accountId,
+      _id: existingLog.accountId,
       organization: req.organization._id,
     }).select('+pageAccessToken +instagramAccessToken');
 
@@ -826,61 +860,87 @@ exports.retryLog = async (req, res, next) => {
       return next(new AppError('Connected Instagram account or access token not found', 404));
     }
 
-    const automation = logDoc.automationId
-      ? await PostAutomation.findOne({ _id: logDoc.automationId, organization: req.organization._id })
+    const automation = existingLog.automationId
+      ? await PostAutomation.findOne({ _id: existingLog.automationId, organization: req.organization._id })
       : await PostAutomation.findOne({
           organization: req.organization._id,
           platform: 'instagram',
           accountId: igAccount._id,
-          mediaId: logDoc.mediaId,
+          mediaId: existingLog.mediaId,
         });
 
     if (!automation || !automation.dmMessage) {
       return next(new AppError('No Comment-to-DM rule found for this post. Configure Auto-DM first.', 400));
     }
 
+    // Atomically claim the log row so double-clicks or concurrent retries cannot double-send DMs
+    const now = new Date();
+    const staleLockCutoff = new Date(Date.now() - RETRY_LOCK_TTL_MS);
+    claimedLog = await CommentDmLog.findOneAndUpdate(
+      {
+        _id: existingLog._id,
+        organization: req.organization._id,
+        dmStatus: { $nin: ['success'] },
+        $or: [
+          { dmStatus: { $ne: 'processing' } },
+          { processingLockAt: null },
+          { processingLockAt: { $lte: staleLockCutoff } },
+        ],
+      },
+      {
+        $set: {
+          dmStatus: 'processing',
+          processingLockAt: now,
+          lastAttemptAt: now,
+          automationId: automation._id,
+        },
+        $inc: { attempts: 1 },
+      },
+      { new: true }
+    );
+
+    if (!claimedLog) {
+      return next(new AppError('DM is already sent or currently being processed for this comment.', 409));
+    }
+
     const igService = InstagramService.fromAccount(igAccount);
     const dmBody = composeDmBody(automation);
-
-    logDoc.attempts = (logDoc.attempts || 0) + 1;
-    logDoc.lastAttemptAt = new Date();
-    logDoc.automationId = automation._id;
 
     try {
       const outcome = await sendAutomationInitialDm({
         igService,
         igAccount,
-        commentId: logDoc.commentId,
+        commentId: claimedLog.commentId,
         postAutomation: automation,
       });
-      logDoc.dmStatus = 'success';
-      logDoc.processingLockAt = null;
-      logDoc.dmMessageSent = dmBody;
-      logDoc.metaMessageId = outcome.confirmation.messageId;
-      logDoc.deliveryFormat = outcome.deliveryFormat;
-      logDoc.buttonsSentCount = outcome.buttonsSentCount;
-      logDoc.reason = outcome.fallbackUsed
+      claimedLog.dmStatus = 'success';
+      claimedLog.processingLockAt = null;
+      claimedLog.dmMessageSent = dmBody;
+      claimedLog.metaMessageId = outcome.confirmation.messageId;
+      claimedLog.deliveryFormat = outcome.deliveryFormat;
+      claimedLog.buttonsSentCount = outcome.buttonsSentCount;
+      claimedLog.reason = outcome.fallbackUsed
         ? `DM sent via ${outcome.deliveryFormat} fallback`
         : `DM sent successfully (${outcome.deliveryFormat})`;
 
       await mirrorAutoDmToInbox({
         igAccount,
-        recipientId: outcome.confirmation.recipientId || logDoc.commenterId,
-        recipientName: logDoc.commenterUsername,
+        recipientId: outcome.confirmation.recipientId || claimedLog.commenterId,
+        recipientName: claimedLog.commenterUsername,
         content: dmBody,
         messageId: outcome.confirmation.messageId,
         deliveryFormat: outcome.deliveryFormat,
         buttons: normalizeAutomationButtons(automation),
         automationId: automation._id,
-        commentId: logDoc.commentId,
+        commentId: claimedLog.commentId,
         isTest: false,
       });
     } catch (dmErr) {
-      logDoc.dmStatus = 'failed';
-      logDoc.processingLockAt = null;
+      claimedLog.dmStatus = 'failed';
+      claimedLog.processingLockAt = null;
       const metaErr = dmErr.response?.data?.error;
-      logDoc.reason = InstagramService.formatPrivateReplyError(dmErr, igAccount.authMethod);
-      logger.error(`[retryLog] Failed private reply for comment ${logDoc.commentId}: ${logDoc.reason}`, {
+      claimedLog.reason = InstagramService.formatPrivateReplyError(dmErr, igAccount.authMethod);
+      logger.error(`[retryLog] Failed private reply for comment ${claimedLog.commentId}: ${claimedLog.reason}`, {
         service: 'instagram',
         provider: 'meta',
         stage: 'retry_comment_dm',
@@ -891,36 +951,43 @@ exports.retryLog = async (req, res, next) => {
         errorCode: metaErr?.code,
         statusCode: dmErr.response?.status,
         responseBody: dmErr.response?.data,
-        commentId: logDoc.commentId,
+        commentId: claimedLog.commentId,
         automationId: automation._id,
       });
     }
 
-    if (automation.commentReply && logDoc.commentReplyStatus !== 'success') {
+    if (automation.commentReply && claimedLog.commentReplyStatus !== 'success') {
       try {
-        await igService.replyToComment(igAccount.igAccountId, logDoc.commentId, automation.commentReply);
-        logDoc.commentReplyStatus = 'success';
+        await igService.replyToComment(igAccount.igAccountId, claimedLog.commentId, automation.commentReply);
+        claimedLog.commentReplyStatus = 'success';
       } catch (replyErr) {
-        logDoc.commentReplyStatus = 'failed';
+        claimedLog.commentReplyStatus = 'failed';
       }
     }
 
-    await logDoc.save();
+    await claimedLog.save();
+    finalized = true;
 
     if (igAccount.user) {
       emitToUser(
         igAccount.user.toString(),
         'comment_dm_updated',
-        { log: logDoc.toObject(), accountId: igAccount._id.toString() },
+        { log: claimedLog.toObject(), accountId: igAccount._id.toString() },
         req.organization._id.toString()
       );
     }
 
     res.status(200).json({
       status: 'success',
-      data: { log: logDoc },
+      data: { log: claimedLog },
     });
   } catch (err) {
+    if (claimedLog && !finalized) {
+      await CommentDmLog.updateOne(
+        { _id: claimedLog._id, dmStatus: 'processing' },
+        { $set: { dmStatus: 'failed', processingLockAt: null, reason: err.message || 'Retry failed unexpectedly' } }
+      ).catch(() => {});
+    }
     logger.error('Error in retryLog:', err);
     next(err);
   }
