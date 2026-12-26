@@ -35,6 +35,22 @@ const safeCompareStrings = (a, b) => {
   return crypto.timingSafeEqual(bufA, bufB);
 };
 
+const normalizeCustomerPhone = (raw) => {
+  if (!raw) return '';
+  let digits = String(raw).replace(/\D/g, '');
+  if (!digits) return '';
+  if (digits.length === 12 && digits.startsWith('91')) {
+    digits = digits.slice(2);
+  } else if (digits.length === 11 && digits.startsWith('0')) {
+    digits = digits.slice(1);
+  }
+  // Reject repeated dummy numbers like 9999999999 or 0000000000
+  if (/^(\d)\1+$/.test(digits)) return '';
+  if (/^[6-9]\d{9}$/.test(digits)) return digits;
+  if (/^\d{10,15}$/.test(digits)) return digits;
+  return '';
+};
+
 const resolvePlanSpec = async (planCode) => {
   const dbPlan = await Plan.findOne({ code: planCode, isActive: true });
   if (dbPlan) return dbPlan;
@@ -206,10 +222,20 @@ exports.createSubscription = async (req, res, next) => {
         return next(new AppError('Cashfree payment gateway is not configured.', 500));
       }
 
-      const env = process.env.CASHFREE_ENV === 'PRODUCTION' 
-        ? CFEnvironment.PRODUCTION 
+      const rawInputPhone = req.body.customerPhone || req.body.phone || '';
+      const validPhone = normalizeCustomerPhone(rawInputPhone) || normalizeCustomerPhone(req.user?.phone);
+      if (!validPhone) {
+        return next(new AppError('Please enter a valid 10-digit mobile number to continue with Cashfree payment.', 400));
+      }
+
+      if (validPhone !== normalizeCustomerPhone(req.user?.phone)) {
+        await User.findByIdAndUpdate(req.user._id, { $set: { phone: validPhone } }).catch(() => {});
+      }
+
+      const env = process.env.CASHFREE_ENV === 'PRODUCTION'
+        ? CFEnvironment.PRODUCTION
         : CFEnvironment.SANDBOX;
-      
+
       const cashfree = new Cashfree(env, process.env.CASHFREE_APP_ID, process.env.CASHFREE_SECRET_KEY);
 
       const request = {
@@ -218,7 +244,7 @@ exports.createSubscription = async (req, res, next) => {
         customer_details: {
           customer_id: req.user._id.toString(),
           customer_email: req.user.email,
-          customer_phone: "9999999999",
+          customer_phone: validPhone,
           customer_name: req.user.name || "Customer"
         },
         order_meta: {

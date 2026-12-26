@@ -27,6 +27,8 @@ export default function BillingPage() {
   const [loadingCredits, setLoadingCredits] = useState(false);
   const [isCustomQuoteModalOpen, setIsCustomQuoteModalOpen] = useState(false);
   const [gatewayModalPlan, setGatewayModalPlan] = useState(null);
+  const [customerPhone, setCustomerPhone] = useState('');
+  const [phoneError, setPhoneError] = useState('');
   const [isDark, setIsDark] = useState((localStorage.getItem('app-theme') || 'dark') === 'dark');
   const { user, fetchUser } = useAuthStore();
   const { branding } = useBrandingStore();
@@ -40,6 +42,21 @@ export default function BillingPage() {
       setNumberOfOrgs(user.subscription.orgLimit);
     }
   }, [user?.subscription?.orgLimit]);
+
+  useEffect(() => {
+    if (user?.phone) {
+      setCustomerPhone((prev) => prev || user.phone);
+    }
+  }, [user?.phone]);
+
+  const normalizePhoneInput = (raw) => {
+    let digits = String(raw || '').replace(/\D/g, '');
+    if (digits.length === 12 && digits.startsWith('91')) digits = digits.slice(2);
+    else if (digits.length === 11 && digits.startsWith('0')) digits = digits.slice(1);
+    if (!digits || /^(\d)\1+$/.test(digits)) return '';
+    if (/^[6-9]\d{9}$/.test(digits) || /^\d{10,15}$/.test(digits)) return digits;
+    return '';
+  };
 
   useEffect(() => {
     if (!isRazorpayEnabled && isCashfreeEnabled) {
@@ -87,15 +104,24 @@ export default function BillingPage() {
     }).catch(() => {}).finally(() => setLoadingCredits(false));
   };
 
-  const initiateCheckout = async (planId, selectedGateway = gateway) => {
+  const initiateCheckout = async (planId, selectedGateway = gateway, phoneOverride = '') => {
     if (!isRazorpayEnabled && !isCashfreeEnabled) {
       toast.error('Payments are currently disabled.');
       return;
     }
 
+    const cleanPhone = selectedGateway === 'cashfree'
+      ? normalizePhoneInput(phoneOverride || customerPhone || user?.phone)
+      : '';
+    if (selectedGateway === 'cashfree' && !cleanPhone) {
+      setPhoneError('Enter a valid 10-digit mobile number for Cashfree.');
+      setGatewayModalPlan(planId);
+      return;
+    }
+
     setPaying(planId);
     try {
-      const orderRes = await billingAPI.createOrder(planId, selectedGateway, numberOfOrgs);
+      const orderRes = await billingAPI.createOrder(planId, selectedGateway, numberOfOrgs, cleanPhone);
       const orderData = orderRes.data?.data;
       const planLabel = orderData?.planLabel || 'Plan';
 
@@ -201,13 +227,19 @@ export default function BillingPage() {
   };
 
   const handleUpgrade = (planId) => {
+    setPhoneError('');
     if (isRazorpayEnabled && isCashfreeEnabled) {
       // Both gateways enabled: Open gateway choice dialogue
       setGatewayModalPlan(planId);
     } else if (isRazorpayEnabled) {
       initiateCheckout(planId, 'razorpay');
     } else if (isCashfreeEnabled) {
-      initiateCheckout(planId, 'cashfree');
+      const cleanPhone = normalizePhoneInput(customerPhone || user?.phone);
+      if (!cleanPhone) {
+        setGatewayModalPlan(planId);
+      } else {
+        initiateCheckout(planId, 'cashfree', cleanPhone);
+      }
     } else {
       toast.error('Payments are currently disabled.');
     }
@@ -566,6 +598,34 @@ export default function BillingPage() {
               Choose your preferred payment gateway to proceed with the <strong className="capitalize text-[#FF6A00]">{gatewayModalPlan} Plan</strong>:
             </p>
 
+            {isCashfreeEnabled && (
+              <div className="mb-4">
+                <label className="block text-xs font-semibold mb-1.5 text-slate-700 dark:text-slate-300">
+                  Mobile Number <span className="font-normal text-slate-400">(required for Cashfree)</span>
+                </label>
+                <input
+                  type="tel"
+                  inputMode="numeric"
+                  placeholder="Enter 10-digit mobile number"
+                  value={customerPhone}
+                  onChange={(e) => {
+                    setCustomerPhone(e.target.value);
+                    if (phoneError) setPhoneError('');
+                  }}
+                  className={`w-full px-3.5 py-2.5 rounded-xl border text-sm outline-none transition-colors ${
+                    phoneError
+                      ? 'border-rose-500 focus:ring-2 focus:ring-rose-500/30'
+                      : isDark
+                      ? 'bg-white/5 border-white/15 text-white focus:border-[#FF6A00]'
+                      : 'bg-slate-50 border-slate-300 text-slate-900 focus:border-[#FF6A00]'
+                  }`}
+                />
+                {phoneError && (
+                  <p className="mt-1 text-xs text-rose-500">{phoneError}</p>
+                )}
+              </div>
+            )}
+
             <div className="space-y-3.5">
               {isRazorpayEnabled && (
                 <button
@@ -573,6 +633,7 @@ export default function BillingPage() {
                   onClick={() => {
                     const selectedPlan = gatewayModalPlan;
                     setGatewayModalPlan(null);
+                    setPhoneError('');
                     initiateCheckout(selectedPlan, 'razorpay');
                   }}
                   className={`w-full flex items-center justify-between p-4 rounded-2xl border transition-all text-left group ${
@@ -600,9 +661,15 @@ export default function BillingPage() {
                 <button
                   type="button"
                   onClick={() => {
+                    const cleanPhone = normalizePhoneInput(customerPhone);
+                    if (!cleanPhone) {
+                      setPhoneError('Enter a valid 10-digit mobile number for Cashfree.');
+                      return;
+                    }
                     const selectedPlan = gatewayModalPlan;
+                    setPhoneError('');
                     setGatewayModalPlan(null);
-                    initiateCheckout(selectedPlan, 'cashfree');
+                    initiateCheckout(selectedPlan, 'cashfree', cleanPhone);
                   }}
                   className={`w-full flex items-center justify-between p-4 rounded-2xl border transition-all text-left group ${
                     isDark 
