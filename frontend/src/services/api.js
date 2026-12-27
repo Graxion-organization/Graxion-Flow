@@ -139,7 +139,7 @@ api.interceptors.response.use(
           window.location.reload();
         }
       }
-    } else if (error.response?.status !== 401) {
+    } else if (error.response?.status !== 401 && !originalRequest?.skipErrorToast) {
       toast.error(message);
     }
 
@@ -446,7 +446,7 @@ export const featureFlagAPI = {
 
 // Contacts
 export const contactAPI = {
-  getAll: (params) => api.get('/contacts', { params }),
+  getAll: (params, config = {}) => api.get('/contacts', { params, ...config }),
   getOne: (id) => api.get(`/contacts/${id}`),
   create: (data) => api.post('/contacts', data),
   update: (id, data) => api.patch(`/contacts/${id}`, data),

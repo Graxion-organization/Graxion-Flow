@@ -186,10 +186,20 @@
     style.textContent =
       '*{box-sizing:border-box;margin:0;padding:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}' +
       '.gx-wrap{position:relative;display:flex;flex-direction:column;align-items:' + (isLeft ? 'flex-start' : 'flex-end') + ';gap:12px}' +
-      '.gx-btn{width:' + btnSizePx + 'px;height:' + btnSizePx + 'px;border-radius:9999px;border:none;background:' + color + ';color:#fff;cursor:pointer;display:flex;align-items:center;justify-content:center;box-shadow:0 10px 28px rgba(15,23,42,.24);overflow:hidden;transition:transform .16s ease,box-shadow .16s ease;padding:0;flex-shrink:0}' +
-      '.gx-btn:hover{transform:scale(1.06);box-shadow:0 14px 34px rgba(15,23,42,.3)}' +
+      '.gx-btn-wrap{position:relative;width:' + btnSizePx + 'px;height:' + btnSizePx + 'px;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0}' +
+      '.gx-wave-ring{position:absolute;inset:0;border-radius:9999px;border:1.5px solid ' + color + ';background:transparent;opacity:0;pointer-events:none;z-index:0;transform:scale(1);will-change:transform,opacity}' +
+      '.gx-btn-wrap:not(.open) .gx-wave-ring.r1{animation:gx-pebble-ring 3.3s cubic-bezier(.15,.75,.4,1) 0s infinite}' +
+      '.gx-btn-wrap:not(.open) .gx-wave-ring.r2{animation:gx-pebble-ring 3.3s cubic-bezier(.15,.75,.4,1) 1.1s infinite}' +
+      '.gx-btn-wrap:not(.open) .gx-wave-ring.r3{animation:gx-pebble-ring 3.3s cubic-bezier(.15,.75,.4,1) 2.2s infinite}' +
+      '.gx-touch-wave{position:absolute;inset:0;border-radius:9999px;border:1.5px solid ' + color + ';background:transparent;pointer-events:none;z-index:0;transform:scale(1);opacity:.72;animation:gx-touch-ring 1.15s cubic-bezier(.12,.72,.32,1) forwards;will-change:transform,opacity}' +
+      '.gx-touch-wave.d2{animation-delay:.18s;opacity:0}' +
+      '@keyframes gx-pebble-ring{0%{transform:scale(1);opacity:.62;border-width:2px}50%{opacity:.28;border-width:1.5px}100%{transform:scale(2.15);opacity:0;border-width:1px}}' +
+      '@keyframes gx-touch-ring{0%{transform:scale(1);opacity:.75;border-width:2px}60%{opacity:.26;border-width:1.2px}100%{transform:scale(2.4);opacity:0;border-width:.8px}}' +
+      '@media (prefers-reduced-motion:reduce){.gx-wave-ring,.gx-touch-wave{animation:none!important;opacity:0!important}}' +
+      '.gx-btn{position:relative;z-index:1;width:' + btnSizePx + 'px;height:' + btnSizePx + 'px;border-radius:9999px;border:none;background:' + color + ';color:#fff;cursor:pointer;display:flex;align-items:center;justify-content:center;box-shadow:0 8px 24px rgba(15,23,42,.2);overflow:hidden;padding:0;flex-shrink:0;transform:none!important;transition:box-shadow .25s ease;-webkit-tap-highlight-color:transparent;touch-action:manipulation}' +
+      '.gx-btn:hover,.gx-btn:active{transform:none!important;box-shadow:0 10px 28px rgba(15,23,42,.26)}' +
       '.gx-btn:focus-visible{outline:3px solid #111827;outline-offset:2px}' +
-      '.gx-btn img{width:100%;height:100%;object-fit:cover;display:block}' +
+      '.gx-btn img{width:100%;height:100%;object-fit:cover;display:block;pointer-events:none}' +
       '.gx-panel{width:' + panelW + 'px;max-width:' + maxPanelWCalc + ';height:' + panelH + 'px;max-height:' + maxPanelHCalc + ';background:#fff;border:1px solid #e5e7eb;border-radius:16px;box-shadow:0 20px 50px rgba(15,23,42,.22);display:none;flex-direction:column;overflow:hidden}' +
       '.gx-panel.open{display:flex}' +
       '.gx-head{background:' + color + ';color:#fff;padding:13px 15px;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-shrink:0}' +
@@ -320,11 +330,37 @@
       panel.appendChild(powered);
     }
 
-    // Launcher button with custom icon
+    // Launcher button wrapper with 3 concentric pebble-on-water rings
+    var launcherWrap = document.createElement('div');
+    launcherWrap.className = 'gx-btn-wrap';
+
+    ['r1', 'r2', 'r3'].forEach(function (cls) {
+      var ring = document.createElement('span');
+      ring.className = 'gx-wave-ring ' + cls;
+      ring.setAttribute('aria-hidden', 'true');
+      launcherWrap.appendChild(ring);
+    });
+
     var launcher = document.createElement('button');
     launcher.type = 'button';
     launcher.className = 'gx-btn';
     launcher.setAttribute('aria-label', 'Open chat');
+    launcherWrap.appendChild(launcher);
+
+    function spawnTouchWave() {
+      var w1 = document.createElement('span');
+      w1.className = 'gx-touch-wave';
+      w1.setAttribute('aria-hidden', 'true');
+      var w2 = document.createElement('span');
+      w2.className = 'gx-touch-wave d2';
+      w2.setAttribute('aria-hidden', 'true');
+      launcherWrap.insertBefore(w1, launcher);
+      launcherWrap.insertBefore(w2, launcher);
+      setTimeout(function () {
+        if (w1.parentNode) w1.parentNode.removeChild(w1);
+        if (w2.parentNode) w2.parentNode.removeChild(w2);
+      }, 1450);
+    }
 
     function renderLauncherIcon() {
       launcher.textContent = '';
@@ -452,14 +488,17 @@
       isOpen = typeof nextState === 'boolean' ? nextState : !isOpen;
       if (isOpen) {
         panel.classList.add('open');
+        launcherWrap.classList.add('open');
         loadHistory();
         setTimeout(function () { input.focus(); }, 60);
       } else {
         panel.classList.remove('open');
+        launcherWrap.classList.remove('open');
       }
       renderLauncherIcon();
     }
 
+    launcher.addEventListener('pointerdown', spawnTouchWave);
     launcher.addEventListener('click', function () { toggleOpen(); });
     closeBtn.addEventListener('click', function () { toggleOpen(false); });
     form.addEventListener('submit', function (e) {
@@ -471,11 +510,11 @@
     });
 
     if (isTop) {
-      wrap.appendChild(launcher);
+      wrap.appendChild(launcherWrap);
       wrap.appendChild(panel);
     } else {
       wrap.appendChild(panel);
-      wrap.appendChild(launcher);
+      wrap.appendChild(launcherWrap);
     }
     shadow.appendChild(wrap);
   }

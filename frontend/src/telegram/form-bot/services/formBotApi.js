@@ -6,7 +6,7 @@ export const formBotApi = {
   getConfig: () => api.get('/telegram/form-bot/config'),
   updateConfig: (data) => api.put('/telegram/form-bot/config', data),
 
-  listForms: (params = {}) => api.get('/telegram/form-bot/forms', { params }),
+  listForms: (params = {}, config = {}) => api.get('/telegram/form-bot/forms', { params, ...config }),
   getForm: (id) => api.get(`/telegram/form-bot/forms/${id}`),
   createForm: (data) => api.post('/telegram/form-bot/forms', data),
   updateForm: (id, data) => api.put(`/telegram/form-bot/forms/${id}`, data),

@@ -225,7 +225,7 @@ export default function ContactsPage() {
             type="text"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search name, phone, or tag..."
+            placeholder="Search name, phone, email, or tag..."
             className={`w-full rounded-xl border pl-9 pr-3 py-2 text-xs outline-none transition-colors ${
               isDark
                 ? 'bg-slate-900/70 border-white/10 text-white placeholder-slate-500 focus:border-[#FF6A00]'

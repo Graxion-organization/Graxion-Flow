@@ -59,6 +59,7 @@ exports.getAllContacts = catchAsync(async (req, res, next) => {
     query.$or = [
       { name: { $regex: safeRegex, $options: 'i' } },
       { phone: { $regex: safeRegex, $options: 'i' } },
+      { email: { $regex: safeRegex, $options: 'i' } },
       { tags: { $regex: safeRegex, $options: 'i' } },
     ];
   }

@@ -15,6 +15,7 @@ const PLATFORMS = [
   { key: 'whatsapp', label: 'WhatsApp', emoji: '📱', color: '#25D366', bg: 'rgba(37,211,102,0.15)', border: 'rgba(37,211,102,0.3)' },
   { key: 'telegram', label: 'Telegram', emoji: '✈️', color: '#229ED9', bg: 'rgba(34,158,217,0.15)', border: 'rgba(34,158,217,0.3)' },
   { key: 'instagram', label: 'Instagram', emoji: '📸', color: '#E1306C', bg: 'rgba(225,48,108,0.15)', border: 'rgba(225,48,108,0.3)' },
+  { key: 'web', label: 'Web Bot', emoji: '🌐', color: '#FF6A00', bg: 'rgba(255,106,0,0.15)', border: 'rgba(255,106,0,0.3)' },
 ];
 
 const STATUS_FILTERS = [
@@ -232,7 +233,7 @@ function LeadRow({ lead, onClick, index }) {
 
       {/* Keywords */}
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 3 }}>
-        {lead.matchedKeywords.slice(0, 2).map((kw) => (
+        {(Array.isArray(lead.matchedKeywords) ? lead.matchedKeywords : []).slice(0, 2).map((kw) => (
           <span key={kw} style={{
             fontSize: 9, padding: '1px 5px', borderRadius: 4,
             background: 'rgba(99,102,241,0.2)', color: '#a5b4fc',
@@ -241,7 +242,7 @@ function LeadRow({ lead, onClick, index }) {
             {kw}
           </span>
         ))}
-        {lead.matchedKeywords.length > 2 && (
+        {Array.isArray(lead.matchedKeywords) && lead.matchedKeywords.length > 2 && (
           <span style={{ fontSize: 9, color: 'rgba(255,255,255,0.25)' }}>+{lead.matchedKeywords.length - 2}</span>
         )}
       </div>
@@ -250,7 +251,8 @@ function LeadRow({ lead, onClick, index }) {
 }
 
 function LeadCard({ lead, onClick }) {
-  const timeAgo = lead.lastActivity ? formatDistanceToNow(new Date(lead.lastActivity), { addSuffix: true }) : 'Never';
+  const lastDate = lead.lastActivity || lead.lastMessageAt;
+  const timeAgo = lastDate ? formatDistanceToNow(new Date(lastDate), { addSuffix: true }) : 'Never';
   return (
     <div
       onClick={onClick}
@@ -338,11 +340,18 @@ export default function LeadsDashboardPage() {
         page,
         limit: 20,
       });
-      setLeads(res.data.data.leads);
-      setSummary(res.data.data.summary);
-      setTotalPages(res.data.totalPages || 1);
-      setTotal(res.data.total || 0);
+      const payload = res?.data;
+      const nextLeads = Array.isArray(payload?.data?.leads)
+        ? payload.data.leads
+        : Array.isArray(payload?.leads)
+          ? payload.leads
+          : [];
+      setLeads(nextLeads);
+      setSummary(payload?.data?.summary || payload?.summary || null);
+      setTotalPages(Number(payload?.totalPages) || 1);
+      setTotal(Number(payload?.total) || nextLeads.length);
     } catch {
+      setLeads([]);
       toast.error('Failed to load leads data');
     } finally {
       setLoading(false);
@@ -358,7 +367,8 @@ export default function LeadsDashboardPage() {
     return () => clearTimeout(t);
   }, [searchInput]);
 
-  const platformBreakdown = summary?.platformBreakdown || [];
+  const safeLeads = Array.isArray(leads) ? leads : [];
+  const platformBreakdown = Array.isArray(summary?.platformBreakdown) ? summary.platformBreakdown : [];
 
   return (
     <div style={{
@@ -540,7 +550,7 @@ export default function LeadsDashboardPage() {
           <div>
             {[...Array(6)].map((_, i) => <SkeletonRow key={i} />)}
           </div>
-        ) : leads.length === 0 ? (
+        ) : safeLeads.length === 0 ? (
           <div style={{ padding: '60px 20px', textAlign: 'center' }}>
             <TrendingUp size={40} style={{ color: 'rgba(255,255,255,0.1)', marginBottom: 12 }} />
             <p style={{ color: 'rgba(255,255,255,0.3)', fontSize: 14, fontWeight: 500 }}>No leads found</p>
@@ -550,7 +560,7 @@ export default function LeadsDashboardPage() {
           <>
             {/* Desktop Table Rows */}
             <div className="hidden md:block">
-              {leads.map((lead, i) => (
+              {safeLeads.map((lead, i) => (
                 <LeadRow
                   key={lead._id}
                   lead={lead}
@@ -562,7 +572,7 @@ export default function LeadsDashboardPage() {
 
             {/* Mobile Cards */}
             <div className="block md:hidden divide-y divide-white/5">
-              {leads.map((lead) => (
+              {safeLeads.map((lead) => (
                 <LeadCard
                   key={lead._id}
                   lead={lead}

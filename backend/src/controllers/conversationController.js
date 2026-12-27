@@ -18,6 +18,8 @@ const { emitToUser } = require('../utils/socket');
 const { safeDecrypt } = require('../utils/encryption');
 const logger = require('../utils/logger');
 
+const escapeRegex = (str) => String(str).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
 const tokenDecryptError = () =>
   new AppError('WhatsApp access token could not be decrypted. Please reconnect your WhatsApp account in Integrations.', 400);
 
@@ -50,14 +52,15 @@ exports.getConversations = async (req, res, next) => {
     if (status) filter.status = status;
     if (platform) filter.platform = platform;
     if (agentId) filter.agent = agentId;
-    if (search) {
+    if (typeof search === 'string' && search.trim()) {
+      const safeRegex = escapeRegex(search.trim().slice(0, 80));
       // Use $and so this does not overwrite the tenancy $and/$or filter.
       filter.$and = [
         ...(filter.$and || []),
         {
           $or: [
-            { customerPhone: { $regex: search, $options: 'i' } },
-            { customerName: { $regex: search, $options: 'i' } },
+            { customerPhone: { $regex: safeRegex, $options: 'i' } },
+            { customerName: { $regex: safeRegex, $options: 'i' } },
           ],
         },
       ];

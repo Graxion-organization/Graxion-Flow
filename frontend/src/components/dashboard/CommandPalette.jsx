@@ -13,6 +13,8 @@ import {
   X,
   FileText,
   MessageCircle,
+  Globe,
+  Loader2,
 } from 'lucide-react';
 import { contactAPI } from '../../services/api';
 import { formBotApi } from '../../telegram/form-bot/services/formBotApi';
@@ -29,16 +31,30 @@ export default function CommandPalette({
   const [activeIndex, setActiveIndex] = useState(0);
   const [forms, setForms] = useState([]);
   const [contacts, setContacts] = useState([]);
+  const [contactsQuery, setContactsQuery] = useState('');
   const [searchingRemote, setSearchingRemote] = useState(false);
   const inputRef = useRef(null);
   const listRef = useRef(null);
 
+  const allowedPaths = useMemo(
+    () => new Set((Array.isArray(navItems) ? navItems : []).map((item) => item.to)),
+    [navItems]
+  );
+  const canSeeFormBot = allowedPaths.has('/app/telegram/form-bot');
+  const canSeeCustomers = allowedPaths.has('/app/contacts');
+  const canSeeBroadcast = allowedPaths.has('/app/broadcast');
+  const canSeeFlows = allowedPaths.has('/app/flow-builder');
+  const canSeeWebBot = allowedPaths.has('/app/web-bot');
+
   // Load workspace Telegram forms once each time the palette opens
   useEffect(() => {
-    if (!open) return undefined;
+    if (!open || !canSeeFormBot) {
+      setForms([]);
+      return undefined;
+    }
     let cancelled = false;
     formBotApi
-      .listForms()
+      .listForms({}, { skipErrorToast: true })
       .then((res) => {
         if (cancelled) return;
         const rows = res?.data?.data?.forms || res?.data?.data || [];
@@ -50,22 +66,30 @@ export default function CommandPalette({
     return () => {
       cancelled = true;
     };
-  }, [open]);
+  }, [open, canSeeFormBot]);
 
   // Debounced live search for Customers when user types >= 2 characters
   useEffect(() => {
-    if (!open) return undefined;
+    if (!open || !canSeeCustomers) {
+      setContacts([]);
+      setContactsQuery('');
+      setSearchingRemote(false);
+      return undefined;
+    }
     const q = query.trim();
     if (q.length < 2) {
       setContacts([]);
+      setContactsQuery('');
       setSearchingRemote(false);
       return undefined;
     }
     let cancelled = false;
+    setContacts([]);
+    setContactsQuery('');
     setSearchingRemote(true);
     const timer = window.setTimeout(() => {
       contactAPI
-        .getAll({ search: q, limit: 5 })
+        .getAll({ search: q, limit: 5 }, { skipErrorToast: true })
         .then((res) => {
           if (cancelled) return;
           const rows =
@@ -74,9 +98,13 @@ export default function CommandPalette({
             res?.data?.contacts ||
             [];
           setContacts(Array.isArray(rows) ? rows.slice(0, 5) : []);
+          setContactsQuery(q);
         })
         .catch(() => {
-          if (!cancelled) setContacts([]);
+          if (!cancelled) {
+            setContacts([]);
+            setContactsQuery(q);
+          }
         })
         .finally(() => {
           if (!cancelled) setSearchingRemote(false);
@@ -86,47 +114,67 @@ export default function CommandPalette({
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [open, query]);
+  }, [open, query, canSeeCustomers]);
 
-  const quickActions = useMemo(
-    () => [
-      {
+  const quickActions = useMemo(() => {
+    const actions = [];
+    if (canSeeFormBot) {
+      actions.push({
         id: 'action-new-form',
         label: 'New Telegram Form',
         description: 'Open Form Bot builder',
         group: 'Quick Actions',
         icon: ClipboardList,
-        keywords: 'form bot telegram create survey builder',
-        action: () => onNavigate('/app/telegram/form-bot?new=1'),
-      },
-      {
+        keywords: 'form bot telegram create survey builder tg',
+        action: () => onNavigate?.('/app/telegram/form-bot?new=1'),
+      });
+    }
+    if (canSeeBroadcast) {
+      actions.push({
         id: 'action-new-broadcast',
         label: 'New Broadcast',
         description: 'Send bulk WhatsApp message',
         group: 'Quick Actions',
         icon: PlayCircle,
-        keywords: 'broadcast whatsapp bulk message campaign send',
-        action: () => onNavigate('/app/broadcast'),
-      },
-      {
+        keywords: 'broadcast whatsapp bulk message campaign send wa',
+        action: () => onNavigate?.('/app/broadcast'),
+      });
+    }
+    if (canSeeCustomers) {
+      actions.push({
         id: 'action-add-contact',
         label: 'Add Customer',
         description: 'Go to Customers & CRM',
         group: 'Quick Actions',
         icon: Users,
-        keywords: 'contact customer add crm lead phone',
-        action: () => onNavigate('/app/contacts'),
-      },
-      {
+        keywords: 'contact customer add crm lead phone email',
+        action: () => onNavigate?.('/app/contacts'),
+      });
+    }
+    if (canSeeFlows) {
+      actions.push({
         id: 'action-create-flow',
         label: 'Create Chat Flow',
         description: 'Open visual flow builder',
         group: 'Quick Actions',
         icon: Workflow,
         keywords: 'flow builder automation bot workflow',
-        action: () => onNavigate('/app/flow-builder'),
-      },
-      {
+        action: () => onNavigate?.('/app/flow-builder'),
+      });
+    }
+    if (canSeeWebBot) {
+      actions.push({
+        id: 'action-web-bot',
+        label: 'Web Chat Bot Widget',
+        description: 'Customize website & e-commerce bot',
+        group: 'Quick Actions',
+        icon: Globe,
+        keywords: 'web bot widget website ecommerce embed chat',
+        action: () => onNavigate?.('/app/web-bot'),
+      });
+    }
+    if (typeof onToggleTheme === 'function') {
+      actions.push({
         id: 'action-toggle-theme',
         label: isDark ? 'Switch to Light Mode' : 'Switch to Dark Mode',
         description: 'Update workspace appearance',
@@ -134,43 +182,61 @@ export default function CommandPalette({
         icon: isDark ? Sun : Moon,
         keywords: 'theme dark light mode appearance',
         action: () => onToggleTheme(),
-      },
-    ],
-    [isDark, onNavigate, onToggleTheme]
-  );
+      });
+    }
+    return actions;
+  }, [
+    canSeeFormBot,
+    canSeeBroadcast,
+    canSeeCustomers,
+    canSeeFlows,
+    canSeeWebBot,
+    isDark,
+    onNavigate,
+    onToggleTheme,
+  ]);
 
   const allEntries = useMemo(() => {
-    const pageEntries = (navItems || []).map((item) => ({
+    const trimmedQuery = query.trim();
+    const pageEntries = (Array.isArray(navItems) ? navItems : []).map((item) => ({
       id: `nav-${item.to}`,
       label: item.displayLabel || item.label,
       description: item.parentLabel ? `${item.parentLabel} · ${item.groupTitle}` : item.groupTitle,
       group: 'Pages',
       icon: item.icon || ArrowRight,
-      keywords: `${item.label} ${item.parentLabel || ''} ${item.groupTitle || ''} ${item.to}`,
-      action: () => onNavigate(item.to),
+      keywords: `${item.label || ''} ${item.displayLabel || ''} ${item.parentLabel || ''} ${item.groupTitle || ''} ${item.to || ''}`,
+      action: () => onNavigate?.(item.to),
     }));
 
-    const formEntries = forms.slice(0, 12).map((form) => ({
-      id: `form-${form._id}`,
+    const formEntries = forms.slice(0, 12).map((form, idx) => ({
+      id: `form-${form._id || form.slug || idx}`,
       label: form.title || 'Untitled Form',
       description: `${form.status === 'published' ? 'Published' : 'Draft'} · ${form.triggerCommand || '/forms'}`,
       group: 'Telegram Forms',
       icon: FileText,
-      keywords: `${form.title || ''} ${form.triggerCommand || ''} ${form.slug || ''} form telegram`,
-      action: () => onNavigate(`/app/telegram/form-bot?form=${encodeURIComponent(form._id || '')}`),
+      keywords: `${form.title || ''} ${form.triggerCommand || ''} ${form.slug || ''} form telegram tg`,
+      action: () =>
+        onNavigate?.(
+          form._id
+            ? `/app/telegram/form-bot?form=${encodeURIComponent(form._id)}`
+            : '/app/telegram/form-bot'
+        ),
     }));
 
-    const contactEntries = contacts.map((contact) => {
+    const freshContacts =
+      trimmedQuery.length >= 2 && contactsQuery === trimmedQuery ? contacts : [];
+
+    const contactEntries = freshContacts.map((contact, idx) => {
       const targetSearch = contact.phone || contact.email || contact.name || '';
       return {
-        id: `contact-${contact._id || contact.id}`,
+        id: `contact-${contact._id || contact.id || idx}`,
         label: contact.name || contact.phone || contact.email || 'Customer',
         description: [contact.phone, contact.email].filter(Boolean).join(' · ') || 'Customer record',
         group: 'Customers',
         icon: MessageCircle,
         keywords: `${contact.name || ''} ${contact.phone || ''} ${contact.email || ''}`,
         action: () =>
-          onNavigate(
+          onNavigate?.(
             targetSearch
               ? `/app/contacts?search=${encodeURIComponent(targetSearch)}`
               : '/app/contacts'
@@ -179,18 +245,17 @@ export default function CommandPalette({
     });
 
     return [...quickActions, ...pageEntries, ...contactEntries, ...formEntries];
-  }, [navItems, quickActions, forms, contacts, onNavigate]);
+  }, [navItems, quickActions, forms, contacts, contactsQuery, query, onNavigate]);
 
   const filteredEntries = useMemo(() => {
     const q = query.trim().toLowerCase();
     if (!q) return allEntries;
-    return allEntries.filter(
-      (entry) =>
-        entry.group === 'Customers' ||
-        entry.label.toLowerCase().includes(q) ||
-        (entry.description || '').toLowerCase().includes(q) ||
-        (entry.keywords || '').toLowerCase().includes(q)
-    );
+    const tokens = q.split(/\s+/).filter(Boolean);
+    return allEntries.filter((entry) => {
+      if (entry.group === 'Customers') return true;
+      const haystack = `${entry.label || ''} ${entry.description || ''} ${entry.keywords || ''}`.toLowerCase();
+      return tokens.every((tok) => haystack.includes(tok));
+    });
   }, [allEntries, query]);
 
   const groupedSections = useMemo(() => {
@@ -210,7 +275,10 @@ export default function CommandPalette({
     if (!open) {
       setQuery('');
       setActiveIndex(0);
-      return;
+      setContacts([]);
+      setContactsQuery('');
+      setSearchingRemote(false);
+      return undefined;
     }
     const timer = window.requestAnimationFrame(() => {
       inputRef.current?.focus();
@@ -223,11 +291,17 @@ export default function CommandPalette({
   }, [query]);
 
   useEffect(() => {
-    if (!open) return;
+    if (activeIndex >= filteredEntries.length && filteredEntries.length > 0) {
+      setActiveIndex(0);
+    }
+  }, [activeIndex, filteredEntries.length]);
+
+  useEffect(() => {
+    if (!open) return undefined;
     const handleKeyDown = (e) => {
       if (e.key === 'Escape') {
         e.preventDefault();
-        onClose();
+        onClose?.();
       } else if (e.key === 'ArrowDown') {
         e.preventDefault();
         setActiveIndex((prev) =>
@@ -243,8 +317,8 @@ export default function CommandPalette({
       } else if (e.key === 'Enter' && filteredEntries[activeIndex]) {
         e.preventDefault();
         const selected = filteredEntries[activeIndex];
+        onClose?.();
         selected.action();
-        onClose();
       }
     };
     window.addEventListener('keydown', handleKeyDown);
@@ -265,7 +339,7 @@ export default function CommandPalette({
 
   return (
     <div
-      className="fixed inset-0 z-[100] flex items-start justify-center pt-[10vh] sm:pt-[14vh] px-3 sm:px-4"
+      className="fixed inset-0 z-[100] flex items-start justify-center pt-4 sm:pt-[14vh] px-3 sm:px-4 pb-4"
       role="dialog"
       aria-modal="true"
       aria-label="Quick search and commands"
@@ -275,38 +349,45 @@ export default function CommandPalette({
         onClick={onClose}
       />
       <div
-        className={`relative w-full max-w-xl rounded-2xl border shadow-2xl overflow-hidden animate-in fade-in zoom-in-95 duration-150 ${
+        className={`relative flex flex-col w-full max-w-xl max-h-[calc(100dvh-2rem)] sm:max-h-[72vh] rounded-2xl border shadow-2xl overflow-hidden animate-fade-in ${
           isDark
             ? 'bg-[#0f172a] border-white/10 text-slate-100 shadow-black/60'
             : 'bg-white border-slate-200 text-slate-900 shadow-slate-900/15'
         }`}
       >
         <div
-          className={`flex items-center gap-3 px-4 py-3.5 border-b ${
+          className={`flex items-center gap-3 px-4 py-3.5 border-b shrink-0 ${
             isDark ? 'border-white/10' : 'border-slate-200'
           }`}
         >
           <Search size={18} className="text-slate-400 shrink-0" />
           <input
             ref={inputRef}
-            type="text"
+            type="search"
+            autoComplete="off"
+            autoCorrect="off"
+            spellCheck={false}
+            enterKeyHint="search"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Search pages, forms, customers, or actions..."
-            className={`flex-1 bg-transparent outline-none text-sm ${
+            className={`flex-1 min-w-0 bg-transparent outline-none text-sm ${
               isDark
                 ? 'text-slate-100 placeholder:text-slate-500'
                 : 'text-slate-900 placeholder:text-slate-400'
             }`}
           />
           {searchingRemote && (
-            <span className="text-[11px] text-slate-400 shrink-0">Searching...</span>
+            <Loader2 size={15} className="text-[#FF6A00] animate-spin shrink-0" aria-label="Searching" />
           )}
           {query && (
             <button
               type="button"
-              onClick={() => setQuery('')}
-              className={`p-1 rounded-lg transition-colors ${
+              onClick={() => {
+                setQuery('');
+                inputRef.current?.focus();
+              }}
+              className={`p-1 rounded-lg transition-colors shrink-0 ${
                 isDark ? 'text-slate-400 hover:bg-white/10' : 'text-slate-500 hover:bg-slate-100'
               }`}
               aria-label="Clear search"
@@ -327,15 +408,24 @@ export default function CommandPalette({
           </button>
         </div>
 
-        <div ref={listRef} className="max-h-[60vh] overflow-y-auto py-2 px-2 custom-scrollbar">
+        <div ref={listRef} className="flex-1 min-h-0 overflow-y-auto py-2 px-2 custom-scrollbar">
           {filteredEntries.length === 0 ? (
             <div className="py-10 text-center">
-              <p className={`text-sm font-medium ${isDark ? 'text-slate-300' : 'text-slate-700'}`}>
-                No results for "{query}"
-              </p>
-              <p className={`text-xs mt-1 ${isDark ? 'text-slate-500' : 'text-slate-400'}`}>
-                Try searching for Inbox, Form Bot, Broadcast, or Settings.
-              </p>
+              {searchingRemote ? (
+                <div className="flex items-center justify-center gap-2 text-sm text-slate-400">
+                  <Loader2 size={16} className="animate-spin text-[#FF6A00]" />
+                  <span>Searching customers for "{query.trim()}"...</span>
+                </div>
+              ) : (
+                <>
+                  <p className={`text-sm font-medium ${isDark ? 'text-slate-300' : 'text-slate-700'}`}>
+                    No results for "{query}"
+                  </p>
+                  <p className={`text-xs mt-1 ${isDark ? 'text-slate-500' : 'text-slate-400'}`}>
+                    Try searching for Inbox, Web Bot, Form Bot, Broadcast, or Settings.
+                  </p>
+                </>
+              )}
             </div>
           ) : (
             groupedSections.map(([groupTitle, items]) => (
@@ -359,8 +449,8 @@ export default function CommandPalette({
                       data-active={isActive}
                       onMouseEnter={() => setActiveIndex(idx)}
                       onClick={() => {
+                        onClose?.();
                         entry.action();
-                        onClose();
                       }}
                       className={`w-full flex items-center justify-between gap-3 px-3 py-2.5 rounded-xl text-left transition-colors ${
                         isActive

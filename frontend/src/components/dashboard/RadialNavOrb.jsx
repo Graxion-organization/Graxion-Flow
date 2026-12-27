@@ -21,9 +21,12 @@ import {
   PanelLeftClose,
   RotateCw,
   ArrowRight,
+  ChevronUp,
+  ChevronDown,
 } from 'lucide-react';
 
 const ORB_POS_KEY = 'radial-orb-pos';
+const ORB_DOCK_KEY = 'radial-orb-dock';
 const VISIBLE_HALF_DEG = 44; // Shows 4 crisp, airy buttons across an ~88° arc
 const FADE_END_DEG = 70; // Smoothly fades out past the visible arc edges
 
@@ -211,7 +214,7 @@ function findCarromHitTarget(cx, cy, hubEl, vw, vh) {
   return null;
 }
 
-const MAX_IMPACT_RINGS = 4;
+const MAX_IMPACT_RINGS = 12;
 let activeImpactRings = 0;
 
 function isReducedMotionPreferred() {
@@ -244,49 +247,37 @@ function probeCarromHitTargets(cx, cy, radius, vx, vy, hubEl, vw, vh) {
 }
 
 function triggerCarromImpact(el, cx, cy, vx, vy, speed) {
-  if (typeof el?.animate !== 'function' || isReducedMotionPreferred()) return;
-  const nx = speed > 0.001 ? vx / speed : 1;
-  const ny = speed > 0.001 ? vy / speed : 0;
-  const strength = Math.min(1, Math.max(0.25, speed / 1700));
-  const kx = nx * (5 + 10 * strength);
-  const ky = ny * (5 + 10 * strength);
-  const tilt = (nx >= 0 ? 1 : -1) * (1.4 + 3.2 * strength);
+  if (isReducedMotionPreferred()) return;
+  if (typeof document === 'undefined' || !document.body) return;
+  if (activeImpactRings + 3 > MAX_IMPACT_RINGS) return;
 
-  // Preserve any existing CSS transform (e.g., centered translate) so elements don't jump
-  const computed = typeof window !== 'undefined' ? window.getComputedStyle(el).transform : 'none';
-  const base = computed && computed !== 'none' ? `${computed} ` : '';
+  // Cards, buttons, and icons stay 100% still — zero bounce/shake/rotate.
+  // Spawn 3 smooth concentric pebble-on-water ripple rings at the touch point.
+  const strength = Math.min(1, Math.max(0.45, speed / 1500));
+  const ringConfigs = [
+    { delay: 0, size: 30, endScale: 2.6 + 0.6 * strength, opacity: 0.65, width: 1.8, duration: 920 },
+    { delay: 160, size: 30, endScale: 2.25 + 0.5 * strength, opacity: 0.45, width: 1.4, duration: 960 },
+    { delay: 320, size: 30, endScale: 1.85 + 0.4 * strength, opacity: 0.3, width: 1.1, duration: 1000 },
+  ];
 
-  // Damped directional knock + carrom wobble (automatically cleans up when done)
-  el.animate(
-    [
-      { transform: `${base}translate3d(0, 0, 0) rotate(0deg) scale(1)` },
-      { transform: `${base}translate3d(${kx.toFixed(1)}px, ${ky.toFixed(1)}px, 0) rotate(${tilt.toFixed(1)}deg) scale(1.03)` },
-      { transform: `${base}translate3d(${(-kx * 0.58).toFixed(1)}px, ${(-ky * 0.58).toFixed(1)}px, 0) rotate(${(-tilt * 0.68).toFixed(1)}deg) scale(0.985)` },
-      { transform: `${base}translate3d(${(kx * 0.3).toFixed(1)}px, ${(ky * 0.3).toFixed(1)}px, 0) rotate(${(tilt * 0.36).toFixed(1)}deg) scale(1.01)` },
-      { transform: `${base}translate3d(${(-kx * 0.12).toFixed(1)}px, ${(-ky * 0.12).toFixed(1)}px, 0) rotate(${(-tilt * 0.14).toFixed(1)}deg) scale(0.998)` },
-      { transform: `${base}translate3d(0, 0, 0) rotate(0deg) scale(1)` },
-    ],
-    {
-      duration: 440,
-      easing: 'ease-out',
-    }
-  );
-
-  // Lightweight self-removing impact shockwave ring (capped for smooth mobile FPS)
-  if (typeof document !== 'undefined' && document.body && activeImpactRings < MAX_IMPACT_RINGS) {
+  ringConfigs.forEach((cfg) => {
     activeImpactRings += 1;
     const ring = document.createElement('div');
     ring.setAttribute('aria-hidden', 'true');
     ring.style.position = 'fixed';
-    ring.style.left = `${cx - 14}px`;
-    ring.style.top = `${cy - 14}px`;
-    ring.style.width = '28px';
-    ring.style.height = '28px';
+    ring.style.left = `${cx - cfg.size / 2}px`;
+    ring.style.top = `${cy - cfg.size / 2}px`;
+    ring.style.width = `${cfg.size}px`;
+    ring.style.height = `${cfg.size}px`;
     ring.style.borderRadius = '9999px';
-    ring.style.border = '2px solid rgba(255, 106, 0, 0.75)';
+    ring.style.background = 'transparent';
+    ring.style.border = `${cfg.width}px solid rgba(255, 106, 0, ${cfg.opacity})`;
     ring.style.pointerEvents = 'none';
     ring.style.zIndex = '49';
+    ring.style.opacity = '0';
+    ring.style.willChange = 'transform, opacity';
     document.body.appendChild(ring);
+
     let cleaned = false;
     const cleanup = () => {
       if (cleaned) return;
@@ -294,16 +285,23 @@ function triggerCarromImpact(el, cx, cy, vx, vy, speed) {
       activeImpactRings = Math.max(0, activeImpactRings - 1);
       ring.remove();
     };
+
     const ringAnim = ring.animate(
       [
-        { transform: 'scale(0.5)', opacity: 0.9 },
-        { transform: 'scale(2.1)', opacity: 0 },
+        { transform: 'scale(0.35)', opacity: cfg.opacity },
+        { transform: `scale(${(cfg.endScale * 0.55).toFixed(2)})`, opacity: cfg.opacity * 0.48 },
+        { transform: `scale(${cfg.endScale.toFixed(2)})`, opacity: 0 },
       ],
-      { duration: 280, easing: 'ease-out' }
+      {
+        duration: cfg.duration,
+        delay: cfg.delay,
+        easing: 'cubic-bezier(0.15, 0.75, 0.4, 1)',
+        fill: 'none',
+      }
     );
     ringAnim.onfinish = cleanup;
     ringAnim.oncancel = cleanup;
-  }
+  });
 }
 
 function getDefaultOrbPos(vw, vh, isMobile) {
@@ -498,6 +496,16 @@ export default function RadialNavOrb({
   const isMobile = viewport.w < 640;
   const orbSize = isMobile ? 48 : 56;
 
+  const [dockMode, setDockMode] = useState(() => {
+    try {
+      const saved = localStorage.getItem(ORB_DOCK_KEY);
+      return saved === 'top' || saved === 'bottom' ? saved : 'orb';
+    } catch {
+      return 'orb';
+    }
+  });
+  const dockScrollRef = useRef(null);
+  const dockDragRef = useRef({ active: false, startX: 0, startScroll: 0, moved: false });
   const [orbPos, setOrbPos] = useState(() => {
     const vp = getViewportSize();
     return loadSavedOrbPos(vp.w, vp.h, vp.w < 640);
@@ -682,10 +690,60 @@ export default function RadialNavOrb({
     }, 2400);
   }, [clearReturnTimer, animateMagneticSnap, orbX, orbY]);
 
-  const settleAtPosition = useCallback(
-    (pos, vx = 0, vy = 0) => {
+  const persistDockMode = useCallback((mode) => {
+    setDockMode(mode);
+    try {
+      localStorage.setItem(ORB_DOCK_KEY, mode);
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
+
+  const dockToEdge = useCallback(
+    (edge) => {
+      stopPhysics();
+      setOpen(false);
+      setStrikerAim(null);
+      persistDockMode(edge);
+    },
+    [stopPhysics, persistDockMode]
+  );
+
+  const undockToOrb = useCallback(
+    (fromEdge) => {
+      stopPhysics();
       const vp = getViewportSize();
-      const clamped = clampOrbPos(pos, vp.w, vp.h, vp.w < 640);
+      const mobile = vp.w < 640;
+      const b = getBounds(vp.w, vp.h, mobile);
+      const nextY = fromEdge === 'top' ? Math.max(b.minY + 12, 24) : Math.max(b.minY, b.maxY - 24);
+      const nextPos = { x: b.maxX, y: nextY };
+      homeSideRef.current = 'right';
+      orbX.set(nextPos.x);
+      orbY.set(nextPos.y);
+      orbRoll.set(0);
+      setOrbPos(nextPos);
+      persistOrbPos(nextPos);
+      persistDockMode('orb');
+    },
+    [stopPhysics, orbX, orbY, orbRoll, persistOrbPos, persistDockMode]
+  );
+
+  const settleAtPosition = useCallback(
+    (pos, vx = 0, vy = 0, allowEdgeDock = true) => {
+      const vp = getViewportSize();
+      const mobile = vp.w < 640;
+      const b = getBounds(vp.w, vp.h, mobile);
+      const clamped = clampOrbPos(pos, vp.w, vp.h, mobile);
+
+      if (allowEdgeDock && clamped.y <= b.minY + 10) {
+        dockToEdge('top');
+        return;
+      }
+      if (allowEdgeDock && clamped.y >= b.maxY - 10) {
+        dockToEdge('bottom');
+        return;
+      }
+
       if (isInMiddleZone(clamped.x, vp)) {
         // Rest visibly in the middle for a moment, then float back to the side it came from
         setOrbPos(clamped);
@@ -695,11 +753,12 @@ export default function RadialNavOrb({
       }
       animateMagneticSnap(clamped, vx, vy);
     },
-    [isInMiddleZone, orbRoll, scheduleReturnHome, animateMagneticSnap]
+    [isInMiddleZone, orbRoll, scheduleReturnHome, animateMagneticSnap, dockToEdge]
   );
 
   const runCarromThrow = useCallback(
-    (vxInit, vyInit) => {
+    (vxInit, vyInit, options = {}) => {
+      const allowEdgeDock = options.allowEdgeDock !== false;
       stopPhysics();
       const vp = getViewportSize();
       const bounds = getBounds(vp.w, vp.h, vp.w < 640);
@@ -721,7 +780,7 @@ export default function RadialNavOrb({
 
       // Gentle drop or reduced-motion: settle cleanly without long wall bouncing
       if (initialSpeed < 95 || isReducedMotionPreferred()) {
-        settleAtPosition({ x, y }, vx * 0.4, vy * 0.4);
+        settleAtPosition({ x, y }, vx * 0.4, vy * 0.4, allowEdgeDock);
         return;
       }
 
@@ -763,15 +822,25 @@ export default function RadialNavOrb({
           triggerBounceSquash('x', hitV);
         }
 
-        // Elastic bounce on top/bottom edges
+        // Hit top/bottom edge: dock into horizontal bar ONLY for direct drag/flicks, never for Carrom shots
         if (y <= bounds.minY) {
           const hitV = Math.abs(vy);
+          if (allowEdgeDock && (hitV >= 420 || hitV > Math.abs(vx) * 0.55)) {
+            rafRef.current = null;
+            dockToEdge('top');
+            return;
+          }
           y = bounds.minY;
           vy = hitV * restitution;
           bounces += 1;
           triggerBounceSquash('y', hitV);
         } else if (y >= bounds.maxY) {
           const hitV = Math.abs(vy);
+          if (allowEdgeDock && (hitV >= 420 || hitV > Math.abs(vx) * 0.55)) {
+            rafRef.current = null;
+            dockToEdge('bottom');
+            return;
+          }
           y = bounds.maxY;
           vy = -hitV * restitution;
           bounces += 1;
@@ -783,7 +852,7 @@ export default function RadialNavOrb({
 
         const speed = Math.hypot(vx, vy);
 
-        // Knock & jiggle UI buttons/cards struck along the carrom path (center + edge probes)
+        // Spawn gentle water-wave rings over UI cards/buttons struck along the path (no knock/bounce)
         if (speed > 320 && now - lastProbeTime > 34) {
           lastProbeTime = now;
           const half = bounds.size / 2;
@@ -795,7 +864,6 @@ export default function RadialNavOrb({
             if (now - lastHit > 420) {
               hitCooldownRef.current.set(target, now);
               triggerCarromImpact(target, cx, cy, vx, vy, speed);
-              triggerBounceSquash(Math.abs(vx) >= Math.abs(vy) ? 'x' : 'y', speed * 0.35);
             }
           }
         }
@@ -803,7 +871,7 @@ export default function RadialNavOrb({
         // Let the ball bounce freely up to ~3.2s / 10 wall hits before resting/snapping
         if (speed < 190 || elapsed > 3.2 || bounces >= 10) {
           rafRef.current = null;
-          settleAtPosition({ x, y }, vx, vy);
+          settleAtPosition({ x, y }, vx, vy, allowEdgeDock);
           return;
         }
 
@@ -812,7 +880,7 @@ export default function RadialNavOrb({
 
       rafRef.current = requestAnimationFrame(step);
     },
-    [stopPhysics, orbX, orbY, orbRoll, triggerBounceSquash, settleAtPosition]
+    [stopPhysics, orbX, orbY, orbRoll, triggerBounceSquash, settleAtPosition, dockToEdge]
   );
 
   // Keep orb snapped cleanly to its side rail when window resizes or rotates
@@ -890,16 +958,21 @@ export default function RadialNavOrb({
       }
     }
 
-    addItem({
-      id: 'search',
-      label: 'Search',
-      fullLabel: 'Search (⌘K)',
-      action: onOpenSearch,
-      icon: Search,
-      color: 'text-amber-500',
-    });
+    const maxPageItems = onOpenSearch ? 11 : 12;
+    const finalItems = list.slice(0, maxPageItems);
 
-    return list.slice(0, 12);
+    if (typeof onOpenSearch === 'function') {
+      finalItems.push({
+        id: 'search',
+        label: 'Search',
+        fullLabel: 'Search (⌘K)',
+        action: onOpenSearch,
+        icon: Search,
+        color: 'text-amber-500',
+      });
+    }
+
+    return finalItems;
   }, [navItems, canSeeCustomers, canSeeFormBot, canSeeSocialHub, unreadCount, onOpenSearch]);
 
   itemsRef.current = items;
@@ -1372,10 +1445,11 @@ export default function RadialNavOrb({
           const vx = (-pdx / pullDist) * launchSpeed;
           const vy = (-pdy / pullDist) * launchSpeed;
           triggerBounceSquash(Math.abs(vx) >= Math.abs(vy) ? 'x' : 'y', launchSpeed * 0.5);
-          runCarromThrow(vx, vy);
+          // Carrom slingshot shot always stays a bouncing ball (never docks into top/bottom bar)
+          runCarromThrow(vx, vy, { allowEdgeDock: false });
         } else {
           // Cancelled small pull: spring cleanly back to anchor so the orb never stays stuck off-edge
-          settleAtPosition({ x: originX, y: originY }, 0, 0);
+          settleAtPosition({ x: originX, y: originY }, 0, 0, false);
         }
         setTimeout(() => {
           didDragRef.current = false;
@@ -1405,7 +1479,7 @@ export default function RadialNavOrb({
             }
           }
         }
-        runCarromThrow(vx, vy);
+        runCarromThrow(vx, vy, { allowEdgeDock: true });
         setTimeout(() => {
           didDragRef.current = false;
         }, 0);
@@ -1586,7 +1660,153 @@ export default function RadialNavOrb({
     [onNavigate, stopWheelPhysics]
   );
 
+  // Non-passive horizontal wheel scrolling when docked as top/bottom bar
+  useEffect(() => {
+    if (dockMode !== 'top' && dockMode !== 'bottom') return undefined;
+    const el = dockScrollRef.current;
+    if (!el) return undefined;
+    const onDockWheel = (e) => {
+      if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
+        e.preventDefault();
+        el.scrollLeft += e.deltaY;
+      }
+    };
+    el.addEventListener('wheel', onDockWheel, { passive: false });
+    return () => el.removeEventListener('wheel', onDockWheel);
+  }, [dockMode]);
+
   if (hidden) return null;
+
+  // Docked Top or Bottom Free-Scrolling Horizontal Navigation Bar
+  if (dockMode === 'top' || dockMode === 'bottom') {
+    const isTopDock = dockMode === 'top';
+    const handleDockPointerDown = (e) => {
+      if (e.button !== 0 && e.pointerType === 'mouse') return;
+      const el = dockScrollRef.current;
+      if (!el) return;
+      dockDragRef.current = {
+        active: true,
+        startX: e.clientX,
+        startScroll: el.scrollLeft,
+        moved: false,
+      };
+    };
+    const handleDockPointerMove = (e) => {
+      if (!dockDragRef.current.active || !dockScrollRef.current) return;
+      const dx = e.clientX - dockDragRef.current.startX;
+      if (Math.abs(dx) > 5) dockDragRef.current.moved = true;
+      dockScrollRef.current.scrollLeft = dockDragRef.current.startScroll - dx;
+    };
+    const handleDockPointerEnd = () => {
+      const wasMoved = dockDragRef.current.moved;
+      dockDragRef.current.active = false;
+      if (wasMoved) {
+        setTimeout(() => {
+          dockDragRef.current.moved = false;
+        }, 40);
+      }
+    };
+
+    return (
+      <div
+        className={`fixed inset-x-0 ${
+          isTopDock ? 'top-2.5 sm:top-3' : 'bottom-2.5 sm:bottom-3'
+        } z-50 px-2 flex justify-center pointer-events-none`}
+      >
+        <motion.nav
+          key={`docked-nav-${dockMode}`}
+          initial={{ opacity: 0, y: isTopDock ? -24 : 24, scale: 0.96 }}
+          animate={{ opacity: 1, y: 0, scale: 1 }}
+          transition={{ type: 'spring', stiffness: 360, damping: 28 }}
+          aria-label="Quick horizontal navigation bar"
+          className={`pointer-events-auto w-fit max-w-full flex items-center gap-1.5 px-2 py-1.5 rounded-2xl border shadow-2xl backdrop-blur-xl ${
+            isDark
+              ? 'bg-[#0b101e]/95 border-white/15 shadow-black/50'
+              : 'bg-white/95 border-slate-200 shadow-slate-900/15'
+          }`}
+        >
+          <div
+            ref={dockScrollRef}
+            onPointerDown={handleDockPointerDown}
+            onPointerMove={handleDockPointerMove}
+            onPointerUp={handleDockPointerEnd}
+            onPointerCancel={handleDockPointerEnd}
+            onPointerLeave={handleDockPointerEnd}
+            className="flex-1 min-w-0 flex items-center gap-1 overflow-x-auto touch-pan-x select-none cursor-grab active:cursor-grabbing [scrollbar-width:none] [&::-webkit-scrollbar]:hidden px-0.5"
+          >
+            {items.map((item) => {
+              const Icon = item.icon;
+              const isActive = item.to
+                ? currentPath === item.to || currentPath.startsWith(`${item.to}/`)
+                : false;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => {
+                    if (dockDragRef.current.moved) return;
+                    handleSelectItem(item);
+                  }}
+                  title={item.fullLabel || item.label}
+                  className={`relative shrink-0 flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold whitespace-nowrap transition-colors ${
+                    isActive
+                      ? 'bg-[#FF6A00] text-white shadow-sm shadow-[#FF6A00]/40'
+                      : isDark
+                      ? 'text-slate-200 hover:bg-white/10'
+                      : 'text-slate-700 hover:bg-slate-100'
+                  }`}
+                >
+                  <Icon
+                    size={15}
+                    className={isActive ? 'text-white shrink-0' : `${item.color || 'text-[#FF6A00]'} shrink-0`}
+                  />
+                  <span>{item.label}</span>
+                  {item.badge > 0 && (
+                    <span
+                      className={`ml-0.5 px-1.5 py-0.5 text-[10px] leading-none rounded-full font-bold ${
+                        isActive ? 'bg-white text-[#FF6A00]' : 'bg-rose-500 text-white'
+                      }`}
+                    >
+                      {item.badge > 9 ? '9+' : item.badge}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+
+          <div
+            className={`flex items-center gap-1 pl-1.5 border-l shrink-0 ${
+              isDark ? 'border-white/10' : 'border-slate-200'
+            }`}
+          >
+            <button
+              type="button"
+              onClick={() => dockToEdge(isTopDock ? 'bottom' : 'top')}
+              aria-label={isTopDock ? 'Move bar to bottom' : 'Move bar to top'}
+              title={isTopDock ? 'Move bar to bottom' : 'Move bar to top'}
+              className={`w-8 h-8 rounded-xl flex items-center justify-center transition-colors ${
+                isDark
+                  ? 'text-slate-300 hover:bg-white/10'
+                  : 'text-slate-600 hover:bg-slate-100'
+              }`}
+            >
+              {isTopDock ? <ChevronDown size={15} /> : <ChevronUp size={15} />}
+            </button>
+            <button
+              type="button"
+              onClick={() => undockToOrb(dockMode)}
+              aria-label="Restore floating orb"
+              title="Restore floating ball"
+              className="w-8 h-8 rounded-full bg-gradient-to-br from-[#FF6A00] to-[#ff8533] text-white flex items-center justify-center shadow-md shadow-[#FF6A00]/35 hover:brightness-110 transition"
+            >
+              <Compass size={16} strokeWidth={2.2} />
+            </button>
+          </div>
+        </motion.nav>
+      </div>
+    );
+  }
 
   const ringSize = radius * 2 + 24;
   const aimBounds = getBounds(viewport.w, viewport.h, isMobile);

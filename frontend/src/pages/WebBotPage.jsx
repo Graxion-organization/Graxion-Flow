@@ -907,7 +907,7 @@ export default function WebBotPage() {
 
           {/* Live Preview */}
           <div
-            className={`bg-slate-100 dark:bg-[#070B14] border border-slate-200 dark:border-white/10 rounded-xl p-5 min-h-[480px] flex flex-col relative overflow-hidden ${
+            className={`bg-slate-100 dark:bg-[#070B14] border border-slate-200 dark:border-white/10 rounded-xl p-7 min-h-[480px] flex flex-col relative overflow-hidden ${
               isPreviewTop ? 'justify-start' : 'justify-end'
             }`}
           >
@@ -924,25 +924,33 @@ export default function WebBotPage() {
               }`}
             >
               {isPreviewTop && (
-                <button
-                  type="button"
-                  onClick={() => setPreviewOpen((v) => !v)}
-                  className="rounded-full text-white shadow-lg flex items-center justify-center overflow-hidden transition-transform hover:scale-105 shrink-0"
-                  style={{
-                    width: `${resolvedBtnPx}px`,
-                    height: `${resolvedBtnPx}px`,
-                    backgroundColor: safeColor,
-                  }}
-                  aria-label="Toggle preview widget"
+                <div
+                  className={`gx-wave-btn-wrap ${previewOpen ? 'is-open' : ''}`}
+                  style={{ '--gx-wave-color': safeColor }}
                 >
-                  {previewOpen ? (
-                    <X style={{ width: `${Math.round(resolvedBtnPx * 0.4)}px`, height: `${Math.round(resolvedBtnPx * 0.4)}px` }} />
-                  ) : safeIcon ? (
-                    <img src={safeIcon} alt="Bot icon" className="w-full h-full object-cover" />
-                  ) : (
-                    <MessageSquare style={{ width: `${Math.round(resolvedBtnPx * 0.43)}px`, height: `${Math.round(resolvedBtnPx * 0.43)}px` }} />
-                  )}
-                </button>
+                  <span className="gx-wave-ring r1" aria-hidden="true" />
+                  <span className="gx-wave-ring r2" aria-hidden="true" />
+                  <span className="gx-wave-ring r3" aria-hidden="true" />
+                  <button
+                    type="button"
+                    onClick={() => setPreviewOpen((v) => !v)}
+                    className="relative z-10 rounded-full text-white shadow-lg flex items-center justify-center overflow-hidden transition-shadow hover:shadow-xl shrink-0"
+                    style={{
+                      width: `${resolvedBtnPx}px`,
+                      height: `${resolvedBtnPx}px`,
+                      backgroundColor: safeColor,
+                    }}
+                    aria-label="Toggle preview widget"
+                  >
+                    {previewOpen ? (
+                      <X style={{ width: `${Math.round(resolvedBtnPx * 0.4)}px`, height: `${Math.round(resolvedBtnPx * 0.4)}px` }} />
+                    ) : safeIcon ? (
+                      <img src={safeIcon} alt="Bot icon" className="w-full h-full object-cover pointer-events-none" />
+                    ) : (
+                      <MessageSquare style={{ width: `${Math.round(resolvedBtnPx * 0.43)}px`, height: `${Math.round(resolvedBtnPx * 0.43)}px` }} />
+                    )}
+                  </button>
+                </div>
               )}
 
               {previewOpen && (
@@ -1031,25 +1039,33 @@ export default function WebBotPage() {
               )}
 
               {!isPreviewTop && (
-                <button
-                  type="button"
-                  onClick={() => setPreviewOpen((v) => !v)}
-                  className="rounded-full text-white shadow-lg flex items-center justify-center overflow-hidden transition-transform hover:scale-105 shrink-0"
-                  style={{
-                    width: `${resolvedBtnPx}px`,
-                    height: `${resolvedBtnPx}px`,
-                    backgroundColor: safeColor,
-                  }}
-                  aria-label="Toggle preview widget"
+                <div
+                  className={`gx-wave-btn-wrap ${previewOpen ? 'is-open' : ''}`}
+                  style={{ '--gx-wave-color': safeColor }}
                 >
-                  {previewOpen ? (
-                    <X style={{ width: `${Math.round(resolvedBtnPx * 0.4)}px`, height: `${Math.round(resolvedBtnPx * 0.4)}px` }} />
-                  ) : safeIcon ? (
-                    <img src={safeIcon} alt="Bot icon" className="w-full h-full object-cover" />
-                  ) : (
-                    <MessageSquare style={{ width: `${Math.round(resolvedBtnPx * 0.43)}px`, height: `${Math.round(resolvedBtnPx * 0.43)}px` }} />
-                  )}
-                </button>
+                  <span className="gx-wave-ring r1" aria-hidden="true" />
+                  <span className="gx-wave-ring r2" aria-hidden="true" />
+                  <span className="gx-wave-ring r3" aria-hidden="true" />
+                  <button
+                    type="button"
+                    onClick={() => setPreviewOpen((v) => !v)}
+                    className="relative z-10 rounded-full text-white shadow-lg flex items-center justify-center overflow-hidden transition-shadow hover:shadow-xl shrink-0"
+                    style={{
+                      width: `${resolvedBtnPx}px`,
+                      height: `${resolvedBtnPx}px`,
+                      backgroundColor: safeColor,
+                    }}
+                    aria-label="Toggle preview widget"
+                  >
+                    {previewOpen ? (
+                      <X style={{ width: `${Math.round(resolvedBtnPx * 0.4)}px`, height: `${Math.round(resolvedBtnPx * 0.4)}px` }} />
+                    ) : safeIcon ? (
+                      <img src={safeIcon} alt="Bot icon" className="w-full h-full object-cover pointer-events-none" />
+                    ) : (
+                      <MessageSquare style={{ width: `${Math.round(resolvedBtnPx * 0.43)}px`, height: `${Math.round(resolvedBtnPx * 0.43)}px` }} />
+                    )}
+                  </button>
+                </div>
               )}
             </div>
           </div>
