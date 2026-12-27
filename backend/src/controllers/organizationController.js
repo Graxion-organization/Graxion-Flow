@@ -184,6 +184,8 @@ exports.inviteMember = async (req, res, next) => {
     // Add to members
     req.organization.members.push({ user: invitedUser._id, role });
     await req.organization.save();
+    const { invalidateOrgCache } = require('../middleware/organizationMiddleware');
+    invalidateOrgCache(req.organization._id);
     
     logger.info(`User ${email} added to organization ${organizationId} as ${role}`);
     
@@ -222,6 +224,8 @@ exports.removeMember = async (req, res, next) => {
     
     organization.members.splice(memberIndex, 1);
     await organization.save();
+    const { invalidateOrgCache } = require('../middleware/organizationMiddleware');
+    invalidateOrgCache(organization._id);
     
     res.status(200).json({
       status: 'success',

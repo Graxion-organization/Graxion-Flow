@@ -106,6 +106,11 @@ const isSensitiveKey = (key) => {
   return SENSITIVE_KEY_PATTERNS.some((sk) => lower.includes(sk));
 };
 
+const SENSITIVE_KEY_REGEXES = SENSITIVE_KEY_PATTERNS.map((key) => ({
+  queryRegex: new RegExp(`([?&]${key}=)[^&#\\s"']+`, 'gi'),
+  kvRegex: new RegExp(`(${key}\\s*[:=]\\s*["']?)[^"&'\\s,}]+`, 'gi'),
+}));
+
 const sanitizeString = (str) => {
   if (typeof str !== 'string') return str;
   let cleaned = str;
@@ -119,13 +124,12 @@ const sanitizeString = (str) => {
   cleaned = cleaned.replace(/\bsk-[A-Za-z0-9_-]{12,}\b/g, '***REDACTED***');
   cleaned = cleaned.replace(/\bAIza[A-Za-z0-9_-]{20,}\b/g, '***REDACTED***');
   cleaned = cleaned.replace(/\bEAA[A-Za-z0-9]{16,}\b/g, '***REDACTED***');
-  // Redact query/JSON key-value pairs for sensitive keys
-  SENSITIVE_KEY_PATTERNS.forEach((key) => {
-    const queryRegex = new RegExp(`([?&]${key}=)[^&#\\s"']+`, 'gi');
+  // Redact query/JSON key-value pairs for sensitive keys using pre-compiled regexes
+  for (let i = 0; i < SENSITIVE_KEY_REGEXES.length; i++) {
+    const { queryRegex, kvRegex } = SENSITIVE_KEY_REGEXES[i];
     cleaned = cleaned.replace(queryRegex, '$1***REDACTED***');
-    const kvRegex = new RegExp(`(${key}\\s*[:=]\\s*["']?)[^"&'\\s,}]+`, 'gi');
     cleaned = cleaned.replace(kvRegex, '$1***REDACTED***');
-  });
+  }
   return cleaned;
 };
 

@@ -1,8 +1,30 @@
 const mongoose = require('mongoose');
 const SystemSetting = require('../models/SystemSetting');
 const logger = require('../utils/logger');
-
 const AppError = require('../utils/AppError');
+const requestCache = require('../utils/requestCache');
+
+const MAINTENANCE_CACHE_PREFIX = 'sys_setting:';
+const MAINTENANCE_CACHE_TTL_MS = 20000;
+
+const getSettingValue = async (key) =>
+  requestCache.getOrLoad(
+    `${MAINTENANCE_CACHE_PREFIX}${key}`,
+    MAINTENANCE_CACHE_TTL_MS,
+    async () => {
+      const doc = await SystemSetting.findOne({ key }).select('value').lean();
+      return doc ? doc.value : null;
+    },
+    () => true
+  );
+
+const invalidateMaintenanceCache = (key) => {
+  if (key) {
+    requestCache.del(`${MAINTENANCE_CACHE_PREFIX}${key}`);
+  } else {
+    requestCache.deletePrefix(MAINTENANCE_CACHE_PREFIX);
+  }
+};
 
 /**
  * Middleware to check if system or specific service is in maintenance mode
@@ -22,16 +44,16 @@ const checkMaintenance = async (req, res, next) => {
       return next();
     }
 
-    // 1. Check Global Maintenance Mode
-    const maintenanceSetting = await SystemSetting.findOne({ key: 'maintenance_mode' });
-    if (maintenanceSetting && maintenanceSetting.value === true) {
+    // 1. Check Global Maintenance Mode (cached)
+    const maintenanceValue = await getSettingValue('maintenance_mode');
+    if (maintenanceValue === true) {
       return next(new AppError('System is under maintenance. Please try again later.', 503));
     }
 
-    // 2. Check Service-Specific Maintenance
+    // 2. Check Service-Specific Maintenance (cached)
     const path = req.originalUrl;
     let serviceKey = null;
-    
+
     if (path.includes('/api/whatsapp')) serviceKey = 'whatsapp_enabled';
     else if (path.includes('/api/telegram')) serviceKey = 'telegram_enabled';
     else if (path.includes('/api/instagram')) serviceKey = 'instagram_enabled';
@@ -39,8 +61,8 @@ const checkMaintenance = async (req, res, next) => {
     else if (path.includes('/api/agents')) serviceKey = 'ai_enabled';
 
     if (serviceKey) {
-      const serviceSetting = await SystemSetting.findOne({ key: serviceKey });
-      if (serviceSetting && serviceSetting.value === false) {
+      const serviceValue = await getSettingValue(serviceKey);
+      if (serviceValue === false) {
         return next(new AppError(`${serviceKey.replace('_enabled', '').toUpperCase()} service is temporarily disabled.`, 503));
       }
     }
@@ -52,4 +74,4 @@ const checkMaintenance = async (req, res, next) => {
   }
 };
 
-module.exports = { checkMaintenance };
+module.exports = { checkMaintenance, invalidateMaintenanceCache };

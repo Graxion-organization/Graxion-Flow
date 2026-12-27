@@ -190,18 +190,28 @@ userSchema.methods.getPlanLimits = async function () {
   const planCode = this.subscription?.plan || 'free';
 
   try {
-    const Plan = mongoose.model('Plan');
-    const dbPlan = await Plan.findOne({ code: planCode });
-    if (dbPlan) {
-      return {
-        messages: dbPlan.messageLimit,
-        agents: dbPlan.agentLimit,
-        credits: dbPlan.credits,
-        orgLimit: dbPlan.orgLimit || 1,
-        tokenLimit: dbPlan.tokenLimit || 0,
-        teamMembers: dbPlan.teamMemberLimit || fallbackLimits[planCode]?.teamMembers || 3,
-        label: dbPlan.name,
-      };
+    const requestCache = require('../utils/requestCache');
+    const cachedLimits = await requestCache.getOrLoad(
+      `plan_limits:${planCode}`,
+      60000,
+      async () => {
+        const Plan = mongoose.model('Plan');
+        const dbPlan = await Plan.findOne({ code: planCode }).lean();
+        if (!dbPlan) return null;
+        return {
+          messages: dbPlan.messageLimit,
+          agents: dbPlan.agentLimit,
+          credits: dbPlan.credits,
+          orgLimit: dbPlan.orgLimit || 1,
+          tokenLimit: dbPlan.tokenLimit || 0,
+          teamMembers: dbPlan.teamMemberLimit || fallbackLimits[planCode]?.teamMembers || 3,
+          label: dbPlan.name,
+        };
+      },
+      (val) => Boolean(val)
+    );
+    if (cachedLimits) {
+      return { ...cachedLimits };
     }
   } catch (err) {
     // Ignore error and fallback if Plan model is missing or DB fails

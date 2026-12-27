@@ -66,5 +66,6 @@ const messageSchema = new mongoose.Schema({
 
 // Compound index for fast paginated queries per conversation
 messageSchema.index({ conversationId: 1, timestamp: -1 });
+messageSchema.index({ conversationId: 1, responseTime: 1 });
 
 module.exports = mongoose.model('Message', messageSchema);

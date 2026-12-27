@@ -86,6 +86,8 @@ const conversationSchema = new mongoose.Schema({
 
 conversationSchema.index({ user: 1, status: 1 });
 conversationSchema.index({ organization: 1, status: 1 });
+conversationSchema.index({ organization: 1, lastMessageAt: -1 });
+conversationSchema.index({ organization: 1, createdAt: -1 });
 conversationSchema.index({ user: 1, customerPhone: 1 });
 conversationSchema.index({ agent: 1 });
 conversationSchema.index({ lastMessageAt: -1 });

@@ -662,6 +662,9 @@ exports.updateSystemSetting = async (req, res, next) => {
       { new: true, upsert: true }
     );
 
+    const { invalidateMaintenanceCache } = require('../middleware/maintenance');
+    invalidateMaintenanceCache(key);
+
     // Log administrative system settings change activity
     await logAdminActivity(req, 'update_setting', `Updated system setting '${key}' to value '${value}'`);
 

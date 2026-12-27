@@ -3,6 +3,18 @@ const jwt = require('jsonwebtoken');
 const User = require('../models/User');
 const AppError = require('../utils/AppError');
 const logger = require('../utils/logger');
+const requestCache = require('../utils/requestCache');
+
+const USER_CACHE_PREFIX = 'auth_user:';
+const USER_CACHE_TTL_MS = 15000;
+
+const invalidateUserCache = (userId) => {
+  if (userId) {
+    requestCache.del(`${USER_CACHE_PREFIX}${String(userId)}`);
+  } else {
+    requestCache.deletePrefix(USER_CACHE_PREFIX);
+  }
+};
 
 const hasValidProxySecret = (req) => {
   const provided = req?.headers?.['x-graxion-proxy-secret'];
@@ -48,11 +60,22 @@ const protect = async (req, res, next) => {
     // Verify token
     const decoded = jwt.verify(token, process.env.JWT_SECRET);
 
-    // Check user exists
-    const user = await User.findById(decoded.id).select('+subscription +usage +currentOrganization');
-    if (!user) {
+    // Check user exists (short TTL cache with in-flight deduplication; rehydrated for safe instance methods/saves)
+    const userPlain = await requestCache.getOrLoad(
+      `${USER_CACHE_PREFIX}${String(decoded.id)}`,
+      USER_CACHE_TTL_MS,
+      async () => {
+        const doc = await User.findById(decoded.id)
+          .select('+subscription +usage +currentOrganization')
+          .lean();
+        return doc ? JSON.parse(JSON.stringify(doc)) : null;
+      },
+      (doc) => Boolean(doc && doc.isActive && !doc.isAccountDisabled)
+    );
+    if (!userPlain) {
       return next(new AppError('The user belonging to this token no longer exists.', 401));
     }
+    const user = User.hydrate(JSON.parse(JSON.stringify(userPlain)));
 
     if (!user.isActive) {
       return next(new AppError('Your account has been deactivated. Contact support.', 401));
@@ -117,4 +140,11 @@ const checkMessageLimit = async (req, res, next) => {
   next();
 };
 
-module.exports = { protect, restrictTo, checkSubscription, checkMessageLimit, hasValidProxySecret };
+module.exports = {
+  protect,
+  restrictTo,
+  checkSubscription,
+  checkMessageLimit,
+  hasValidProxySecret,
+  invalidateUserCache,
+};

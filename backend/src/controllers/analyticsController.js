@@ -32,22 +32,31 @@ exports.getMessageVolume = async (req, res, next) => {
     const { start, end } = getDateRange(timeframe);
     const orgFilter = getOrgFilter(req);
     
-    // 1. Fetch conversations belonging to the organization
-    const conversations = await Conversation.find(orgFilter, '_id').lean();
+    // 1. Fetch conversation IDs, posts count, and webhook usage in parallel
+    const [conversations, totalPosts, usageLogs] = await Promise.all([
+      Conversation.find(orgFilter, '_id').lean(),
+      SocialPostJob.countDocuments({ ...orgFilter, publishedAt: { $gte: start, $lte: end } }),
+      ApiUsageLog.aggregate([
+        { $match: { ...orgFilter, bucketTime: { $gte: start, $lte: end } } },
+        { $group: { _id: null, totalWebhooks: { $sum: '$webhooks' } } }
+      ])
+    ]);
     const convoIds = conversations.map(c => c._id);
 
-    // 2. Aggregate messages
-    const aggregation = await Message.aggregate([
-      { $match: { conversationId: { $in: convoIds }, timestamp: { $gte: start, $lte: end } } },
-      {
-        $group: {
-          _id: { $dateToString: { format: "%Y-%m-%d", date: "$timestamp" } },
-          sent: { $sum: { $cond: [{ $eq: ["$role", "assistant"] }, 1, 0] } },
-          received: { $sum: { $cond: [{ $eq: ["$role", "user"] }, 1, 0] } }
-        }
-      },
-      { $sort: { _id: 1 } }
-    ]);
+    // 2. Aggregate messages only when conversations exist
+    const aggregation = convoIds.length
+      ? await Message.aggregate([
+          { $match: { conversationId: { $in: convoIds }, timestamp: { $gte: start, $lte: end } } },
+          {
+            $group: {
+              _id: { $dateToString: { format: "%Y-%m-%d", date: "$timestamp" } },
+              sent: { $sum: { $cond: [{ $eq: ["$role", "assistant"] }, 1, 0] } },
+              received: { $sum: { $cond: [{ $eq: ["$role", "user"] }, 1, 0] } }
+            }
+          },
+          { $sort: { _id: 1 } }
+        ])
+      : [];
 
     // 3. Fill in missing dates to ensure the chart looks continuous
     const days = timeframe === '7d' ? 7 : timeframe === '30d' ? 30 : 90;
@@ -68,14 +77,6 @@ exports.getMessageVolume = async (req, res, next) => {
       }
     }
 
-    // 4. Calculate total Posts and Comments (approximated via webhooks)
-    const [totalPosts, usageLogs] = await Promise.all([
-      SocialPostJob.countDocuments({ ...orgFilter, publishedAt: { $gte: start, $lte: end } }),
-      ApiUsageLog.aggregate([
-        { $match: { ...orgFilter, bucketTime: { $gte: start, $lte: end } } },
-        { $group: { _id: null, totalWebhooks: { $sum: '$webhooks' } } }
-      ])
-    ]);
     const totalComments = usageLogs[0]?.totalWebhooks || 0;
 
     res.status(200).json({ status: 'success', data: { volume: data, totalPosts, totalComments } });
@@ -124,22 +125,35 @@ exports.getAiMetrics = async (req, res, next) => {
   try {
     const orgFilter = getOrgFilter(req);
 
-    const [totalConvos, closedConvos, handoffConvos, tokenAgg, responseTimeAgg] = await Promise.all([
-      Conversation.countDocuments(orgFilter),
-      Conversation.countDocuments({ ...orgFilter, status: 'closed' }),
-      Conversation.countDocuments({ ...orgFilter, status: 'human_handoff' }),
+    const [convoAgg, conversations] = await Promise.all([
       Conversation.aggregate([
         { $match: orgFilter },
-        { $group: { _id: null, total: { $sum: '$totalTokensUsed' } } }
+        {
+          $group: {
+            _id: null,
+            totalConvos: { $sum: 1 },
+            closedConvos: { $sum: { $cond: [{ $eq: ['$status', 'closed'] }, 1, 0] } },
+            handoffConvos: { $sum: { $cond: [{ $eq: ['$status', 'human_handoff'] }, 1, 0] } },
+            totalTokens: { $sum: '$totalTokensUsed' }
+          }
+        }
       ]),
-      // Average response time from messages
-      Message.aggregate([
-        { $match: { responseTime: { $exists: true, $gt: 0 } } },
-        { $group: { _id: null, avg: { $avg: '$responseTime' } } }
-      ])
+      Conversation.find(orgFilter, '_id').lean()
     ]);
 
-    const tokensUsed = tokenAgg[0]?.total || 0;
+    const convoIds = conversations.map(c => c._id);
+    const responseTimeAgg = convoIds.length
+      ? await Message.aggregate([
+          { $match: { conversationId: { $in: convoIds }, responseTime: { $exists: true, $gt: 0 } } },
+          { $group: { _id: null, avg: { $avg: '$responseTime' } } }
+        ])
+      : [];
+
+    const stats = convoAgg[0] || {};
+    const totalConvos = stats.totalConvos || 0;
+    const closedConvos = stats.closedConvos || 0;
+    const handoffConvos = stats.handoffConvos || 0;
+    const tokensUsed = stats.totalTokens || 0;
     const resolutionRate = totalConvos > 0 ? ((closedConvos / totalConvos) * 100).toFixed(1) + '%' : '0%';
     const handoffRate = totalConvos > 0 ? ((handoffConvos / totalConvos) * 100).toFixed(1) + '%' : '0%';
     const costSaved = '$' + (closedConvos * 5).toFixed(0);
@@ -281,17 +295,14 @@ exports.getAgencyOverview = async (req, res, next) => {
     const orgMap = {};
     userOrgs.forEach(o => { orgMap[o._id.toString()] = o; });
 
+    const currentQuotaStartDate = req.user.subscription?.currentPeriodStart || req.user.usage?.lastResetDate;
     const matchStage = { organization: { $in: orgIds } };
-    
-    if (timeframe !== 'all') {
-      const startDate = req.user.subscription?.currentPeriodStart || req.user.usage?.lastResetDate;
-      if (startDate) {
-        matchStage.createdAt = { $gte: new Date(startDate) };
-      }
+    if (timeframe !== 'all' && currentQuotaStartDate) {
+      matchStage.createdAt = { $gte: new Date(currentQuotaStartDate) };
     }
 
-    // Aggregate conversation stats grouped by organization
-    const orgStats = await Conversation.aggregate([
+    // Run org stats, quota stats (only if different timeframe), and plan limits in parallel
+    const orgStatsPromise = Conversation.aggregate([
       { $match: matchStage },
       { $group: {
         _id: '$organization',
@@ -301,9 +312,26 @@ exports.getAgencyOverview = async (req, res, next) => {
       }}
     ]);
 
+    const quotaStatsPromise = timeframe === 'all'
+      ? Conversation.aggregate([
+          { $match: {
+            organization: { $in: orgIds },
+            ...(currentQuotaStartDate ? { createdAt: { $gte: new Date(currentQuotaStartDate) } } : {})
+          }},
+          { $group: { _id: null, totalMessages: { $sum: '$totalMessages' } } }
+        ])
+      : Promise.resolve(null);
+
+    const [orgStats, separateQuotaStats, limits] = await Promise.all([
+      orgStatsPromise,
+      quotaStatsPromise,
+      req.user.getPlanLimits(),
+    ]);
+
+    const statsByOrgId = new Map(orgStats.map(s => [s._id.toString(), s]));
     let totalAgencyMessages = 0;
     const organizationMetrics = userOrgs.map(org => {
-      const stats = orgStats.find(s => s._id.toString() === org._id.toString()) || { totalMessages: 0, totalTokens: 0, conversations: 0 };
+      const stats = statsByOrgId.get(org._id.toString()) || { totalMessages: 0, totalTokens: 0, conversations: 0 };
       totalAgencyMessages += stats.totalMessages;
       return {
         _id: org._id,
@@ -318,24 +346,16 @@ exports.getAgencyOverview = async (req, res, next) => {
     // Sort by messages descending
     organizationMetrics.sort((a, b) => b.messages - a.messages);
 
-    // Calculate exact quota usage for the current billing cycle to match sum of orgs
-    const currentQuotaStartDate = req.user.subscription?.currentPeriodStart || req.user.usage?.lastResetDate;
-    const trueCurrentQuotaStats = await Conversation.aggregate([
-      { $match: { 
-          organization: { $in: orgIds },
-          ...(currentQuotaStartDate ? { createdAt: { $gte: new Date(currentQuotaStartDate) } } : {}) 
-      }},
-      { $group: { _id: null, totalMessages: { $sum: '$totalMessages' } } }
-    ]);
-    const trueCurrentMessagesUsed = trueCurrentQuotaStats.length ? trueCurrentQuotaStats[0].totalMessages : 0;
+    // Reuse orgStats total when timeframe already matches current billing cycle
+    const trueCurrentMessagesUsed = timeframe === 'all'
+      ? (separateQuotaStats?.length ? separateQuotaStats[0].totalMessages : 0)
+      : totalAgencyMessages;
 
-    // Resync user's usage if it's wildly out of sync to prevent premature blocking
+    // Resync user's usage asynchronously if it's wildly out of sync to avoid blocking the response
     if (req.user.usage.messagesThisMonth > trueCurrentMessagesUsed) {
       req.user.usage.messagesThisMonth = trueCurrentMessagesUsed;
-      await req.user.save();
+      req.user.save().catch(() => {});
     }
-
-    const limits = await req.user.getPlanLimits();
     const globalQuota = {
       messagesLimit: limits.messages || 0,
       messagesUsed: trueCurrentMessagesUsed,
