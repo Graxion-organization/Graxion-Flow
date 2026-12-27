@@ -1,3 +1,4 @@
+const crypto = require('crypto');
 const TelegramService = require('../services/telegramService');
 const AIService = require('../services/aiService');
 const TelegramAccount = require('../models/TelegramAccount');
@@ -71,6 +72,27 @@ async function persistAndEmitTelegramReply({ tgAccount, conversation, chatId, co
 // directly with bounded retry so stalled BullMQ/Redis workers cannot silently drop messages.
 exports.receiveMessage = async (req, res) => {
   try {
+    const expectedSecret = String(process.env.TELEGRAM_WEBHOOK_SECRET || '').trim();
+    const enforceSecret =
+      process.env.ENFORCE_TELEGRAM_WEBHOOK_SECRET === 'true' ||
+      (process.env.NODE_ENV === 'production' && process.env.ENFORCE_TELEGRAM_WEBHOOK_SECRET !== 'false');
+
+    if (expectedSecret) {
+      const providedSecret = req.headers['x-telegram-bot-api-secret-token'];
+      const providedBuf = Buffer.from(typeof providedSecret === 'string' ? providedSecret : '', 'utf8');
+      const expectedBuf = Buffer.from(expectedSecret, 'utf8');
+      const isValidSecret =
+        providedBuf.length === expectedBuf.length &&
+        crypto.timingSafeEqual(providedBuf, expectedBuf);
+      if (!isValidSecret) {
+        logger.warn('[TELEGRAM_WEBHOOK_UNAUTHORIZED] Invalid or missing x-telegram-bot-api-secret-token header');
+        return res.status(401).send('Unauthorized');
+      }
+    } else if (enforceSecret) {
+      logger.error('[TELEGRAM_WEBHOOK_MISCONFIGURED] TELEGRAM_WEBHOOK_SECRET is required in production');
+      return res.status(500).send('Webhook secret not configured');
+    }
+
     const rawBotUsername = req.params.botUsername || req.query.botUsername || '';
     const botUsername = String(rawBotUsername).trim().replace(/^@+/, '');
     const payload = {

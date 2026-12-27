@@ -263,11 +263,18 @@ app.use((req, res, next) => {
   next();
 });
 
-// Redirect YouTube OAuth callback to frontend
+// Redirect YouTube OAuth callback to frontend (allowlist OAuth params only)
 app.get('/youtube-callback', (req, res) => {
   const frontendUrl = process.env.FRONTEND_URL || 'http://localhost:3000';
-  const query = new URLSearchParams(req.query).toString();
-  res.redirect(`${frontendUrl}/youtube-callback?${query}`);
+  const safeParams = new URLSearchParams();
+  for (const key of ['code', 'state', 'error', 'error_description', 'scope']) {
+    const val = req.query?.[key];
+    if (typeof val === 'string' && val.length <= 2048) {
+      safeParams.set(key, val);
+    }
+  }
+  const query = safeParams.toString();
+  res.redirect(query ? `${frontendUrl}/youtube-callback?${query}` : `${frontendUrl}/youtube-callback`);
 });
 
 const { webhookIpLimiter } = require('./middleware/webhookRateLimit');

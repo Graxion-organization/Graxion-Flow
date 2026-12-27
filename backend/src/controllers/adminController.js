@@ -298,18 +298,22 @@ exports.getUserDetails = async (req, res, next) => {
  */
 exports.updateUser = async (req, res, next) => {
   try {
-    const { plan, status, isActive, credits, messageLimit, agentLimit } = req.body;
+    const { plan, status, isActive, credits, messageLimit, agentLimit, orgLimit, tokenLimit } = req.body;
     
     const user = await User.findById(req.params.id);
     if (!user) return next(new AppError('User not found', 404));
 
-    if (plan) {
-      user.subscription.plan = plan;
+    if (plan !== undefined && plan !== '') {
+      const cleanPlan = String(plan).trim().toLowerCase();
+      if (!cleanPlan) return next(new AppError('Invalid plan value', 400));
+      user.subscription.plan = cleanPlan;
       const Plan = require('../models/Plan');
-      const planObj = await Plan.findOne({ code: plan });
+      const planObj = await Plan.findOne({ code: cleanPlan });
       if (planObj) {
         user.subscription.messageLimit = planObj.messageLimit;
         user.subscription.agentLimit = planObj.agentLimit;
+        if (planObj.orgLimit) user.subscription.orgLimit = planObj.orgLimit;
+        if (typeof planObj.tokenLimit === 'number') user.subscription.tokenLimit = planObj.tokenLimit;
         user.subscription.credits = planObj.credits;
         user.subscription.totalCredits = planObj.credits;
 
@@ -318,31 +322,73 @@ exports.updateUser = async (req, res, next) => {
           type: 'addition',
           amount: planObj.credits,
           description: `Admin Overrides: Active plan set to ${planObj.name} by administrator`,
-          metadata: { adminId: req.user._id, plan },
+          metadata: { adminId: req.user._id, plan: cleanPlan },
         });
       }
     }
-    if (status) user.subscription.status = status;
-    if (isActive !== undefined) user.isActive = isActive;
+    if (status !== undefined && status !== '') {
+      const allowedStatuses = ['active', 'inactive', 'cancelled', 'past_due'];
+      const cleanStatus = String(status).trim().toLowerCase();
+      if (!allowedStatuses.includes(cleanStatus)) {
+        return next(new AppError(`Invalid subscription status. Allowed: ${allowedStatuses.join(', ')}`, 400));
+      }
+      user.subscription.status = cleanStatus;
+    }
+    if (isActive !== undefined) {
+      if (typeof isActive !== 'boolean') {
+        return next(new AppError('isActive must be a boolean', 400));
+      }
+      user.isActive = isActive;
+    }
     
-    if (credits !== undefined) {
+    if (credits !== undefined && credits !== '') {
+      const parsedCredits = Number(credits);
+      if (!Number.isFinite(parsedCredits) || parsedCredits < 0) {
+        return next(new AppError('credits must be a non-negative number', 400));
+      }
       const oldCredits = user.subscription.credits || 0;
-      user.subscription.credits = credits;
-      user.subscription.totalCredits = credits;
+      user.subscription.credits = Math.floor(parsedCredits);
+      user.subscription.totalCredits = Math.floor(parsedCredits);
 
-      const difference = credits - oldCredits;
+      const difference = user.subscription.credits - oldCredits;
       if (difference !== 0) {
         await creditHelper.logTransaction({
           userId: user._id,
           type: difference > 0 ? 'addition' : 'deduction',
           amount: Math.abs(difference),
           description: `Admin Overrides: Credits balance manually updated by administrator`,
-          metadata: { adminId: req.user._id, from: oldCredits, to: credits },
+          metadata: { adminId: req.user._id, from: oldCredits, to: user.subscription.credits },
         });
       }
     }
-    if (messageLimit !== undefined) user.subscription.messageLimit = messageLimit;
-    if (agentLimit !== undefined) user.subscription.agentLimit = agentLimit;
+    if (messageLimit !== undefined && messageLimit !== '') {
+      const parsedMessageLimit = Number(messageLimit);
+      if (!Number.isFinite(parsedMessageLimit) || parsedMessageLimit < 0) {
+        return next(new AppError('messageLimit must be a non-negative number', 400));
+      }
+      user.subscription.messageLimit = Math.floor(parsedMessageLimit);
+    }
+    if (agentLimit !== undefined && agentLimit !== '') {
+      const parsedAgentLimit = Number(agentLimit);
+      if (!Number.isFinite(parsedAgentLimit) || parsedAgentLimit < 0) {
+        return next(new AppError('agentLimit must be a non-negative number', 400));
+      }
+      user.subscription.agentLimit = Math.floor(parsedAgentLimit);
+    }
+    if (tokenLimit !== undefined && tokenLimit !== '') {
+      const parsedTokenLimit = Number(tokenLimit);
+      if (!Number.isFinite(parsedTokenLimit) || parsedTokenLimit < 0) {
+        return next(new AppError('tokenLimit must be a non-negative number', 400));
+      }
+      user.subscription.tokenLimit = Math.floor(parsedTokenLimit);
+    }
+    if (orgLimit !== undefined && orgLimit !== '') {
+      const parsedOrgLimit = Number(orgLimit);
+      if (!Number.isFinite(parsedOrgLimit) || parsedOrgLimit < 1) {
+        return next(new AppError('orgLimit must be at least 1', 400));
+      }
+      user.subscription.orgLimit = Math.floor(parsedOrgLimit);
+    }
 
     await user.save({ validateBeforeSave: false });
 
@@ -843,7 +889,7 @@ exports.getAllPlans = async (req, res, next) => {
  */
 exports.createPlan = async (req, res, next) => {
   try {
-    const { name, code, price, credits, messageLimit, agentLimit, postCreditCost, agentMsgCreditCost, description, isActive } = req.body;
+    const { name, code, price, credits, messageLimit, agentLimit, orgLimit, tokenLimit, postCreditCost, agentMsgCreditCost, description, isActive } = req.body;
 
     if (!name || !code || price === undefined || credits === undefined) {
       return next(new AppError('Please provide name, code, price and credits for the plan', 400));
@@ -861,6 +907,8 @@ exports.createPlan = async (req, res, next) => {
       credits,
       messageLimit,
       agentLimit,
+      ...(orgLimit !== undefined ? { orgLimit: Math.max(1, Math.floor(Number(orgLimit) || 1)) } : {}),
+      ...(tokenLimit !== undefined ? { tokenLimit: Math.max(0, Math.floor(Number(tokenLimit) || 0)) } : {}),
       postCreditCost,
       agentMsgCreditCost,
       description,
@@ -910,16 +958,23 @@ exports.updatePlan = async (req, res, next) => {
       'credits',
       'messageLimit',
       'agentLimit',
+      'orgLimit',
+      'tokenLimit',
       'postCreditCost',
       'agentMsgCreditCost',
     ];
     for (const field of numericFields) {
       if (body[field] !== undefined && body[field] !== '') {
         const num = Number(body[field]);
-        if (!Number.isFinite(num) || num < 0) {
-          return next(new AppError(`${field} must be a non-negative number`, 400));
+        if (!Number.isFinite(num) || num < (field === 'orgLimit' ? 1 : 0)) {
+          return next(
+            new AppError(
+              field === 'orgLimit' ? 'orgLimit must be at least 1' : `${field} must be a non-negative number`,
+              400
+            )
+          );
         }
-        updates[field] = num;
+        updates[field] = ['orgLimit', 'tokenLimit'].includes(field) ? Math.floor(num) : num;
       }
     }
 
@@ -1137,6 +1192,8 @@ exports.updatePaymentStatus = async (req, res, next) => {
           targetUser.subscription.currentPeriodEnd = periodEnd;
           targetUser.subscription.messageLimit = planInfo.messageLimit;
           targetUser.subscription.agentLimit = planInfo.agentLimit;
+          if (planInfo.orgLimit) targetUser.subscription.orgLimit = planInfo.orgLimit;
+          if (typeof planInfo.tokenLimit === 'number') targetUser.subscription.tokenLimit = planInfo.tokenLimit;
           targetUser.subscription.credits = planInfo.credits;
           targetUser.subscription.totalCredits = planInfo.credits;
           await targetUser.save({ validateBeforeSave: false });

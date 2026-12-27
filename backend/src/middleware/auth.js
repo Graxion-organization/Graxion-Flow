@@ -12,7 +12,7 @@ const hasValidProxySecret = (req) => {
   }
   const cleanProvided = provided.trim();
   const cleanExpected = expected.trim();
-  if (!cleanProvided || !cleanExpected) {
+  if (!cleanProvided || !cleanExpected || cleanExpected.length < 24) {
     return false;
   }
   const providedBuf = Buffer.from(cleanProvided);

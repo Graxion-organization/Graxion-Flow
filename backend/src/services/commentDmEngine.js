@@ -53,14 +53,29 @@ const recordInstagramAdminEvent = (message, metadata = {}, severity = 'INFO') =>
   }
 };
 
+const escapeRegex = (str) => String(str).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+const COMMENT_DM_USER_COOLDOWN_MS = (() => {
+  const parsed = parseInt(process.env.COMMENT_DM_USER_COOLDOWN_MS, 10);
+  return Number.isFinite(parsed) && parsed >= 0 ? parsed : 10 * 60 * 1000; // 10 min default
+})();
+
 const doesCommentMatchAutomation = (automation, commentText) => {
   if (!automation) return false;
   if (automation.triggerType === 'ALL_COMMENTS') return true;
   if (automation.triggerType === 'KEYWORD' && Array.isArray(automation.keywords) && automation.keywords.length > 0) {
     const lowerText = String(commentText || '').toLowerCase().trim();
+    if (!lowerText) return false;
     return automation.keywords.some((kw) => {
       const cleanKw = String(kw || '').toLowerCase().trim();
-      return cleanKw && lowerText.includes(cleanKw);
+      if (!cleanKw) return false;
+      // Use word boundaries for ASCII alphanumeric keywords so "hi" does not match "this" or "shirt"
+      if (/^[a-z0-9\s]+$/i.test(cleanKw)) {
+        const pattern = new RegExp(`(?:^|[^a-z0-9])${escapeRegex(cleanKw)}(?:$|[^a-z0-9])`, 'i');
+        return pattern.test(lowerText);
+      }
+      // Keep substring match for Unicode/Hindi/emoji keywords
+      return lowerText.includes(cleanKw);
     });
   }
   return false;
@@ -425,6 +440,48 @@ async function processCommentForAutomation({
         },
       });
       return { status: 'not_started', log };
+    }
+
+    // Per-user cooldown prevents one commenter from triggering spam DMs/replies on the same automation
+    if (!forceSend && COMMENT_DM_USER_COOLDOWN_MS > 0) {
+      const userFilter = commenterId
+        ? { commenterId: String(commenterId) }
+        : commenterUsername && commenterUsername !== 'instagram_user'
+          ? { commenterUsername: String(commenterUsername) }
+          : null;
+
+      if (userFilter) {
+        const cooldownCutoff = new Date(Date.now() - COMMENT_DM_USER_COOLDOWN_MS);
+        const recentSent = await CommentDmLog.findOne({
+          organization: igAccount.organization,
+          automationId: postAutomation._id,
+          commentId: { $ne: commentId },
+          dmStatus: 'success',
+          lastAttemptAt: { $gte: cooldownCutoff },
+          ...userFilter,
+        }).select('_id').lean();
+
+        if (recentSent) {
+          const log = await upsertCommentDmLog({
+            igAccount,
+            mediaId: postAutomation.mediaId,
+            commentId,
+            commenterId,
+            commenterUsername,
+            commentText,
+            fields: {
+              automationId: postAutomation._id,
+              mediaCaption: postAutomation.mediaCaption || '',
+              mediaThumbnail: postAutomation.mediaThumbnail || '',
+              dmStatus: 'not_started',
+              processingLockAt: null,
+              commentReplyStatus: existingLog?.commentReplyStatus || 'not_started',
+              reason: `Skipped due to per-user cooldown (${Math.round(COMMENT_DM_USER_COOLDOWN_MS / 60000)}m)`,
+            },
+          });
+          return { status: 'cooldown', log };
+        }
+      }
     }
 
     // Atomic DB claim prevents duplicate DMs across concurrent webhook/poller/process invocations
@@ -1132,7 +1189,7 @@ async function discoverNewMediaForDefaultRules() {
       isActive: true,
     })
       .sort({ updatedAt: -1 })
-      .limit(20)
+      .limit(Math.max(20, parseInt(process.env.DEFAULT_RULE_DISCOVERY_LIMIT, 10) || 100))
       .lean();
 
     if (defaultRules.length === 0) return;
@@ -1186,7 +1243,7 @@ async function pollActiveCommentAutomations() {
       scope: { $ne: 'future_reels' },
     })
       .sort({ updatedAt: -1 })
-      .limit(50)
+      .limit(Math.max(50, parseInt(process.env.COMMENT_DM_POLL_LIMIT, 10) || 200))
       .lean();
 
     if (activeAutomations.length === 0) return;

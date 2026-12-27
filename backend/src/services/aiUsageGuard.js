@@ -128,9 +128,13 @@ function memoryIncr(key, ttlSeconds) {
   const current = memoryStore.get(key);
   if (!current || current.expiresAt <= nowMs()) {
     if (memoryStore.size >= MEMORY_LIMIT) {
-      // Drop the oldest entries to keep memory bounded.
-      const keys = memoryStore.keys();
-      for (let i = 0; i < 500 && i < keys.length; i += 1) memoryStore.delete(keys[i]);
+      // Drop the oldest entries to keep memory bounded (Map.keys() returns an iterator).
+      let removed = 0;
+      for (const oldKey of memoryStore.keys()) {
+        if (removed >= 500) break;
+        memoryStore.delete(oldKey);
+        removed += 1;
+      }
     }
     memoryStore.set(key, { count: 1, expiresAt: nowMs() + ttlSeconds * 1000 });
     return 1;
@@ -326,9 +330,88 @@ class AIUsageGuard {
 
       return { blocked: false };
     } catch (err) {
-      // Fail-open: guard ka bug customer conversation na roke.
-      logger.error(`[AI_USAGE_GUARD] Guard failed, allowing message: ${err.message}`);
+      const failClosed = String(process.env.AI_GUARD_FAIL_MODE || 'open').toLowerCase() === 'closed';
+      logger.error(`[AI_USAGE_GUARD] Guard failed (failMode=${failClosed ? 'closed' : 'open'}): ${err.message}`);
+      if (failClosed) {
+        return {
+          blocked: true,
+          category: 'guard_error',
+          reason: 'guard_unavailable',
+          reply: 'Abhi request process nahi ho paa rahi. Thodi der baad dobara try karein.',
+        };
+      }
       return { blocked: false };
+    }
+  }
+
+  /**
+   * Check whether the agent owner has exceeded their monthly AI tokenLimit.
+   * tokenLimit === 0 means unlimited (governed by credits).
+   */
+  static async checkTokenQuota(userId) {
+    if (!userId) return { blocked: false };
+    try {
+      const User = require('../models/User');
+      const user = await User.findById(userId).select('subscription usage');
+      if (!user) return { blocked: false };
+
+      const limits = typeof user.getPlanLimits === 'function' ? await user.getPlanLimits() : {};
+      const effectiveLimit = Math.max(
+        Number(user.subscription?.tokenLimit) || 0,
+        Number(limits.tokenLimit) || 0
+      );
+      if (effectiveLimit <= 0) return { blocked: false, tokenLimit: 0 };
+
+      // Reset monthly token counter when the calendar month rolls over
+      const now = new Date();
+      const lastReset = user.usage?.lastResetDate ? new Date(user.usage.lastResetDate) : null;
+      let used = Number(user.usage?.tokensUsedThisMonth) || 0;
+      if (!lastReset || now.getMonth() !== lastReset.getMonth() || now.getFullYear() !== lastReset.getFullYear()) {
+        used = 0;
+        await User.updateOne(
+          { _id: user._id },
+          { $set: { 'usage.tokensUsedThisMonth': 0, 'usage.messagesThisMonth': 0, 'usage.lastResetDate': now } }
+        );
+      }
+
+      if (used >= effectiveLimit) {
+        logger.warn(`[AI_USAGE_GUARD] Monthly AI token limit reached for user ${user._id} (${used}/${effectiveLimit})`);
+        return {
+          blocked: true,
+          category: 'token_limit',
+          reason: 'monthly_token_limit_reached',
+          tokenLimit: effectiveLimit,
+          tokensUsed: used,
+          reply: 'Is mahine ka AI token limit poora ho gaya hai. Kripya apna plan upgrade karein.',
+        };
+      }
+
+      return { blocked: false, tokenLimit: effectiveLimit, tokensUsed: used };
+    } catch (err) {
+      logger.error(`[AI_USAGE_GUARD] Token quota check failed: ${err.message}`);
+      return { blocked: false };
+    }
+  }
+
+  /**
+   * Atomically record consumed AI tokens on the owner User document.
+   */
+  static async recordTokenUsage(userId, tokensUsed) {
+    const cleanTokens = Math.max(0, Math.ceil(Number(tokensUsed) || 0));
+    if (!userId || cleanTokens <= 0) return;
+    try {
+      const User = require('../models/User');
+      await User.updateOne(
+        { _id: userId },
+        {
+          $inc: {
+            'usage.tokensUsedThisMonth': cleanTokens,
+            'usage.totalTokensUsed': cleanTokens,
+          },
+        }
+      );
+    } catch (err) {
+      logger.debug(`[AI_USAGE_GUARD] Failed to record token usage: ${err.message}`);
     }
   }
 

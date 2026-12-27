@@ -71,8 +71,11 @@ const activateSubscriptionFromPayment = async ({ paymentDoc, planInfo, now, peri
   user.subscription.currentPeriodEnd = periodEnd;
   user.subscription.messageLimit = planInfo?.messageLimit || 1000;
   user.subscription.agentLimit = planInfo?.agentLimit || 3;
-  // Never lower an already-purchased org allowance on renewal.
-  user.subscription.orgLimit = Math.max(user.subscription.orgLimit || 1, numberOfOrgs);
+  if (typeof planInfo?.tokenLimit === 'number') {
+    user.subscription.tokenLimit = planInfo.tokenLimit;
+  }
+  // Never lower an already-purchased org allowance on renewal; honor higher plan orgLimit too.
+  user.subscription.orgLimit = Math.max(user.subscription.orgLimit || 1, planInfo?.orgLimit || 1, numberOfOrgs);
   const grantedCredits = planInfo?.credits || 0;
   user.subscription.credits = (user.subscription.credits || 0) + grantedCredits;
   user.subscription.totalCredits = (user.subscription.totalCredits || 0) + grantedCredits;
@@ -165,6 +168,8 @@ exports.getPlans = async (req, res, next) => {
           amountInRupees: p.price,
           messages: p.messageLimit,
           agents: p.agentLimit,
+          orgLimit: p.orgLimit || 1,
+          tokenLimit: p.tokenLimit || 0,
           credits: p.credits,
           postCreditCost: p.postCreditCost,
           agentMsgCreditCost: p.agentMsgCreditCost,
@@ -238,7 +243,9 @@ exports.createSubscription = async (req, res, next) => {
 
       const cashfree = new Cashfree(env, process.env.CASHFREE_APP_ID, process.env.CASHFREE_SECRET_KEY);
 
+      const cashfreeOrderId = `cf_${req.user._id.toString().slice(-8)}_${Date.now()}`;
       const request = {
+        order_id: cashfreeOrderId,
         order_amount: taxInfo.totalAmount,
         order_currency: "INR",
         customer_details: {
@@ -398,7 +405,18 @@ exports.verifyPayment = async (req, res, next) => {
 
         const expectedRupees = (paymentRecord.amount || 0) / 100;
         const paidRupees = Number(successfulPayment.payment_amount);
-        if (Number.isFinite(paidRupees) && expectedRupees > 0 && paidRupees + 1 < expectedRupees) {
+        const expectedCurrency = String(paymentRecord.currency || 'INR').toUpperCase();
+        const paidCurrency = String(successfulPayment.payment_currency || expectedCurrency).toUpperCase();
+
+        if (!Number.isFinite(paidRupees) || paidRupees <= 0) {
+          logger.error(`Cashfree invalid payment amount for order ${cashfreeOrderId}: ${successfulPayment.payment_amount}`);
+          return next(new AppError('Payment verification failed. Invalid payment amount.', 400));
+        }
+        if (paidCurrency !== expectedCurrency) {
+          logger.error(`Cashfree currency mismatch for order ${cashfreeOrderId}: paid ${paidCurrency}, expected ${expectedCurrency}`);
+          return next(new AppError('Payment verification failed. Currency mismatch.', 400));
+        }
+        if (expectedRupees > 0 && paidRupees + 1 < expectedRupees) {
           logger.error(`Cashfree amount mismatch for order ${cashfreeOrderId}: paid ${paidRupees}, expected ${expectedRupees}`);
           return next(new AppError('Payment verification failed. Amount mismatch.', 400));
         }
@@ -548,12 +566,43 @@ exports.razorpayWebhook = async (req, res, next) => {
       const orderId = paymentEntity.order_id;
       const paymentId = paymentEntity.id;
 
+      // Reject ancient replayed webhook events (>24h old) while still allowing legitimate retries
+      const createdAtSec = Number(req.body?.created_at || paymentEntity.created_at);
+      if (Number.isFinite(createdAtSec) && createdAtSec > 0) {
+        const eventAgeMs = Math.abs(Date.now() - createdAtSec * 1000);
+        if (eventAgeMs > 24 * 60 * 60 * 1000) {
+          logger.warn(`[RAZORPAY WEBHOOK] Stale webhook rejected (age=${Math.round(eventAgeMs / 3600000)}h)`);
+          return res.status(400).send('Stale webhook timestamp');
+        }
+      }
+
+      const existingPayment = await Payment.findOne({ razorpayOrderId: orderId });
+      if (!existingPayment) {
+        return res.status(200).send('Order not found, ignored');
+      }
+      if (existingPayment.status === 'captured') {
+        return res.status(200).send('Already processed');
+      }
+
+      const expectedCurrency = String(existingPayment.currency || 'INR').toUpperCase();
+      const paidCurrency = String(paymentEntity.currency || expectedCurrency).toUpperCase();
+      if (paidCurrency !== expectedCurrency) {
+        logger.error(`[RAZORPAY WEBHOOK] Currency mismatch for order ${orderId}: paid ${paidCurrency}, expected ${expectedCurrency}`);
+        return res.status(400).send('Currency mismatch');
+      }
+
+      const paidPaise = Number(paymentEntity.amount);
+      if (!Number.isFinite(paidPaise) || (existingPayment.amount > 0 && paidPaise + 100 < existingPayment.amount)) {
+        logger.error(`[RAZORPAY WEBHOOK] Amount mismatch for order ${orderId}: paid ${paidPaise}, expected ${existingPayment.amount}`);
+        return res.status(400).send('Amount mismatch');
+      }
+
       const now = new Date();
       const periodEnd = new Date(now);
       periodEnd.setMonth(periodEnd.getMonth() + 1);
 
       const paymentDoc = await Payment.findOneAndUpdate(
-        { razorpayOrderId: orderId, status: { $ne: 'captured' } },
+        { _id: existingPayment._id, status: { $ne: 'captured' } },
         {
           $set: {
             status: 'captured',
@@ -564,7 +613,7 @@ exports.razorpayWebhook = async (req, res, next) => {
         { new: true }
       );
 
-      if (!paymentDoc) return res.status(200).send('Already processed or order not found');
+      if (!paymentDoc) return res.status(200).send('Already processed');
 
       const planInfo = await resolvePlanSpec(paymentDoc.plan);
       const user = await activateSubscriptionFromPayment({ paymentDoc, planInfo, now, periodEnd });
@@ -642,6 +691,8 @@ exports.upgradePlan = async (req, res, next) => {
     user.subscription.currentPeriodEnd = periodEnd;
     user.subscription.messageLimit = planInfo.messageLimit || 1000;
     user.subscription.agentLimit = planInfo.agentLimit || 3;
+    if (planInfo.orgLimit) user.subscription.orgLimit = planInfo.orgLimit;
+    if (typeof planInfo.tokenLimit === 'number') user.subscription.tokenLimit = planInfo.tokenLimit;
     user.subscription.credits = (user.subscription.credits || 0) + (planInfo.credits || 500);
     user.subscription.totalCredits = (user.subscription.totalCredits || 0) + (planInfo.credits || 500);
     await user.save();
@@ -794,9 +845,9 @@ exports.cancelSubscription = async (req, res, next) => {
 
 exports.cashfreeWebhook = async (req, res, next) => {
   try {
-    const secretKey = (process.env.CASHFREE_SECRET_KEY || '').trim();
-    if (!secretKey) {
-      logger.error('[CASHFREE WEBHOOK] CASHFREE_SECRET_KEY is not configured');
+    const webhookSecret = (process.env.CASHFREE_WEBHOOK_SECRET || process.env.CASHFREE_SECRET_KEY || '').trim();
+    if (!webhookSecret) {
+      logger.error('[CASHFREE WEBHOOK] CASHFREE_WEBHOOK_SECRET / CASHFREE_SECRET_KEY is not configured');
       return res.status(500).send('Webhook secret not configured');
     }
 
@@ -806,25 +857,105 @@ exports.cashfreeWebhook = async (req, res, next) => {
       return res.status(400).send('Missing webhook signature headers');
     }
 
+    // Require valid numeric timestamp and reject stale/replayed webhooks (10 min skew)
+    const parsedTs = Number(timestamp.trim());
+    if (!Number.isFinite(parsedTs) || parsedTs <= 0) {
+      logger.warn('[CASHFREE WEBHOOK] Invalid non-numeric webhook timestamp rejected');
+      return res.status(400).send('Invalid webhook timestamp');
+    }
+    const tsMs = parsedTs < 1e12 ? parsedTs * 1000 : parsedTs;
+    const skewMs = Math.abs(Date.now() - tsMs);
+    if (skewMs > 10 * 60 * 1000) {
+      logger.warn(`[CASHFREE WEBHOOK] Stale webhook timestamp rejected (skew=${Math.round(skewMs / 1000)}s)`);
+      return res.status(400).send('Stale webhook timestamp');
+    }
+
     // Cashfree PG v2/v3 webhook signature: base64(HMAC-SHA256(timestamp + rawBody, secretKey))
-    const rawBodyStr = req.rawBody ? req.rawBody.toString('utf8') : JSON.stringify(req.body || {});
+    if (!req.rawBody && process.env.NODE_ENV === 'production') {
+      logger.error('[CASHFREE WEBHOOK] Raw body buffer missing; cannot verify signature safely');
+      return res.status(400).send('Raw body required for signature verification');
+    }
+    const rawBodyBuf = req.rawBody ? Buffer.from(req.rawBody) : Buffer.from(JSON.stringify(req.body || {}), 'utf8');
+    const signedPayload = Buffer.concat([Buffer.from(timestamp, 'utf8'), rawBodyBuf]);
     const expectedSignature = crypto
-      .createHmac('sha256', secretKey)
-      .update(`${timestamp}${rawBodyStr}`)
+      .createHmac('sha256', webhookSecret)
+      .update(signedPayload)
       .digest('base64');
 
-    if (!safeCompareStrings(expectedSignature, signature)) {
+    if (!safeCompareStrings(expectedSignature, signature.trim())) {
       logger.error('[CASHFREE WEBHOOK] Signature mismatch');
       return res.status(400).send('Invalid signature');
     }
 
     const event = req.body || {};
+    const eventType = String(event.type || '').toUpperCase();
+    const orderId = event.data?.order?.order_id;
+    const paymentData = event.data?.payment || {};
 
-    if (event.type === 'PAYMENT_SUCCESS_WEBHOOK') {
-      const orderId = event.data?.order?.order_id;
-      const paymentId = event.data?.payment?.cf_payment_id;
-      if (!orderId) {
-        return res.status(200).send('Missing order_id, ignored');
+    logger.info(`[CASHFREE WEBHOOK] Received event ${eventType || 'UNKNOWN'} for order ${orderId || 'N/A'}`);
+
+    if (!orderId || typeof orderId !== 'string') {
+      return res.status(200).send('Missing order_id, ignored');
+    }
+
+    if (eventType === 'PAYMENT_SUCCESS_WEBHOOK') {
+      const paymentStatus = String(paymentData.payment_status || '').toUpperCase();
+      if (paymentStatus && paymentStatus !== 'SUCCESS') {
+        logger.warn(`[CASHFREE WEBHOOK] Non-SUCCESS payment_status (${paymentStatus}) on success event for ${orderId}`);
+        return res.status(200).send('Ignored non-success status');
+      }
+
+      const existingPayment = await Payment.findOne({ cashfreeOrderId: orderId });
+      if (!existingPayment) {
+        // Returning 200 prevents infinite retries for Cashfree dashboard test pings
+        logger.info(`[CASHFREE WEBHOOK] Order ${orderId} not found locally, ignoring.`);
+        return res.status(200).send('Order not found, ignored');
+      }
+      if (existingPayment.status === 'captured') {
+        return res.status(200).send('Already processed');
+      }
+
+      const expectedRupees = (existingPayment.amount || 0) / 100;
+      const expectedCurrency = String(existingPayment.currency || 'INR').toUpperCase();
+
+      // 1. Validate webhook payload currency & amount
+      const webhookCurrency = String(paymentData.payment_currency || event.data?.order?.order_currency || expectedCurrency).toUpperCase();
+      if (webhookCurrency !== expectedCurrency) {
+        logger.error(`[CASHFREE WEBHOOK] Currency mismatch for ${orderId}: got ${webhookCurrency}, expected ${expectedCurrency}`);
+        return res.status(400).send('Currency mismatch');
+      }
+
+      const webhookAmount = Number(paymentData.payment_amount ?? event.data?.order?.order_amount);
+      if (!Number.isFinite(webhookAmount) || webhookAmount <= 0 || (expectedRupees > 0 && webhookAmount + 1 < expectedRupees)) {
+        logger.error(`[CASHFREE WEBHOOK] Amount mismatch for ${orderId}: got ${webhookAmount}, expected ${expectedRupees}`);
+        return res.status(400).send('Amount mismatch');
+      }
+
+      // 2. Server-to-server Cashfree API cross-verification (defends against compromised webhook payloads)
+      let verifiedPaymentId = paymentData.cf_payment_id ? paymentData.cf_payment_id.toString() : null;
+      if (process.env.CASHFREE_APP_ID && process.env.CASHFREE_SECRET_KEY) {
+        const env = process.env.CASHFREE_ENV === 'PRODUCTION'
+          ? CFEnvironment.PRODUCTION
+          : CFEnvironment.SANDBOX;
+        const cashfree = new Cashfree(env, process.env.CASHFREE_APP_ID, process.env.CASHFREE_SECRET_KEY);
+
+        const apiRes = await cashfree.PGOrderFetchPayments(orderId);
+        const payments = Array.isArray(apiRes?.data) ? apiRes.data : [];
+        const confirmed = payments.find((p) => String(p.payment_status || '').toUpperCase() === 'SUCCESS');
+
+        if (!confirmed) {
+          logger.error(`[CASHFREE WEBHOOK] API verification found no SUCCESS payment for order ${orderId}`);
+          return res.status(400).send('Payment not confirmed by Cashfree API');
+        }
+
+        const apiCurrency = String(confirmed.payment_currency || expectedCurrency).toUpperCase();
+        const apiAmount = Number(confirmed.payment_amount);
+        if (apiCurrency !== expectedCurrency || !Number.isFinite(apiAmount) || (expectedRupees > 0 && apiAmount + 1 < expectedRupees)) {
+          logger.error(`[CASHFREE WEBHOOK] API amount/currency mismatch for ${orderId}: ${apiAmount} ${apiCurrency} vs ${expectedRupees} ${expectedCurrency}`);
+          return res.status(400).send('Payment details mismatch');
+        }
+
+        verifiedPaymentId = confirmed.cf_payment_id ? confirmed.cf_payment_id.toString() : verifiedPaymentId;
       }
 
       const now = new Date();
@@ -832,21 +963,76 @@ exports.cashfreeWebhook = async (req, res, next) => {
       periodEnd.setMonth(periodEnd.getMonth() + 1);
 
       const paymentDoc = await Payment.findOneAndUpdate(
-        { cashfreeOrderId: orderId, status: { $ne: 'captured' } },
+        { _id: existingPayment._id, status: { $ne: 'captured' } },
         {
           $set: {
             status: 'captured',
-            ...(paymentId ? { cashfreePaymentId: paymentId.toString() } : {}),
+            ...(verifiedPaymentId ? { cashfreePaymentId: verifiedPaymentId } : {}),
             billingPeriod: { start: now, end: periodEnd }
           }
         },
         { new: true }
       );
 
-      if (paymentDoc) {
-        const planInfo = await resolvePlanSpec(paymentDoc.plan);
-        await activateSubscriptionFromPayment({ paymentDoc, planInfo, now, periodEnd });
+      if (!paymentDoc) {
+        return res.status(200).send('Already processed');
       }
+
+      const planInfo = await resolvePlanSpec(paymentDoc.plan);
+      const user = await activateSubscriptionFromPayment({ paymentDoc, planInfo, now, periodEnd });
+
+      if (user) {
+        try {
+          const invoiceData = {
+            invoiceNumber: paymentDoc.cashfreePaymentId || paymentDoc._id.toString(),
+            customerName: user.name,
+            customerEmail: user.email,
+            planName: planInfo?.name || paymentDoc.plan,
+            baseAmount: paymentDoc.taxDetails?.totalAmount
+              ? (paymentDoc.taxDetails.totalAmount - paymentDoc.taxDetails.totalTax)
+              : (paymentDoc.amount / 100),
+            tax: paymentDoc.taxDetails || { igst: 0, cgst: 0, sgst: 0, totalAmount: paymentDoc.amount / 100, totalTax: 0 }
+          };
+          const invoicePath = await generateInvoicePDF(invoiceData);
+          logger.info(`Cashfree webhook invoice generated at ${invoicePath}`);
+        } catch (invoiceErr) {
+          logger.error('Failed to generate Cashfree webhook invoice:', invoiceErr.message);
+        }
+
+        try {
+          await sendEmail({
+            to: user.email,
+            subject: 'Your Premium Subscription is Activated!',
+            html: `
+              <div style="font-family: sans-serif; max-width: 600px; margin: auto; padding: 20px; border: 1px solid #eee; border-radius: 10px;">
+                <h2 style="color: #FF6A00;">Welcome to Premium!</h2>
+                <p>Hi ${user.name},</p>
+                <p>Thank you for your purchase. Your <strong>${planInfo?.name || paymentDoc.plan}</strong> plan has been successfully activated.</p>
+                <p>You can view your invoice and payment history in your dashboard's Billing section.</p>
+                <p>Enjoy your premium features!</p>
+              </div>
+            `
+          });
+        } catch (emailErr) {
+          logger.warn(`Failed to send Cashfree activation email: ${emailErr.message}`);
+        }
+      }
+    } else if (eventType === 'PAYMENT_FAILED_WEBHOOK' || eventType === 'PAYMENT_USER_DROPPED_WEBHOOK') {
+      await Payment.findOneAndUpdate(
+        { cashfreeOrderId: orderId, status: { $ne: 'captured' } },
+        {
+          $set: {
+            status: 'failed',
+            ...(paymentData.cf_payment_id ? { cashfreePaymentId: paymentData.cf_payment_id.toString() } : {}),
+            metadata: {
+              webhookEvent: eventType,
+              failureReason: paymentData.payment_message || paymentData.error_details?.error_description || eventType,
+              updatedAt: new Date(),
+            }
+          }
+        }
+      );
+      logger.warn(`[CASHFREE WEBHOOK] Marked order ${orderId} as failed (${eventType})`);
     }
 
     res.status(200).send('OK');

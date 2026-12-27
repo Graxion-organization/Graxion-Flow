@@ -20,7 +20,6 @@ function getSigningSecret() {
   return (
     process.env.DEVELOPER_JWT_SECRET ||
     process.env.DEVELOPER_MGMT_CLIENT_SECRET ||
-    process.env.JWT_SECRET ||
     EPHEMERAL_DEV_JWT_SECRET
   );
 }

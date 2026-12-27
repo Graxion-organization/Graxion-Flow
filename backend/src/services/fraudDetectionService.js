@@ -10,7 +10,7 @@ const DISPOSABLE_DOMAINS = new Set([
 ]);
 
 const EPHEMERAL_OTP_SECRET = crypto.randomBytes(32).toString('hex');
-const getOtpSigningSecret = () => process.env.JWT_SECRET || EPHEMERAL_OTP_SECRET;
+const getOtpSigningSecret = () => process.env.OTP_SIGNING_SECRET || EPHEMERAL_OTP_SECRET;
 
 class FraudDetectionService {
   constructor() {

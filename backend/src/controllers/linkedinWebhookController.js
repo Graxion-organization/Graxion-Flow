@@ -26,6 +26,32 @@ exports.verifyWebhook = (req, res) => {
 
 exports.handleWebhook = async (req, res) => {
   try {
+    const signature = req.headers['x-li-signature'];
+    const secret = String(process.env.LINKEDIN_CLIENT_SECRET || '').trim();
+    const enforceStrict =
+      process.env.ENFORCE_LINKEDIN_WEBHOOK_SIGNATURE === 'true' ||
+      (process.env.NODE_ENV === 'production' && process.env.ENFORCE_LINKEDIN_WEBHOOK_SIGNATURE !== 'false');
+
+    if (signature || enforceStrict) {
+      if (!secret) {
+        logger.error('[LinkedIn Webhook] LINKEDIN_CLIENT_SECRET is not configured');
+        return res.status(500).send('Webhook secret not configured');
+      }
+      if (!signature || typeof signature !== 'string') {
+        logger.warn('[LinkedIn Webhook] Missing x-li-signature header');
+        return res.status(401).send('Unauthorized');
+      }
+      const rawBody = req.rawBody ? req.rawBody : Buffer.from(JSON.stringify(req.body || {}));
+      const cleanIncoming = signature.replace(/^hmacsha256=/i, '').trim();
+      const expectedHex = crypto.createHmac('sha256', secret).update(rawBody).digest('hex');
+      const incBuf = Buffer.from(cleanIncoming, 'utf8');
+      const expBuf = Buffer.from(expectedHex, 'utf8');
+      if (incBuf.length !== expBuf.length || !crypto.timingSafeEqual(incBuf, expBuf)) {
+        logger.warn('[LinkedIn Webhook] Invalid x-li-signature');
+        return res.status(401).send('Invalid signature');
+      }
+    }
+
     const payload = req.body;
     logger.info(`Received LinkedIn webhook event`);
 

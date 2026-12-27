@@ -22,7 +22,7 @@ const SIGNUP_OTP_MAX_ATTEMPTS = 5;
 const SIGNUP_VERIFIED_TOKEN_TTL_MS = 15 * 60 * 1000; // 15 minutes
 const EPHEMERAL_OTP_HMAC_SECRET = crypto.randomBytes(32).toString('hex');
 
-const getOtpHmacSecret = () => process.env.JWT_SECRET || EPHEMERAL_OTP_HMAC_SECRET;
+const getOtpHmacSecret = () => process.env.OTP_HMAC_SECRET || EPHEMERAL_OTP_HMAC_SECRET;
 
 const hashScopedSecret = (email, secretValue) =>
   crypto

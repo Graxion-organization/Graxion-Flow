@@ -57,8 +57,9 @@ async function withLock(lockKey, lockTimeoutSec, fn) {
   }
   
   if (!acquired) {
-    // If lock could not be acquired due to concurrent worker, execute directly to not drop user message
-    return await fn();
+    // Lock is actively held by another worker processing this same conversation/event; skip to avoid duplicate AI replies
+    logger.info(`[InstagramLock] Lock ${lockKey} is contended by another worker; skipping duplicate execution.`);
+    return { skipped: true, reason: 'lock_contended' };
   }
   
   try {
@@ -491,7 +492,7 @@ async function handleInstagramDM(event, igAccount, agent) {
 
   if (wantsVoice && instagramAudioEnabled) {
     try {
-      const localAudioPath = await generateSpeech(cleanReply, agent.language || 'en-US');
+      const localAudioPath = await generateSpeech(cleanReply, agent?.language || agent?.responseLanguage || 'en-US');
       const tempVideoPath = localAudioPath.replace('.mp3', '.mp4');
       await convertAudioToVideo(localAudioPath, tempVideoPath);
       const uploadResult = await CloudinaryService.upload(tempVideoPath, { resource_type: 'video', folder: 'instagram_tts' });

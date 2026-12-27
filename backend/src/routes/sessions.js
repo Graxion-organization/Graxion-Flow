@@ -2,7 +2,12 @@ const express = require('express');
 const Session = require('../models/Session');
 const { createMeeting } = require('../services/zoomService');
 const { finalizeSessionAttendance } = require('../services/attendanceService');
+const { protect, restrictTo } = require('../middleware/auth');
 const router = express.Router();
+
+// Enforce authentication and admin-only access on all session management endpoints
+router.use(protect);
+router.use(restrictTo('admin', 'superadmin'));
 
 // @desc    Schedule a new class session
 // @route   POST /api/sessions/schedule

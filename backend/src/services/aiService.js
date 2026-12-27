@@ -453,6 +453,20 @@ class AIService {
         };
       }
 
+      const ownerUserId = agent?.user?._id || agent?.user || null;
+      if (ownerUserId) {
+        const quota = await AIUsageGuard.checkTokenQuota(ownerUserId);
+        if (quota.blocked) {
+          return {
+            content: quota.reply,
+            isVoiceResponse: false,
+            tokensUsed: 0,
+            blocked: true,
+            guardCategory: quota.category,
+          };
+        }
+      }
+
       // 2. Safe Redis cache check (v4 prefix immediately bypasses any stale/poisoned keys in Redis)
       const contextString = JSON.stringify(cleanContext.slice(-4));
       const cacheHash = Buffer.from((userMessageText + contextString).toLowerCase().trim()).toString('base64').substring(0, 64);
@@ -626,6 +640,10 @@ class AIService {
       const inputTokens = (systemPrompt.length + JSON.stringify(effectiveContext).length + userMessageText.length) / 4;
       const outputTokens = responseText.length / 4;
       const tokensUsed = Math.ceil(inputTokens + outputTokens);
+
+      if (ownerUserId && tokensUsed > 0) {
+        AIUsageGuard.recordTokenUsage(ownerUserId, tokensUsed).catch(() => {});
+      }
 
       // Cache valid non-error answer for 24 hours (non-blocking fire-and-forget)
       try {

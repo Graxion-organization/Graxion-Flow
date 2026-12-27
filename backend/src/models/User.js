@@ -62,12 +62,15 @@ const userSchema = new mongoose.Schema({
     agentCreditLimit: { type: Number, default: 0 }, // 0 = unlimited
     postingCreditLimit: { type: Number, default: 0 }, // 0 = unlimited
     orgLimit: { type: Number, default: 1 },
+    tokenLimit: { type: Number, default: 0 }, // 0 = unlimited / governed by credits
   },
 
   // Usage tracking
   usage: {
     messagesThisMonth: { type: Number, default: 0 },
     totalMessages: { type: Number, default: 0 },
+    tokensUsedThisMonth: { type: Number, default: 0 },
+    totalTokensUsed: { type: Number, default: 0 },
     agentCreditsUsedThisMonth: { type: Number, default: 0 },
     postingCreditsUsedThisMonth: { type: Number, default: 0 },
     lastResetDate: { type: Date, default: Date.now },
@@ -194,6 +197,8 @@ userSchema.methods.getPlanLimits = async function () {
         messages: dbPlan.messageLimit,
         agents: dbPlan.agentLimit,
         credits: dbPlan.credits,
+        orgLimit: dbPlan.orgLimit || 1,
+        tokenLimit: dbPlan.tokenLimit || 0,
         teamMembers: dbPlan.teamMemberLimit || fallbackLimits[planCode]?.teamMembers || 3,
         label: dbPlan.name,
       };

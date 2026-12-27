@@ -1,4 +1,5 @@
 const socketIO = require('socket.io');
+const crypto = require('crypto');
 const jwt = require('jsonwebtoken');
 const logger = require('./logger');
 
@@ -6,6 +7,20 @@ let io;
 
 const { createAdapter } = require('@socket.io/redis-adapter');
 const Redis = require('ioredis');
+
+const hasValidBotSecret = (provided) => {
+  const expected = process.env.SOCKET_BOT_SECRET;
+  if (!provided || !expected || typeof provided !== 'string' || typeof expected !== 'string') {
+    return false;
+  }
+  const cleanProvided = provided.trim();
+  const cleanExpected = expected.trim();
+  if (!cleanProvided || cleanExpected.length < 24) return false;
+  const bufA = Buffer.from(cleanProvided, 'utf8');
+  const bufB = Buffer.from(cleanExpected, 'utf8');
+  if (bufA.length !== bufB.length) return false;
+  return crypto.timingSafeEqual(bufA, bufB);
+};
 
 const initSocket = (server) => {
   io = socketIO(server, {
@@ -41,8 +56,8 @@ const initSocket = (server) => {
 
   io.use(async (socket, next) => {
     try {
-      // Bot Authentication bypass
-      if (socket.handshake.auth?.botSecret && socket.handshake.auth.botSecret === process.env.JWT_SECRET) {
+      // Bot Authentication using dedicated SOCKET_BOT_SECRET (never JWT_SECRET)
+      if (hasValidBotSecret(socket.handshake.auth?.botSecret)) {
         socket.userId = 'zoom-bot';
         socket.userRole = 'admin';
         return next();

@@ -77,11 +77,13 @@ class TelegramService {
   async setWebhook(url, options = {}) {
     try {
       const cleanUrl = typeof url === 'string' ? url.trim() : '';
+      const secretToken = String(options.secret_token || process.env.TELEGRAM_WEBHOOK_SECRET || '').trim();
       const payload = cleanUrl
         ? {
             url: cleanUrl,
             allowed_updates: options.allowed_updates || ['message', 'edited_message', 'callback_query'],
             drop_pending_updates: Boolean(options.drop_pending_updates),
+            ...(secretToken && /^[A-Za-z0-9_-]{1,256}$/.test(secretToken) ? { secret_token: secretToken } : {}),
           }
         : { url: '' };
       const response = await axios.post(`${this.apiUrl}/setWebhook`, payload, { timeout: 15000 });

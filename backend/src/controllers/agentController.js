@@ -84,19 +84,74 @@ exports.getAgent = async (req, res, next) => {
   }
 };
 
+const ALLOWED_AGENT_UPDATE_FIELDS = [
+  'name',
+  'description',
+  'avatar',
+  'aiProvider',
+  'model',
+  'systemPrompt',
+  'temperature',
+  'maxTokens',
+  'responseLanguage',
+  'fallbackMessage',
+  'humanHandoffKeywords',
+  'humanHandoffMessage',
+  'greetingMessage',
+  'outOfHoursMessage',
+  'businessHours',
+  'contextWindow',
+  'isActive',
+  'isDefault',
+  'platforms',
+  'platform',
+  'agentType',
+  'elevenLabsVoiceId',
+  'knowledgeBase',
+  'whatsappAccount',
+  'whatsappAccounts',
+  'telegramAccount',
+  'instagramAccount',
+  'facebookAccount',
+  'youtubeAccount',
+  'linkedinAccount',
+];
+
 exports.updateAgent = async (req, res, next) => {
   try {
-    const forbidden = ['user', 'organization', 'stats'];
-    forbidden.forEach((f) => delete req.body[f]);
+    const body = req.body || {};
+    const updates = {};
+    for (const field of ALLOWED_AGENT_UPDATE_FIELDS) {
+      if (Object.prototype.hasOwnProperty.call(body, field) && body[field] !== undefined) {
+        updates[field] = body[field];
+      }
+    }
 
-    if (req.body.whatsappAccountIds !== undefined) {
-       req.body.whatsappAccounts = Array.isArray(req.body.whatsappAccountIds) ? req.body.whatsappAccountIds : [req.body.whatsappAccountIds];
-       delete req.body.whatsappAccountIds;
+    if (Object.prototype.hasOwnProperty.call(body, 'whatsappAccountIds') && body.whatsappAccountIds !== undefined) {
+      updates.whatsappAccounts = Array.isArray(body.whatsappAccountIds)
+        ? body.whatsappAccountIds
+        : [body.whatsappAccountIds];
+    }
+
+    if (Object.keys(updates).length === 0) {
+      return next(new AppError('No valid agent fields provided to update.', 400));
+    }
+
+    const existing = await Agent.findOne({ _id: req.params.id, organization: req.organization._id });
+    if (!existing) return next(new AppError('Agent not found.', 404));
+
+    // Prevent bypassing plan agentLimit by creating inactive agents and activating them later
+    if (updates.isActive === true && !existing.isActive) {
+      const activeCount = await Agent.countDocuments({ organization: req.organization._id, isActive: true });
+      const limits = await req.user.getPlanLimits();
+      if (activeCount >= limits.agents) {
+        return next(new AppError(`Your plan allows only ${limits.agents} active agent(s). Please upgrade.`, 403));
+      }
     }
 
     const agent = await Agent.findOneAndUpdate(
       { _id: req.params.id, organization: req.organization._id },
-      req.body,
+      { $set: updates },
       { new: true, runValidators: true }
     );
     if (!agent) return next(new AppError('Agent not found.', 404));
@@ -122,7 +177,17 @@ exports.toggleAgent = async (req, res, next) => {
   try {
     const agent = await Agent.findOne({ _id: req.params.id, organization: req.organization._id });
     if (!agent) return next(new AppError('Agent not found.', 404));
-    agent.isActive = !agent.isActive;
+
+    const nextActive = !agent.isActive;
+    if (nextActive) {
+      const activeCount = await Agent.countDocuments({ organization: req.organization._id, isActive: true });
+      const limits = await req.user.getPlanLimits();
+      if (activeCount >= limits.agents) {
+        return next(new AppError(`Your plan allows only ${limits.agents} active agent(s). Please upgrade.`, 403));
+      }
+    }
+
+    agent.isActive = nextActive;
     await agent.save();
     res.status(200).json({ status: 'success', data: { agent } });
   } catch (err) {

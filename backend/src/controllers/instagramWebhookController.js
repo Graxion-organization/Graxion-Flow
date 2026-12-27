@@ -131,10 +131,22 @@ async function persistAndEnqueueEvent(igAccount, eventType, eventId, senderId, p
         })
         .catch(async (err) => {
           logger.error(`[INSTAGRAM_INLINE_FAILED] ${eventType} event ${eventId} failed: ${err.message}`);
-          event.status = 'failed';
-          event.lastError = err.message;
-          event.failedAt = new Date();
-          await event.save();
+          try {
+            event.status = 'queued';
+            event.lastError = err.message;
+            await event.save();
+            await enqueueInstagramWebhook(event._id, {
+              organizationId: igAccount.organization,
+              instagramAccountId: igAccount._id,
+            });
+            logger.info(`[INSTAGRAM_INLINE_RETRY_ENQUEUED] Queued failed ${eventType} event ${eventId} to BullMQ for retry.`);
+          } catch (retryErr) {
+            logger.warn(`[INSTAGRAM_INLINE_RETRY_FAILED] Could not enqueue ${eventId} for retry (${retryErr.message}). Marking failed.`);
+            event.status = 'failed';
+            event.lastError = err.message;
+            event.failedAt = new Date();
+            await event.save().catch(() => {});
+          }
         });
       
       return { deduplicated: false, eventId, eventType };
