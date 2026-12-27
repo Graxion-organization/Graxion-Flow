@@ -32,9 +32,13 @@ const conversationSchema = new mongoose.Schema({
     type: mongoose.Schema.Types.ObjectId,
     ref: 'FacebookAccount',
   },
+  webWidget: {
+    type: mongoose.Schema.Types.ObjectId,
+    ref: 'WebWidget',
+  },
   platform: {
     type: String,
-    enum: ['whatsapp', 'telegram', 'instagram', 'facebook'],
+    enum: ['whatsapp', 'telegram', 'instagram', 'facebook', 'web'],
     default: 'whatsapp',
   },
 
@@ -48,6 +52,7 @@ const conversationSchema = new mongoose.Schema({
   customerTgId: String,
   customerIgId: String,
   customerFbId: String,
+  customerVisitorId: String,
 
   // Status
   status: {

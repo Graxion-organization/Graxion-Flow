@@ -91,7 +91,7 @@ const allowedOrigins = [
   process.env.APP_URL
 ].filter(Boolean);
 
-app.use(cors({
+const globalCors = cors({
   origin: function (origin, callback) {
     // allow requests with no origin (like mobile apps, curl requests)
     if (!origin) return callback(null, true);
@@ -142,7 +142,15 @@ app.use(cors({
     'X-Request-Id'
   ],
   exposedHeaders: ['Content-Type', 'Content-Length', 'Content-Range', 'Accept-Ranges'],
-}));
+});
+
+// Public Web Bot widget routes enforce their own per-widget allowedDomains CORS policy
+app.use((req, res, next) => {
+  if (req.path.startsWith('/api/widget/')) {
+    return next();
+  }
+  return globalCors(req, res, next);
+});
 
 // Rate limiting - global
 const globalLimiter = rateLimit({
@@ -154,6 +162,7 @@ const globalLimiter = rateLimit({
   skip: (req) =>
     req.originalUrl &&
     (req.originalUrl.includes('/webhook') ||
+      req.originalUrl.startsWith('/api/widget/') ||
       req.originalUrl.startsWith('/api/developer/v1') ||
       /^\/api\/conversations\/[a-f0-9]{24}\/media\//i.test(req.originalUrl)),
 });
@@ -198,6 +207,13 @@ app.use(fileUpload({
 }));
 
 const path = require('path');
+// Serve embeddable Web Bot widget script with safe cross-origin policy
+app.get('/widget.js', (req, res) => {
+  res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+  res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
+  res.setHeader('Cache-Control', 'public, max-age=300');
+  res.sendFile(path.join(__dirname, '../public/widget.js'));
+});
 // Serve static files for things like bot-sdk.html
 app.use(express.static(path.join(__dirname, '../public')));
 
@@ -256,7 +272,12 @@ app.use(checkMaintenance);
 // URL Rewrite Middleware for Proxy Resilience
 // If the proxy or frontend accidentally strips the /api prefix, add it back.
 app.use((req, res, next) => {
-  const isExcluded = req.url === '/' || req.url === '/health' || req.url.startsWith('/youtube-callback') || req.url.startsWith('/socket.io');
+  const isExcluded =
+    req.url === '/' ||
+    req.url === '/health' ||
+    req.url.startsWith('/widget.js') ||
+    req.url.startsWith('/youtube-callback') ||
+    req.url.startsWith('/socket.io');
   if (!req.url.startsWith('/api') && !isExcluded) {
     req.url = '/api' + req.url;
   }
@@ -338,6 +359,10 @@ app.use('/api/webhooks/telegram', webhookIpLimiter, telegramWebhookRoutes);
 app.use('/api/webhooks/ecommerce', webhookIpLimiter, ecommerceRoutes);
 
 app.use('/api/webhooks/linkedin', webhookIpLimiter, linkedinWebhookRoutes);
+
+// Web / E-Commerce Chat Bot Widget (authenticated management + domain-locked public chat)
+app.use('/api/widgets', require('./routes/webWidgetRoutes'));
+app.use('/api/widget', require('./routes/widgetPublicRoutes'));
 
 // ─── Dedicated Developer Management API (S2S v1) ──────────
 const developerV1Routes = require('./developer/routes/v1');

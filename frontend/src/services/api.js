@@ -532,4 +532,20 @@ export const dealAPI = {
   delete: (id) => api.delete(`/deals/${id}`),
 };
 
+// Web / E-Commerce Bot Widgets
+export const webWidgetAPI = {
+  getAll: () => api.get('/widgets'),
+  create: (data) => api.post('/widgets', data),
+  update: (id, data) => api.patch(`/widgets/${id}`, data),
+  remove: (id) => api.delete(`/widgets/${id}`),
+  rotateKey: (id) => api.post(`/widgets/${id}/rotate-key`),
+  uploadIcon: (id, file) => {
+    const formData = new FormData();
+    formData.append('icon', file);
+    return api.post(`/widgets/${id}/upload-icon`, formData, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+    });
+  },
+};
+
 export default api;

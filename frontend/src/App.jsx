@@ -136,6 +136,7 @@ const DealsPipeline = lazyWithRetry(() => import("./pages/DealsPipeline"));
 const CustomerPortal = lazyWithRetry(() => import("./pages/CustomerPortal"));
 const QualityRatingPage = lazyWithRetry(() => import("./pages/QualityRatingPage"));
 const TeamManagementPage = lazyWithRetry(() => import("./pages/TeamManagementPage"));
+const WebBotPage = lazyWithRetry(() => import("./pages/WebBotPage"));
 
 // Dedicated Enterprise Analytics Pages
 const InstagramAnalyticsPage = lazyWithRetry(() => import("./pages/InstagramAnalyticsPage"));
@@ -365,6 +366,7 @@ export default function App() {
             <Route path="telegram" element={<Navigate to="/app/telegram/bot-management" replace />} />
             <Route path="telegram/bot-management" element={<TelegramHubPage />} />
             <Route path="telegram/form-bot" element={<TelegramHubPage />} />
+            <Route path="web-bot" element={<WebBotPage />} />
             
             <Route path="billing" element={<BillingPage />} />
             <Route path="partner-dashboard" element={<SalesPartnerDashboard />} />

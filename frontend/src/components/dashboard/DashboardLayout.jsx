@@ -39,7 +39,8 @@ import {
   Server,
   Send,
   ClipboardList,
-  PanelLeft
+  PanelLeft,
+  Globe
 } from "lucide-react";
 import { getSocket } from "../../utils/socket";
 import { useAuthStore, useNotificationStore, useOrganizationStore, useBrandingStore } from "../../store";
@@ -73,6 +74,7 @@ const SIDEBAR_SETTING_KEYS = {
   "Telegram": "Telegram",
   "Bot Management": "Telegram",
   "Form Bot": "Telegram",
+  "Web Bot": "Web Bot",
   "Integrations": "Integrations",
   "Meta Quality": "Meta Quality",
   "Sales Partner": "Sales Partner",
@@ -127,6 +129,7 @@ const SIDEBAR_GROUPS = [
           { to: "/app/telegram/form-bot", icon: ClipboardList, label: "Form Bot", minRole: "viewer" },
         ]
       },
+      { to: "/app/web-bot", icon: Globe, label: "Web Bot", minRole: "admin" },
       { to: "/app/integrations", icon: Database, label: "Integrations", minRole: "admin" },
       { to: "/app/quality", icon: ShieldCheck, label: "Meta Quality", minRole: "admin" },
     ]

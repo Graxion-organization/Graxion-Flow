@@ -45,7 +45,8 @@ const validateCsrf = (req, res, next) => {
     req.originalUrl.includes('/api/whatsapp/webhook') ||
     req.originalUrl.includes('/data-deletion') ||
     req.originalUrl.includes('/api/auth/refresh-token') ||
-    req.originalUrl.startsWith('/api/developer/v1')
+    req.originalUrl.startsWith('/api/developer/v1') ||
+    req.originalUrl.startsWith('/api/widget/')
   ) {
     return next();
   }
