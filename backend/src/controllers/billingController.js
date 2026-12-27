@@ -845,9 +845,38 @@ exports.cancelSubscription = async (req, res, next) => {
 
 exports.cashfreeWebhook = async (req, res, next) => {
   try {
-    const webhookSecret = (process.env.CASHFREE_WEBHOOK_SECRET || process.env.CASHFREE_SECRET_KEY || '').trim();
-    if (!webhookSecret) {
-      logger.error('[CASHFREE WEBHOOK] CASHFREE_WEBHOOK_SECRET / CASHFREE_SECRET_KEY is not configured');
+    const bodyObj = req.body && typeof req.body === 'object' ? req.body : {};
+    const eventType = String(bodyObj.type || '').toUpperCase();
+    const orderId = bodyObj.data?.order?.order_id;
+    const paymentData = bodyObj.data?.payment || {};
+    const hasPaymentData = Boolean(orderId || (paymentData && Object.keys(paymentData).length > 0));
+
+    // Safely acknowledge Cashfree Dashboard "Test" probes that carry no order/payment payload.
+    // Zero DB writes and zero subscription mutations ever occur here.
+    const isDashboardTestProbe =
+      !hasPaymentData &&
+      (eventType === 'WEBHOOK' ||
+        eventType === 'TEST' ||
+        Boolean(bodyObj.test_object) ||
+        Object.keys(bodyObj).length === 0);
+
+    if (isDashboardTestProbe) {
+      logger.info(`[CASHFREE WEBHOOK] Dashboard test probe acknowledged (version=${req.headers['x-webhook-version'] || 'unknown'})`);
+      return res.status(200).json({ status: 'ok', message: 'Cashfree webhook endpoint active' });
+    }
+
+    // Cashfree PG signs webhooks using Client Secret (CASHFREE_SECRET_KEY).
+    // If CASHFREE_WEBHOOK_SECRET is also configured separately, accept either valid secret.
+    const candidateSecrets = Array.from(
+      new Set(
+        [
+          (process.env.CASHFREE_SECRET_KEY || '').trim(),
+          (process.env.CASHFREE_WEBHOOK_SECRET || '').trim(),
+        ].filter(Boolean)
+      )
+    );
+    if (candidateSecrets.length === 0) {
+      logger.error('[CASHFREE WEBHOOK] CASHFREE_SECRET_KEY / CASHFREE_WEBHOOK_SECRET is not configured');
       return res.status(500).send('Webhook secret not configured');
     }
 
@@ -857,46 +886,53 @@ exports.cashfreeWebhook = async (req, res, next) => {
       return res.status(400).send('Missing webhook signature headers');
     }
 
-    // Require valid numeric timestamp and reject stale/replayed webhooks (10 min skew)
-    const parsedTs = Number(timestamp.trim());
-    if (!Number.isFinite(parsedTs) || parsedTs <= 0) {
-      logger.warn('[CASHFREE WEBHOOK] Invalid non-numeric webhook timestamp rejected');
+    // Support both epoch ms/sec numbers and ISO-8601 strings; reject invalid/stale (>10 min) timestamps
+    const trimmedTs = timestamp.trim();
+    const numericTs = Number(trimmedTs);
+    const tsMs =
+      Number.isFinite(numericTs) && numericTs > 0
+        ? (numericTs < 1e12 ? numericTs * 1000 : numericTs)
+        : Date.parse(trimmedTs);
+
+    if (!Number.isFinite(tsMs) || tsMs <= 0) {
+      logger.warn('[CASHFREE WEBHOOK] Invalid webhook timestamp rejected');
       return res.status(400).send('Invalid webhook timestamp');
     }
-    const tsMs = parsedTs < 1e12 ? parsedTs * 1000 : parsedTs;
     const skewMs = Math.abs(Date.now() - tsMs);
     if (skewMs > 10 * 60 * 1000) {
       logger.warn(`[CASHFREE WEBHOOK] Stale webhook timestamp rejected (skew=${Math.round(skewMs / 1000)}s)`);
       return res.status(400).send('Stale webhook timestamp');
     }
 
-    // Cashfree PG v2/v3 webhook signature: base64(HMAC-SHA256(timestamp + rawBody, secretKey))
+    // Cashfree PG v2/v3 (incl. 2026-01-01) signature: base64(HMAC-SHA256(timestamp + rawBody, secret))
     if (!req.rawBody && process.env.NODE_ENV === 'production') {
       logger.error('[CASHFREE WEBHOOK] Raw body buffer missing; cannot verify signature safely');
       return res.status(400).send('Raw body required for signature verification');
     }
-    const rawBodyBuf = req.rawBody ? Buffer.from(req.rawBody) : Buffer.from(JSON.stringify(req.body || {}), 'utf8');
+    const rawBodyBuf = req.rawBody ? Buffer.from(req.rawBody) : Buffer.from(JSON.stringify(bodyObj), 'utf8');
     const signedPayload = Buffer.concat([Buffer.from(timestamp, 'utf8'), rawBodyBuf]);
-    const expectedSignature = crypto
-      .createHmac('sha256', webhookSecret)
-      .update(signedPayload)
-      .digest('base64');
+    const cleanIncomingSig = signature.trim();
+    const signatureValid = candidateSecrets.some((secret) => {
+      const expectedSignature = crypto.createHmac('sha256', secret).update(signedPayload).digest('base64');
+      return safeCompareStrings(expectedSignature, cleanIncomingSig);
+    });
 
-    if (!safeCompareStrings(expectedSignature, signature.trim())) {
+    if (!signatureValid) {
       logger.error('[CASHFREE WEBHOOK] Signature mismatch');
       return res.status(400).send('Invalid signature');
     }
 
-    const event = req.body || {};
-    const eventType = String(event.type || '').toUpperCase();
-    const orderId = event.data?.order?.order_id;
-    const paymentData = event.data?.payment || {};
-
-    logger.info(`[CASHFREE WEBHOOK] Received event ${eventType || 'UNKNOWN'} for order ${orderId || 'N/A'}`);
+    const idempotencyKey = req.headers['x-idempotency-key'] || null;
+    logger.info(
+      `[CASHFREE WEBHOOK] Verified event ${eventType || 'UNKNOWN'} for order ${orderId || 'N/A'}` +
+      `${idempotencyKey ? ` (idempotency=${String(idempotencyKey).slice(0, 16)})` : ''}`
+    );
 
     if (!orderId || typeof orderId !== 'string') {
       return res.status(200).send('Missing order_id, ignored');
     }
+
+    const event = bodyObj;
 
     if (eventType === 'PAYMENT_SUCCESS_WEBHOOK') {
       const paymentStatus = String(paymentData.payment_status || '').toUpperCase();

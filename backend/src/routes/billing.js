@@ -7,6 +7,8 @@ const router = express.Router();
 
 // Webhook must be raw body if we use body-parser, but we already handle it in server.js middleware if needed
 router.post('/webhook', webhookIpLimiter, billingController.razorpayWebhook);
+router.get('/cashfree-webhook', (req, res) => res.status(200).json({ status: 'ok', webhook: 'cashfree' }));
+router.head('/cashfree-webhook', (req, res) => res.status(200).end());
 router.post('/cashfree-webhook', webhookIpLimiter, billingController.cashfreeWebhook);
 
 router.use(protect);
