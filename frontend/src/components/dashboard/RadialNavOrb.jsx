@@ -474,9 +474,10 @@ function RadialSatellite({
  * - Open state: spacious spinning wheel oriented toward viewport center; supports
  *   mouse-wheel scroll, circular touch/mouse drag spin, and arrow keys.
  */
-export default function RadialNavOrb({
+function RadialNavOrb({
   currentPath,
   onNavigate,
+  onPrefetch,
   onOpenSearch,
   unreadCount = 0,
   canSeeCustomers = true,
@@ -1719,7 +1720,7 @@ export default function RadialNavOrb({
           animate={{ opacity: 1, y: 0, scale: 1 }}
           transition={{ type: 'spring', stiffness: 360, damping: 28 }}
           aria-label="Quick horizontal navigation bar"
-          className={`pointer-events-auto w-fit max-w-full flex items-center gap-1.5 px-2 py-1.5 rounded-2xl border shadow-2xl backdrop-blur-xl ${
+          className={`pointer-events-auto w-fit max-w-full flex items-center gap-1.5 px-2 py-1.5 rounded-2xl border shadow-2xl sm:backdrop-blur-md ${
             isDark
               ? 'bg-[#0b101e]/95 border-white/15 shadow-black/50'
               : 'bg-white/95 border-slate-200 shadow-slate-900/15'
@@ -1743,6 +1744,8 @@ export default function RadialNavOrb({
                 <button
                   key={item.id}
                   type="button"
+                  onMouseEnter={() => item.to && onPrefetch?.(item.to)}
+                  onTouchStart={() => item.to && onPrefetch?.(item.to)}
                   onClick={() => {
                     if (dockDragRef.current.moved) return;
                     handleSelectItem(item);
@@ -2154,3 +2157,5 @@ export default function RadialNavOrb({
     </>
   );
 }
+
+export default React.memo(RadialNavOrb);

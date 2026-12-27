@@ -15,13 +15,16 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { DashboardSkeleton } from '../components/common/ShimmerSkeleton';
 
 const COLORS = ['#FF6A00', '#3B82F6', '#10B981', '#8B5CF6', '#F59E0B', '#EC4899'];
+const overviewCache = new Map();
 
-export default function DashboardPage() {
-  const [data, setData] = useState(null);
-  const [loading, setLoading] = useState(true);
+function DashboardPage() {
+  const activeOrgId = typeof window !== 'undefined' ? (localStorage.getItem('organizationId') || 'default') : 'default';
+  const [timeframe, setTimeframe] = useState('current');
+  const initialCached = overviewCache.get(`${activeOrgId}:current`) || null;
+  const [data, setData] = useState(initialCached);
+  const [loading, setLoading] = useState(!initialCached);
   const [refreshing, setRefreshing] = useState(false);
   const [fetchError, setFetchError] = useState(null);
-  const [timeframe, setTimeframe] = useState('current');
   const [searchQuery, setSearchQuery] = useState('');
   const [isDark, setIsDark] = useState((localStorage.getItem('app-theme') || 'dark') === 'dark');
   const { user } = useAuthStore();
@@ -38,19 +41,25 @@ export default function DashboardPage() {
   }, []);
 
   const fetchAgencyData = async (isManualRefresh = false) => {
+    const cacheKey = `${activeOrgId}:${timeframe}`;
+    const cached = overviewCache.get(cacheKey);
     try {
       setFetchError(null);
       if (isManualRefresh) {
+        setRefreshing(true);
+      } else if (cached) {
+        setData(cached);
+        setLoading(false);
         setRefreshing(true);
       } else {
         setLoading(true);
       }
 
       const res = await analyticsAPI.getAgencyOverview({ timeframe });
-      if (res?.data?.data) {
-        setData(res.data.data);
-      } else if (res?.data) {
-        setData(res.data);
+      const payload = res?.data?.data || res?.data || null;
+      if (payload) {
+        overviewCache.set(cacheKey, payload);
+        setData(payload);
       }
       if (isManualRefresh) {
         toast.success('Dashboard metrics refreshed');
@@ -134,7 +143,7 @@ export default function DashboardPage() {
   }
 
   return (
-    <div className="space-y-6 sm:space-y-8 animate-in fade-in duration-300 pb-28 max-w-7xl mx-auto px-1 sm:px-2">
+    <div className="space-y-6 sm:space-y-8 animate-fade-in pb-28 max-w-7xl mx-auto px-1 sm:px-2">
       {fetchError && data && (
         <div className="flex items-center justify-between gap-3 px-4 py-2.5 rounded-xl border border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-300 text-xs sm:text-sm">
           <span className="truncate">{fetchError} Showing last loaded metrics.</span>
@@ -875,3 +884,5 @@ export default function DashboardPage() {
     </div>
   );
 }
+
+export default React.memo(DashboardPage);

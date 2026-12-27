@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useCallback } from "react";
+import React, { useState, useEffect, useRef, useCallback, useMemo, Suspense } from "react";
 import { Outlet, NavLink, useNavigate, useLocation } from "react-router-dom";
 import {
   LayoutDashboard,
@@ -53,6 +53,7 @@ import CommandPalette from "./CommandPalette";
 import RadialNavOrb from "./RadialNavOrb";
 import { useTranslation } from "react-i18next";
 import { motion, AnimatePresence } from "framer-motion";
+import { prefetchRoute } from "../../utils/routePrefetch";
 
 // Shared mapping for Admin Panel branding sidebar_settings toggles
 const SIDEBAR_SETTING_KEYS = {
@@ -554,27 +555,29 @@ export default function DashboardLayout() {
     return userLevel >= requiredLevel;
   }, [user?.role, currentRole]);
 
-  const filteredGroups = SIDEBAR_GROUPS.map(group => {
-    const visibleItems = group.items
-      .map(item => {
-        const disabled = isItemGloballyDisabled(item.label);
-        if (item.children) {
-          const visibleChildren = item.children
-            .map(child => ({ ...child, isGloballyDisabled: isItemGloballyDisabled(child.label) }))
-            .filter(child => !child.isGloballyDisabled && canAccessRole(child));
-          return { ...item, isGloballyDisabled: disabled, children: visibleChildren };
-        }
-        return { ...item, isGloballyDisabled: disabled };
-      })
-      .filter(item => {
-        if (item.isGloballyDisabled) return false;
-        if (!canAccessRole(item)) return false;
-        if (item.children && item.children.length === 0) return false;
-        return true;
-      });
+  const filteredGroups = useMemo(() => {
+    return SIDEBAR_GROUPS.map(group => {
+      const visibleItems = group.items
+        .map(item => {
+          const disabled = isItemGloballyDisabled(item.label);
+          if (item.children) {
+            const visibleChildren = item.children
+              .map(child => ({ ...child, isGloballyDisabled: isItemGloballyDisabled(child.label) }))
+              .filter(child => !child.isGloballyDisabled && canAccessRole(child));
+            return { ...item, isGloballyDisabled: disabled, children: visibleChildren };
+          }
+          return { ...item, isGloballyDisabled: disabled };
+        })
+        .filter(item => {
+          if (item.isGloballyDisabled) return false;
+          if (!canAccessRole(item)) return false;
+          if (item.children && item.children.length === 0) return false;
+          return true;
+        });
 
-    return { ...group, items: visibleItems };
-  }).filter(group => group.items.length > 0);
+      return { ...group, items: visibleItems };
+    }).filter(group => group.items.length > 0);
+  }, [isItemGloballyDisabled, canAccessRole]);
 
   // Route Blocking for Disabled or Unauthorized Sections
   useEffect(() => {
@@ -687,12 +690,24 @@ export default function DashboardLayout() {
     setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'));
   }, []);
 
-  const unread = notifications.filter((n) => !n.read);
-  const read = notifications.filter((n) => n.read);
+  const handleNavigate = useCallback((path) => {
+    navigate(path);
+  }, [navigate]);
 
-  // Flattened nav list for Command Palette (includes sub-pages and platform analytics pages)
+  const handleOpenSearch = useCallback(() => {
+    setCommandOpen(true);
+  }, []);
+
+  const handleCloseSearch = useCallback(() => {
+    setCommandOpen(false);
+  }, []);
+
+  const unread = useMemo(() => notifications.filter((n) => !n.read), [notifications]);
+  const read = useMemo(() => notifications.filter((n) => n.read), [notifications]);
+
+  // Flattened nav list for Command Palette & Radial Orb (memoized to prevent orb/palette re-renders)
   const analyticsDisabled = isItemGloballyDisabled("Analytics");
-  const commandNavItems = [
+  const commandNavItems = useMemo(() => [
     ...filteredGroups.flatMap((group) =>
       group.items.flatMap((item) => {
         if (item.children && item.children.length > 0) {
@@ -707,7 +722,7 @@ export default function DashboardLayout() {
       })
     ),
     ...(analyticsDisabled ? [] : PLATFORM_ANALYTICS_ITEMS),
-  ];
+  ], [filteredGroups, analyticsDisabled]);
 
   // Compute contextual breadcrumb & title for both mobile and desktop headers
   let activeBreadcrumb = { parent: null, title: "Workspace" };
@@ -803,10 +818,10 @@ export default function DashboardLayout() {
       {sidebarOpen && <div className="fixed inset-0 bg-black/50 backdrop-blur-sm z-30 lg:hidden" onClick={() => setSidebarOpen(false)} />}
 
       <aside
-        className={`fixed ${navStyle === "radial" ? "lg:hidden" : "lg:relative"} inset-y-0 left-0 z-40 transform transition-all duration-300 ease-[cubic-bezier(0.4,0,0.2,1)] flex flex-col ${
+        className={`fixed ${navStyle === "radial" ? "lg:hidden" : "lg:relative"} inset-y-0 left-0 z-40 transform transition-[transform,width] duration-200 ease-[cubic-bezier(0.4,0,0.2,1)] flex flex-col ${
           isSidebarCollapsed ? "w-[80px]" : "w-72"
         } ${sidebarOpen ? "translate-x-0" : "-translate-x-full lg:translate-x-0"} ${
-          isDark ? "bg-[#111827]/95 border-r border-white/5 backdrop-blur-xl" : "bg-white/95 border-r border-slate-200/80 backdrop-blur-xl"
+          isDark ? "bg-[#111827]/95 border-r border-white/5 lg:backdrop-blur-md" : "bg-white/95 border-r border-slate-200/80 lg:backdrop-blur-md"
         }`}
       >
         <button
@@ -825,7 +840,7 @@ export default function DashboardLayout() {
           <div className={`p-5 border-b transition-colors ${isDark ? "border-white/5" : "border-slate-100"}`}>
             <div className="flex items-center justify-between w-full">
               <div className={`flex items-center min-w-0 ${isSidebarCollapsed ? 'justify-center w-full' : 'gap-3'}`}>
-                <img src="https://res.cloudinary.com/dh6uiegxw/image/upload/v1784957805/social_hub/qth6s6bzkoawy0q1qprl.png" alt="Graxion Flow Logo" className={`h-9 object-contain rounded-lg transition-all ${isSidebarCollapsed ? 'w-8' : 'w-auto max-w-[140px]'}`} />
+                <img decoding="async" src="https://res.cloudinary.com/dh6uiegxw/image/upload/v1784957805/social_hub/qth6s6bzkoawy0q1qprl.png" alt="Graxion Flow Logo" className={`h-9 object-contain rounded-lg transition-all ${isSidebarCollapsed ? 'w-8' : 'w-auto max-w-[140px]'}`} />
                 {!isSidebarCollapsed && (
                   <div className="min-w-0">
                     <p className="text-[11px] uppercase tracking-[0.12em] text-slate-400 font-semibold">Workspace</p>
@@ -916,6 +931,9 @@ export default function DashboardLayout() {
                                 <NavLink
                                   key={child.to}
                                   to={child.to}
+                                  onMouseEnter={() => prefetchRoute(child.to)}
+                                  onTouchStart={() => prefetchRoute(child.to)}
+                                  onFocus={() => prefetchRoute(child.to)}
                                   onClick={() => setSidebarOpen(false)}
                                   className={({ isActive }) =>
                                     `flex items-center gap-2.5 px-3 py-2 rounded-lg text-[13px] font-medium transition-colors duration-150 ${
@@ -954,6 +972,9 @@ export default function DashboardLayout() {
                                 <NavLink
                                   key={child.to}
                                   to={child.to}
+                                  onMouseEnter={() => prefetchRoute(child.to)}
+                                  onTouchStart={() => prefetchRoute(child.to)}
+                                  onFocus={() => prefetchRoute(child.to)}
                                   onClick={() => setCollapsedFlyout(null)}
                                   className={({ isActive }) =>
                                     `flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-[13px] font-medium transition-colors ${
@@ -980,6 +1001,9 @@ export default function DashboardLayout() {
                     <NavLink
                       key={to}
                       to={to}
+                      onMouseEnter={() => prefetchRoute(to)}
+                      onTouchStart={() => prefetchRoute(to)}
+                      onFocus={() => prefetchRoute(to)}
                       onClick={() => setSidebarOpen(false)}
                       title={isSidebarCollapsed ? getNavLabel(label) : undefined}
                       className={({ isActive }) => {
@@ -1017,8 +1041,8 @@ export default function DashboardLayout() {
 
       <div className="flex-1 flex flex-col min-w-0 min-h-0">
         {/* Mobile Top Header (Visible on screens < 640px) */}
-        <header className={`sm:hidden sticky top-0 z-30 px-3 py-2 border-b backdrop-blur-2xl transition-colors flex items-center justify-between gap-2 ${
-          isDark ? "bg-[#0b101e]/95 border-white/10" : "bg-white/95 border-slate-200/90"
+        <header className={`sm:hidden sticky top-0 z-30 px-3 py-2 border-b transition-colors flex items-center justify-between gap-2 ${
+          isDark ? "bg-[#0b101e] border-white/10" : "bg-white border-slate-200/90"
         }`}>
           {/* Left: Menu + Contextual Page Title */}
           <div className="flex items-center gap-2 min-w-0">
@@ -1152,7 +1176,7 @@ export default function DashboardLayout() {
           </div>
         </header>
 
-        <header className={`hidden sm:block relative z-30 px-4 lg:px-6 py-2.5 border-b backdrop-blur-2xl transition-colors ${isDark ? "bg-[#0b101e]/85 border-white/5" : "bg-white/85 border-slate-200/80"}`}>
+        <header className={`hidden sm:block relative z-30 px-4 lg:px-6 py-2.5 border-b backdrop-blur-md transition-colors ${isDark ? "bg-[#0b101e]/90 border-white/5" : "bg-white/90 border-slate-200/80"}`}>
           <div className="flex items-center justify-between gap-4">
             <div className="flex items-center gap-3 min-w-0">
               <button type="button" onClick={() => setSidebarOpen(true)} className={`lg:hidden p-2 rounded-xl transition-colors shrink-0 ${isDark ? "hover:bg-white/10" : "hover:bg-slate-100"}`} aria-label="Open menu">
@@ -1307,7 +1331,7 @@ export default function DashboardLayout() {
         </header>
 
         <main className={`flex-1 ${location.pathname.startsWith('/app/conversations') || location.pathname.startsWith('/app/automation') ? 'overflow-hidden p-0' : 'overflow-y-auto px-3 sm:px-4 lg:px-6 py-4 sm:py-6 pb-6'} custom-scrollbar relative`}>
-          <div className="h-full animate-in fade-in duration-500 max-w-[1600px] mx-auto w-full">
+          <div className="h-full animate-fade-in max-w-[1600px] mx-auto w-full">
             {!currentOrganization ? (
               <div className="flex flex-col items-center justify-center min-h-[60vh]">
                 <div className={`p-8 rounded-3xl max-w-md w-full border text-center shadow-xl ${isDark ? 'bg-[#1f2937] border-white/10' : 'bg-white border-slate-200'}`}>
@@ -1320,24 +1344,21 @@ export default function DashboardLayout() {
                   </p>
                 </div>
               </div>
-            ) : isOnboardingLoading ? (
-              <div className="flex h-full items-center justify-center min-h-[60vh]">
-                <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-[#FF6A00]"></div>
-              </div>
             ) : (
               <div className={location.pathname.startsWith('/app/automation') ? 'h-full min-h-0' : 'space-y-6 min-h-full'}>
-                {/* Keep nested hub tabs (/app/telegram/* and /app/automation/*) mounted smoothly without flicker */}
                 <div
-                  key={`${currentOrganization?._id || 'org'}_${
-                    location.pathname.startsWith('/app/telegram')
-                      ? '/app/telegram'
-                      : location.pathname.startsWith('/app/automation')
-                      ? '/app/automation'
-                      : location.pathname
-                  }`}
-                  className="w-full h-full animate-view-fade"
+                  key={currentOrganization?._id || 'org'}
+                  className="w-full h-full"
                 >
-                  <Outlet context={{ onboardingStatus }} />
+                  <Suspense
+                    fallback={
+                      <div className="flex items-center justify-center min-h-[45vh]">
+                        <div className="animate-spin rounded-full h-8 w-8 border-2 border-slate-200 dark:border-white/10 border-t-[#FF6A00]" />
+                      </div>
+                    }
+                  >
+                    <Outlet context={{ onboardingStatus, isOnboardingLoading }} />
+                  </Suspense>
                 </div>
               </div>
             )}
@@ -1346,17 +1367,18 @@ export default function DashboardLayout() {
 
         <CommandPalette
           open={commandOpen}
-          onClose={() => setCommandOpen(false)}
+          onClose={handleCloseSearch}
           navItems={commandNavItems}
-          onNavigate={(path) => navigate(path)}
+          onNavigate={handleNavigate}
           isDark={isDark}
           onToggleTheme={handleToggleTheme}
         />
 
         <RadialNavOrb
           currentPath={location.pathname}
-          onNavigate={(path) => navigate(path)}
-          onOpenSearch={() => setCommandOpen(true)}
+          onNavigate={handleNavigate}
+          onPrefetch={prefetchRoute}
+          onOpenSearch={handleOpenSearch}
           unreadCount={unreadCount}
           canSeeCustomers={canSeeCustomers}
           canSeeFormBot={canSeeFormBot}
