@@ -214,6 +214,12 @@ app.get('/widget.js', (req, res) => {
   res.setHeader('Cache-Control', 'public, max-age=300');
   res.sendFile(path.join(__dirname, '../public/widget.js'));
 });
+app.get('/graxion-logo.png', (req, res) => {
+  res.setHeader('Content-Type', 'image/png');
+  res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
+  res.setHeader('Cache-Control', 'public, max-age=86400');
+  res.sendFile(path.join(__dirname, '../public/graxion-logo.png'));
+});
 // Serve static files for things like bot-sdk.html
 app.use(express.static(path.join(__dirname, '../public')));
 
@@ -276,6 +282,7 @@ app.use((req, res, next) => {
     req.url === '/' ||
     req.url === '/health' ||
     req.url.startsWith('/widget.js') ||
+    req.url.startsWith('/graxion-logo.png') ||
     req.url.startsWith('/youtube-callback') ||
     req.url.startsWith('/socket.io');
   if (!req.url.startsWith('/api') && !isExcluded) {

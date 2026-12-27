@@ -28,10 +28,35 @@ const DEFAULT_FORM = {
   brandColor: '#FF6A00',
   position: 'bottom-right',
   buttonSize: 'md',
+  customButtonSize: 56,
+  panelWidth: 360,
+  panelHeight: 520,
+  offsetX: 20,
+  offsetY: 20,
+  showPoweredBy: true,
   quickPromptsText: 'Track my order\nShow best sellers\nShipping & returns',
   allowedDomainsText: '',
   agent: '',
   isActive: true,
+};
+
+const SIZE_PRESETS = [
+  { label: 'Compact', width: 320, height: 440 },
+  { label: 'Standard', width: 360, height: 520 },
+  { label: 'Large', width: 420, height: 620 },
+];
+
+const POSITION_LABELS = {
+  'bottom-right': 'Bottom Right',
+  'bottom-left': 'Bottom Left',
+  'top-right': 'Top Right',
+  'top-left': 'Top Left',
+};
+
+const clampNum = (raw, min, max, fallback) => {
+  const num = Number(raw);
+  if (!Number.isFinite(num)) return fallback;
+  return Math.max(min, Math.min(max, Math.round(num)));
 };
 
 const COLOR_PRESETS = ['#FF6A00', '#0F172A', '#2563EB', '#059669', '#DC2626', '#7C3AED'];
@@ -91,6 +116,12 @@ export default function WebBotPage() {
       brandColor: w.brandColor || '#FF6A00',
       position: w.position || 'bottom-right',
       buttonSize: w.buttonSize || 'md',
+      customButtonSize: clampNum(w.customButtonSize, 36, 96, 56),
+      panelWidth: clampNum(w.panelWidth, 280, 520, 360),
+      panelHeight: clampNum(w.panelHeight, 340, 760, 520),
+      offsetX: clampNum(w.offsetX, 0, 200, 20),
+      offsetY: clampNum(w.offsetY, 0, 200, 20),
+      showPoweredBy: w.showPoweredBy !== false,
       quickPromptsText: Array.isArray(w.quickPrompts) ? w.quickPrompts.join('\n') : '',
       allowedDomainsText: Array.isArray(w.allowedDomains) ? w.allowedDomains.join('\n') : '',
       agent: w.agent?._id || w.agent || '',
@@ -162,6 +193,12 @@ export default function WebBotPage() {
     brandColor: /^#[0-9a-fA-F]{6}$/.test(form.brandColor) ? form.brandColor : '#FF6A00',
     position: form.position,
     buttonSize: form.buttonSize,
+    customButtonSize: clampNum(form.customButtonSize, 36, 96, 56),
+    panelWidth: clampNum(form.panelWidth, 280, 520, 360),
+    panelHeight: clampNum(form.panelHeight, 340, 760, 520),
+    offsetX: clampNum(form.offsetX, 0, 200, 20),
+    offsetY: clampNum(form.offsetY, 0, 200, 20),
+    showPoweredBy: Boolean(form.showPoweredBy),
     quickPrompts: form.quickPromptsText
       .split('\n')
       .map((s) => s.trim())
@@ -332,8 +369,20 @@ export default function WebBotPage() {
 
   const safeIcon = isSafePreviewUrl(form.iconUrl) ? form.iconUrl.trim() : '';
   const safeColor = /^#[0-9a-fA-F]{6}$/.test(form.brandColor) ? form.brandColor : '#FF6A00';
-  const btnSizeClass =
-    form.buttonSize === 'lg' ? 'w-16 h-16' : form.buttonSize === 'sm' ? 'w-12 h-12' : 'w-14 h-14';
+  const resolvedBtnPx =
+    form.buttonSize === 'custom'
+      ? clampNum(form.customButtonSize, 36, 96, 56)
+      : form.buttonSize === 'lg'
+        ? 64
+        : form.buttonSize === 'sm'
+          ? 48
+          : 56;
+  const resolvedPanelW = clampNum(form.panelWidth, 280, 520, 360);
+  const resolvedPanelH = clampNum(form.panelHeight, 340, 760, 520);
+  const resolvedOffsetX = clampNum(form.offsetX, 0, 200, 20);
+  const resolvedOffsetY = clampNum(form.offsetY, 0, 200, 20);
+  const isPreviewLeft = form.position === 'bottom-left' || form.position === 'top-left';
+  const isPreviewTop = form.position === 'top-left' || form.position === 'top-right';
 
   if (loading) {
     return (
@@ -532,72 +581,179 @@ export default function WebBotPage() {
             </div>
           </div>
 
-          {/* Color, Position, Size */}
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 border-t border-slate-200 dark:border-white/10 pt-5">
-            <div>
-              <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1.5">
-                Brand Color
-              </label>
-              <div className="flex items-center gap-2">
+          {/* Color, Position, Icon Size */}
+          <div className="space-y-5 border-t border-slate-200 dark:border-white/10 pt-5">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              <div>
+                <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1.5">
+                  Brand Color
+                </label>
+                <div className="flex items-center gap-2">
+                  <input
+                    type="color"
+                    value={safeColor}
+                    onChange={(e) => setForm((p) => ({ ...p, brandColor: e.target.value }))}
+                    className="w-9 h-9 rounded-md border border-slate-200 dark:border-white/10 bg-transparent cursor-pointer"
+                  />
+                  <input
+                    type="text"
+                    maxLength={7}
+                    value={form.brandColor}
+                    onChange={(e) => setForm((p) => ({ ...p, brandColor: e.target.value }))}
+                    className="w-full px-2.5 py-2 rounded-lg border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-white/5 text-xs font-mono text-slate-900 dark:text-white focus:outline-none focus:border-[#FF6A00]"
+                  />
+                </div>
+                <div className="flex items-center gap-1.5 mt-2">
+                  {COLOR_PRESETS.map((hex) => (
+                    <button
+                      key={hex}
+                      type="button"
+                      aria-label={`Select color ${hex}`}
+                      onClick={() => setForm((p) => ({ ...p, brandColor: hex }))}
+                      className={`w-4 h-4 rounded-full border ${
+                        form.brandColor.toLowerCase() === hex.toLowerCase()
+                          ? 'border-slate-900 dark:border-white scale-110'
+                          : 'border-transparent'
+                      }`}
+                      style={{ backgroundColor: hex }}
+                    />
+                  ))}
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1.5">
+                  Corner Position
+                </label>
+                <select
+                  value={form.position}
+                  onChange={(e) => setForm((p) => ({ ...p, position: e.target.value }))}
+                  className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-white/5 text-sm text-slate-900 dark:text-white focus:outline-none focus:border-[#FF6A00]"
+                >
+                  <option value="bottom-right">Bottom Right</option>
+                  <option value="bottom-left">Bottom Left</option>
+                  <option value="top-right">Top Right</option>
+                  <option value="top-left">Top Left</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1.5">
+                  Icon Size
+                </label>
+                <select
+                  value={form.buttonSize}
+                  onChange={(e) => setForm((p) => ({ ...p, buttonSize: e.target.value }))}
+                  className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-white/5 text-sm text-slate-900 dark:text-white focus:outline-none focus:border-[#FF6A00]"
+                >
+                  <option value="sm">Small (48px)</option>
+                  <option value="md">Medium (56px)</option>
+                  <option value="lg">Large (64px)</option>
+                  <option value="custom">Custom (px)</option>
+                </select>
+              </div>
+            </div>
+
+            {/* Custom Icon Size + Custom Panel Dimensions + Position Offsets */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+              {form.buttonSize === 'custom' && (
+                <div>
+                  <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
+                    Icon px (36–96)
+                  </label>
+                  <input
+                    type="number"
+                    min={36}
+                    max={96}
+                    value={form.customButtonSize}
+                    onChange={(e) => setForm((p) => ({ ...p, customButtonSize: e.target.value }))}
+                    className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-white/5 text-sm text-slate-900 dark:text-white focus:outline-none focus:border-[#FF6A00]"
+                  />
+                </div>
+              )}
+              <div>
+                <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
+                  Chat Width px (280–520)
+                </label>
                 <input
-                  type="color"
-                  value={safeColor}
-                  onChange={(e) => setForm((p) => ({ ...p, brandColor: e.target.value }))}
-                  className="w-9 h-9 rounded-md border border-slate-200 dark:border-white/10 bg-transparent cursor-pointer"
-                />
-                <input
-                  type="text"
-                  maxLength={7}
-                  value={form.brandColor}
-                  onChange={(e) => setForm((p) => ({ ...p, brandColor: e.target.value }))}
-                  className="w-full px-2.5 py-2 rounded-lg border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-white/5 text-xs font-mono text-slate-900 dark:text-white focus:outline-none focus:border-[#FF6A00]"
+                  type="number"
+                  min={280}
+                  max={520}
+                  value={form.panelWidth}
+                  onChange={(e) => setForm((p) => ({ ...p, panelWidth: e.target.value }))}
+                  className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-white/5 text-sm text-slate-900 dark:text-white focus:outline-none focus:border-[#FF6A00]"
                 />
               </div>
-              <div className="flex items-center gap-1.5 mt-2">
-                {COLOR_PRESETS.map((hex) => (
+              <div>
+                <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
+                  Chat Height px (340–760)
+                </label>
+                <input
+                  type="number"
+                  min={340}
+                  max={760}
+                  value={form.panelHeight}
+                  onChange={(e) => setForm((p) => ({ ...p, panelHeight: e.target.value }))}
+                  className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-white/5 text-sm text-slate-900 dark:text-white focus:outline-none focus:border-[#FF6A00]"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
+                  {isPreviewLeft ? 'Left' : 'Right'} Offset px
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  max={200}
+                  value={form.offsetX}
+                  onChange={(e) => setForm((p) => ({ ...p, offsetX: e.target.value }))}
+                  className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-white/5 text-sm text-slate-900 dark:text-white focus:outline-none focus:border-[#FF6A00]"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
+                  {isPreviewTop ? 'Top' : 'Bottom'} Offset px
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  max={200}
+                  value={form.offsetY}
+                  onChange={(e) => setForm((p) => ({ ...p, offsetY: e.target.value }))}
+                  className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-white/5 text-sm text-slate-900 dark:text-white focus:outline-none focus:border-[#FF6A00]"
+                />
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-xs text-slate-500 dark:text-slate-400">Size presets:</span>
+                {SIZE_PRESETS.map((preset) => (
                   <button
-                    key={hex}
+                    key={preset.label}
                     type="button"
-                    aria-label={`Select color ${hex}`}
-                    onClick={() => setForm((p) => ({ ...p, brandColor: hex }))}
-                    className={`w-4 h-4 rounded-full border ${
-                      form.brandColor.toLowerCase() === hex.toLowerCase()
-                        ? 'border-slate-900 dark:border-white scale-110'
-                        : 'border-transparent'
+                    onClick={() =>
+                      setForm((p) => ({ ...p, panelWidth: preset.width, panelHeight: preset.height }))
+                    }
+                    className={`px-2.5 py-1 rounded-md text-xs border transition-colors ${
+                      resolvedPanelW === preset.width && resolvedPanelH === preset.height
+                        ? 'border-[#FF6A00] text-[#FF6A00] bg-[#FF6A00]/10'
+                        : 'border-slate-200 dark:border-white/10 text-slate-600 dark:text-slate-300 hover:border-[#FF6A00]'
                     }`}
-                    style={{ backgroundColor: hex }}
-                  />
+                  >
+                    {preset.label} ({preset.width}×{preset.height})
+                  </button>
                 ))}
               </div>
-            </div>
-
-            <div>
-              <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1.5">
-                Corner Position
+              <label className="inline-flex items-center gap-2 cursor-pointer text-xs font-medium text-slate-700 dark:text-slate-300">
+                <input
+                  type="checkbox"
+                  checked={form.showPoweredBy}
+                  onChange={(e) => setForm((p) => ({ ...p, showPoweredBy: e.target.checked }))}
+                  className="w-4 h-4 accent-[#FF6A00] rounded"
+                />
+                Show &ldquo;Powered by Graxion&rdquo;
               </label>
-              <select
-                value={form.position}
-                onChange={(e) => setForm((p) => ({ ...p, position: e.target.value }))}
-                className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-white/5 text-sm text-slate-900 dark:text-white focus:outline-none focus:border-[#FF6A00]"
-              >
-                <option value="bottom-right">Bottom Right</option>
-                <option value="bottom-left">Bottom Left</option>
-              </select>
-            </div>
-
-            <div>
-              <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1.5">
-                Icon Size
-              </label>
-              <select
-                value={form.buttonSize}
-                onChange={(e) => setForm((p) => ({ ...p, buttonSize: e.target.value }))}
-                className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-white/5 text-sm text-slate-900 dark:text-white focus:outline-none focus:border-[#FF6A00]"
-              >
-                <option value="sm">Small (48px)</option>
-                <option value="md">Medium (56px)</option>
-                <option value="lg">Large (64px)</option>
-              </select>
             </div>
           </div>
 
@@ -750,20 +906,55 @@ export default function WebBotPage() {
           </div>
 
           {/* Live Preview */}
-          <div className="bg-slate-100 dark:bg-[#070B14] border border-slate-200 dark:border-white/10 rounded-xl p-5 min-h-[460px] flex flex-col justify-end relative overflow-hidden">
-            <div className="absolute top-3 left-4 text-xs text-slate-500 dark:text-slate-400">
-              Live Preview · {form.position === 'bottom-left' ? 'Bottom Left' : 'Bottom Right'}
+          <div
+            className={`bg-slate-100 dark:bg-[#070B14] border border-slate-200 dark:border-white/10 rounded-xl p-5 min-h-[480px] flex flex-col relative overflow-hidden ${
+              isPreviewTop ? 'justify-start' : 'justify-end'
+            }`}
+          >
+            <div className="absolute top-3 left-4 right-4 flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400 pointer-events-none">
+              <span>Live Preview · {POSITION_LABELS[form.position] || 'Bottom Right'}</span>
+              <span className="font-mono">
+                {resolvedPanelW}×{resolvedPanelH} · {resolvedBtnPx}px · ({resolvedOffsetX}, {resolvedOffsetY})
+              </span>
             </div>
 
             <div
               className={`flex flex-col gap-3 mt-8 ${
-                form.position === 'bottom-left' ? 'items-start' : 'items-end'
+                isPreviewLeft ? 'items-start' : 'items-end'
               }`}
             >
+              {isPreviewTop && (
+                <button
+                  type="button"
+                  onClick={() => setPreviewOpen((v) => !v)}
+                  className="rounded-full text-white shadow-lg flex items-center justify-center overflow-hidden transition-transform hover:scale-105 shrink-0"
+                  style={{
+                    width: `${resolvedBtnPx}px`,
+                    height: `${resolvedBtnPx}px`,
+                    backgroundColor: safeColor,
+                  }}
+                  aria-label="Toggle preview widget"
+                >
+                  {previewOpen ? (
+                    <X style={{ width: `${Math.round(resolvedBtnPx * 0.4)}px`, height: `${Math.round(resolvedBtnPx * 0.4)}px` }} />
+                  ) : safeIcon ? (
+                    <img src={safeIcon} alt="Bot icon" className="w-full h-full object-cover" />
+                  ) : (
+                    <MessageSquare style={{ width: `${Math.round(resolvedBtnPx * 0.43)}px`, height: `${Math.round(resolvedBtnPx * 0.43)}px` }} />
+                  )}
+                </button>
+              )}
+
               {previewOpen && (
-                <div className="w-full max-w-[320px] bg-white rounded-2xl border border-slate-200 shadow-xl overflow-hidden text-slate-900">
+                <div
+                  className="w-full bg-white rounded-2xl border border-slate-200 shadow-xl overflow-hidden text-slate-900 flex flex-col"
+                  style={{
+                    maxWidth: `${Math.min(resolvedPanelW, 380)}px`,
+                    height: `${Math.min(Math.round(resolvedPanelH * 0.72), 420)}px`,
+                  }}
+                >
                   <div
-                    className="px-4 py-3 text-white flex items-center justify-between gap-2"
+                    className="px-4 py-3 text-white flex items-center justify-between gap-2 shrink-0"
                     style={{ backgroundColor: safeColor }}
                   >
                     <div className="flex items-center gap-2.5 min-w-0">
@@ -788,7 +979,7 @@ export default function WebBotPage() {
                     </button>
                   </div>
 
-                  <div className="p-3.5 bg-slate-50 space-y-2.5 min-h-[170px]">
+                  <div className="flex-1 p-3.5 bg-slate-50 space-y-2.5 overflow-y-auto">
                     <div className="bg-white border border-slate-200 rounded-xl rounded-bl-sm px-3 py-2 text-xs text-slate-800 max-w-[85%] leading-relaxed">
                       {form.welcomeMessage || 'Hi! How can I help you today?'}
                     </div>
@@ -801,7 +992,7 @@ export default function WebBotPage() {
                   </div>
 
                   {previewPrompts.length > 0 && (
-                    <div className="px-3.5 py-2 bg-slate-50 border-t border-slate-100 flex flex-wrap gap-1.5">
+                    <div className="px-3.5 py-2 bg-slate-50 border-t border-slate-100 flex flex-wrap gap-1.5 shrink-0">
                       {previewPrompts.map((p, idx) => (
                         <span
                           key={`${p}-${idx}`}
@@ -813,8 +1004,8 @@ export default function WebBotPage() {
                     </div>
                   )}
 
-                  <div className="px-3 py-2.5 bg-white border-t border-slate-200 flex items-center gap-2">
-                    <div className="flex-1 text-xs text-slate-400 border border-slate-200 rounded-lg px-3 py-2 truncate">
+                  <div className="px-3 py-2.5 bg-white border-t border-slate-200 flex items-center gap-2 shrink-0">
+                    <div className="flex-1 min-w-0 text-xs text-slate-400 border border-slate-200 rounded-lg px-3 py-2 truncate">
                       {form.placeholder || 'Type your message...'}
                     </div>
                     <div
@@ -824,24 +1015,42 @@ export default function WebBotPage() {
                       <Send className="w-3.5 h-3.5" />
                     </div>
                   </div>
+
+                  {form.showPoweredBy && (
+                    <div className="px-3 py-1.5 bg-slate-50 border-t border-slate-100 flex items-center justify-center gap-1.5 text-[11px] text-slate-500 shrink-0">
+                      <span>Powered by</span>
+                      <img
+                        src="/favicon.png"
+                        alt="Graxion"
+                        className="w-3.5 h-3.5 object-contain rounded-[3px]"
+                      />
+                      <span className="font-bold text-slate-900">Graxion</span>
+                    </div>
+                  )}
                 </div>
               )}
 
-              <button
-                type="button"
-                onClick={() => setPreviewOpen((v) => !v)}
-                className={`${btnSizeClass} rounded-full text-white shadow-lg flex items-center justify-center overflow-hidden transition-transform hover:scale-105`}
-                style={{ backgroundColor: safeColor }}
-                aria-label="Toggle preview widget"
-              >
-                {previewOpen ? (
-                  <X className="w-6 h-6" />
-                ) : safeIcon ? (
-                  <img src={safeIcon} alt="Bot icon" className="w-full h-full object-cover" />
-                ) : (
-                  <MessageSquare className="w-6 h-6" />
-                )}
-              </button>
+              {!isPreviewTop && (
+                <button
+                  type="button"
+                  onClick={() => setPreviewOpen((v) => !v)}
+                  className="rounded-full text-white shadow-lg flex items-center justify-center overflow-hidden transition-transform hover:scale-105 shrink-0"
+                  style={{
+                    width: `${resolvedBtnPx}px`,
+                    height: `${resolvedBtnPx}px`,
+                    backgroundColor: safeColor,
+                  }}
+                  aria-label="Toggle preview widget"
+                >
+                  {previewOpen ? (
+                    <X style={{ width: `${Math.round(resolvedBtnPx * 0.4)}px`, height: `${Math.round(resolvedBtnPx * 0.4)}px` }} />
+                  ) : safeIcon ? (
+                    <img src={safeIcon} alt="Bot icon" className="w-full h-full object-cover" />
+                  ) : (
+                    <MessageSquare style={{ width: `${Math.round(resolvedBtnPx * 0.43)}px`, height: `${Math.round(resolvedBtnPx * 0.43)}px` }} />
+                  )}
+                </button>
+              )}
             </div>
           </div>
         </div>

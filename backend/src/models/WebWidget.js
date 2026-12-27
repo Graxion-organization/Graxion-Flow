@@ -87,13 +87,47 @@ const webWidgetSchema = new mongoose.Schema(
     },
     position: {
       type: String,
-      enum: ['bottom-right', 'bottom-left'],
+      enum: ['bottom-right', 'bottom-left', 'top-right', 'top-left'],
       default: 'bottom-right',
     },
     buttonSize: {
       type: String,
-      enum: ['sm', 'md', 'lg'],
+      enum: ['sm', 'md', 'lg', 'custom'],
       default: 'md',
+    },
+    customButtonSize: {
+      type: Number,
+      min: 36,
+      max: 96,
+      default: 56,
+    },
+    panelWidth: {
+      type: Number,
+      min: 280,
+      max: 520,
+      default: 360,
+    },
+    panelHeight: {
+      type: Number,
+      min: 340,
+      max: 760,
+      default: 520,
+    },
+    offsetX: {
+      type: Number,
+      min: 0,
+      max: 200,
+      default: 20,
+    },
+    offsetY: {
+      type: Number,
+      min: 0,
+      max: 200,
+      default: 20,
+    },
+    showPoweredBy: {
+      type: Boolean,
+      default: true,
     },
     quickPrompts: {
       type: [String],

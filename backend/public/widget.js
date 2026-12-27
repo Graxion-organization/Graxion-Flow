@@ -47,6 +47,12 @@
     return typeof raw === 'string' && /^#[0-9a-fA-F]{6}$/.test(raw) ? raw : '#FF6A00';
   }
 
+  function clampInt(raw, min, max, fallback) {
+    var num = Number(raw);
+    if (!isFinite(num)) return fallback;
+    return Math.max(min, Math.min(max, Math.round(num)));
+  }
+
   function getVisitorId() {
     var storageKey = 'gx_widget_vid_' + publicKey;
     try {
@@ -138,8 +144,26 @@
     var visitorId = getVisitorId();
     var color = safeHex(config.brandColor);
     var iconUrl = safeHttpUrl(config.iconUrl);
-    var isLeft = config.position === 'bottom-left';
-    var btnSizePx = config.buttonSize === 'lg' ? 64 : config.buttonSize === 'sm' ? 48 : 56;
+    var pos = ['bottom-right', 'bottom-left', 'top-right', 'top-left'].indexOf(config.position) !== -1
+      ? config.position
+      : 'bottom-right';
+    var isLeft = pos === 'bottom-left' || pos === 'top-left';
+    var isTop = pos === 'top-left' || pos === 'top-right';
+    var offsetX = clampInt(config.offsetX, 0, 200, 20);
+    var offsetY = clampInt(config.offsetY, 0, 200, 20);
+    var btnSizePx = config.buttonSize === 'custom'
+      ? clampInt(config.customButtonSize, 36, 96, 56)
+      : config.buttonSize === 'lg'
+        ? 64
+        : config.buttonSize === 'sm'
+          ? 48
+          : 56;
+    var iconSvgPx = Math.max(18, Math.round(btnSizePx * 0.43));
+    var closeSvgPx = Math.max(16, Math.round(btnSizePx * 0.4));
+    var panelW = clampInt(config.panelWidth, 280, 520, 360);
+    var panelH = clampInt(config.panelHeight, 340, 760, 520);
+    var showPoweredBy = config.showPoweredBy !== false;
+    var poweredLogoUrl = safeHttpUrl(config.brandingLogoUrl) || (apiBase + '/graxion-logo.png');
     var isOpen = false;
     var historyLoaded = false;
     var isSending = false;
@@ -147,44 +171,52 @@
     var host = document.createElement('div');
     host.id = hostId;
     host.style.position = 'fixed';
-    host.style.bottom = '20px';
-    host.style[isLeft ? 'left' : 'right'] = '20px';
+    host.style[isTop ? 'top' : 'bottom'] = offsetY + 'px';
+    host.style[isLeft ? 'left' : 'right'] = offsetX + 'px';
     host.style.zIndex = '2147483000';
     host.style.fontFamily = '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
     document.body.appendChild(host);
 
     var shadow = host.attachShadow({ mode: 'open' });
 
+    var maxPanelWCalc = 'calc(100vw - ' + Math.max(16, offsetX + 12) + 'px)';
+    var maxPanelHCalc = 'calc(100vh - ' + Math.max(96, offsetY + btnSizePx + 24) + 'px)';
+
     var style = document.createElement('style');
     style.textContent =
       '*{box-sizing:border-box;margin:0;padding:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}' +
       '.gx-wrap{position:relative;display:flex;flex-direction:column;align-items:' + (isLeft ? 'flex-start' : 'flex-end') + ';gap:12px}' +
-      '.gx-btn{width:' + btnSizePx + 'px;height:' + btnSizePx + 'px;border-radius:9999px;border:none;background:' + color + ';color:#fff;cursor:pointer;display:flex;align-items:center;justify-content:center;box-shadow:0 10px 28px rgba(15,23,42,.24);overflow:hidden;transition:transform .16s ease,box-shadow .16s ease;padding:0}' +
+      '.gx-btn{width:' + btnSizePx + 'px;height:' + btnSizePx + 'px;border-radius:9999px;border:none;background:' + color + ';color:#fff;cursor:pointer;display:flex;align-items:center;justify-content:center;box-shadow:0 10px 28px rgba(15,23,42,.24);overflow:hidden;transition:transform .16s ease,box-shadow .16s ease;padding:0;flex-shrink:0}' +
       '.gx-btn:hover{transform:scale(1.06);box-shadow:0 14px 34px rgba(15,23,42,.3)}' +
       '.gx-btn:focus-visible{outline:3px solid #111827;outline-offset:2px}' +
       '.gx-btn img{width:100%;height:100%;object-fit:cover;display:block}' +
-      '.gx-panel{width:360px;max-width:calc(100vw - 32px);height:520px;max-height:calc(100vh - 110px);background:#fff;border:1px solid #e5e7eb;border-radius:16px;box-shadow:0 20px 50px rgba(15,23,42,.22);display:none;flex-direction:column;overflow:hidden}' +
+      '.gx-panel{width:' + panelW + 'px;max-width:' + maxPanelWCalc + ';height:' + panelH + 'px;max-height:' + maxPanelHCalc + ';background:#fff;border:1px solid #e5e7eb;border-radius:16px;box-shadow:0 20px 50px rgba(15,23,42,.22);display:none;flex-direction:column;overflow:hidden}' +
       '.gx-panel.open{display:flex}' +
-      '.gx-head{background:' + color + ';color:#fff;padding:14px 16px;display:flex;align-items:center;justify-content:space-between;gap:10px}' +
+      '.gx-head{background:' + color + ';color:#fff;padding:13px 15px;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-shrink:0}' +
       '.gx-head-info{display:flex;align-items:center;gap:10px;min-width:0}' +
-      '.gx-avatar{width:34px;height:34px;border-radius:9999px;background:rgba(255,255,255,.2);display:flex;align-items:center;justify-content:center;overflow:hidden;flex-shrink:0}' +
+      '.gx-avatar{width:34px;height:34px;border-radius:9999px;background:rgba(255,255,255,.22);display:flex;align-items:center;justify-content:center;overflow:hidden;flex-shrink:0}' +
       '.gx-avatar img{width:100%;height:100%;object-fit:cover;display:block}' +
       '.gx-title{font-size:15px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}' +
       '.gx-close{background:rgba(255,255,255,.18);border:none;color:#fff;width:30px;height:30px;border-radius:8px;cursor:pointer;display:flex;align-items:center;justify-content:center;flex-shrink:0}' +
       '.gx-close:hover{background:rgba(255,255,255,.3)}' +
-      '.gx-msgs{flex:1;overflow-y:auto;padding:14px;background:#f9fafb;display:flex;flex-direction:column;gap:10px}' +
+      '.gx-msgs{flex:1;min-height:120px;overflow-y:auto;padding:14px;background:#f9fafb;display:flex;flex-direction:column;gap:10px}' +
       '.gx-msg{max-width:82%;padding:9px 12px;border-radius:12px;font-size:13.5px;line-height:1.45;white-space:pre-wrap;word-break:break-word}' +
       '.gx-msg.assistant{align-self:flex-start;background:#fff;color:#111827;border:1px solid #e5e7eb;border-bottom-left-radius:4px}' +
       '.gx-msg.user{align-self:flex-end;background:' + color + ';color:#fff;border-bottom-right-radius:4px}' +
       '.gx-msg.typing{color:#6b7280;font-style:italic}' +
-      '.gx-prompts{display:flex;flex-wrap:wrap;gap:6px;padding:8px 14px 4px;background:#f9fafb;border-top:1px solid #f1f5f9}' +
+      '.gx-prompts{display:flex;flex-wrap:wrap;gap:6px;padding:8px 14px 4px;background:#f9fafb;border-top:1px solid #f1f5f9;flex-shrink:0}' +
       '.gx-prompt{background:#fff;border:1px solid #d1d5db;color:#1f2937;border-radius:8px;padding:6px 10px;font-size:12px;cursor:pointer;transition:border-color .15s ease,color .15s ease}' +
       '.gx-prompt:hover{border-color:' + color + ';color:' + color + '}' +
-      '.gx-form{display:flex;gap:8px;padding:10px 12px;background:#fff;border-top:1px solid #e5e7eb;align-items:center}' +
-      '.gx-input{flex:1;border:1px solid #d1d5db;border-radius:10px;padding:9px 12px;font-size:13.5px;color:#111827;outline:none}' +
+      '.gx-form{display:flex;gap:8px;padding:10px 12px;background:#fff;border-top:1px solid #e5e7eb;align-items:center;flex-shrink:0}' +
+      '.gx-input{flex:1;min-width:0;border:1px solid #d1d5db;border-radius:10px;padding:9px 12px;font-size:13.5px;color:#111827;outline:none}' +
       '.gx-input:focus{border-color:' + color + '}' +
       '.gx-send{width:38px;height:38px;border-radius:10px;border:none;background:' + color + ';color:#fff;cursor:pointer;display:flex;align-items:center;justify-content:center;flex-shrink:0}' +
-      '.gx-send:disabled{opacity:.5;cursor:not-allowed}';
+      '.gx-send:disabled{opacity:.5;cursor:not-allowed}' +
+      '.gx-powered{display:flex;align-items:center;justify-content:center;padding:6px 10px;background:#f8fafc;border-top:1px solid #f1f5f9;flex-shrink:0}' +
+      '.gx-powered a{display:inline-flex;align-items:center;gap:5px;font-size:11px;line-height:1;color:#64748b;text-decoration:none;font-weight:500}' +
+      '.gx-powered a:hover{color:#0f172a}' +
+      '.gx-powered img{width:14px;height:14px;object-fit:contain;border-radius:3px;display:block}' +
+      '.gx-powered strong{font-weight:700;color:#0f172a}';
     shadow.appendChild(style);
 
     var wrap = document.createElement('div');
@@ -263,6 +295,31 @@
     panel.appendChild(promptsBar);
     panel.appendChild(form);
 
+    if (showPoweredBy) {
+      var powered = document.createElement('div');
+      powered.className = 'gx-powered';
+      var poweredLink = document.createElement('a');
+      poweredLink.href = 'https://graxion.in';
+      poweredLink.target = '_blank';
+      poweredLink.rel = 'noopener noreferrer';
+      var poweredLabel = document.createElement('span');
+      poweredLabel.textContent = 'Powered by';
+      var poweredLogo = document.createElement('img');
+      poweredLogo.src = poweredLogoUrl;
+      poweredLogo.alt = 'Graxion';
+      poweredLogo.referrerPolicy = 'no-referrer';
+      poweredLogo.onerror = function () {
+        if (poweredLogo.parentNode) poweredLogo.parentNode.removeChild(poweredLogo);
+      };
+      var poweredBrand = document.createElement('strong');
+      poweredBrand.textContent = 'Graxion';
+      poweredLink.appendChild(poweredLabel);
+      poweredLink.appendChild(poweredLogo);
+      poweredLink.appendChild(poweredBrand);
+      powered.appendChild(poweredLink);
+      panel.appendChild(powered);
+    }
+
     // Launcher button with custom icon
     var launcher = document.createElement('button');
     launcher.type = 'button';
@@ -272,7 +329,7 @@
     function renderLauncherIcon() {
       launcher.textContent = '';
       if (isOpen) {
-        launcher.appendChild(createCloseSvg(22));
+        launcher.appendChild(createCloseSvg(closeSvgPx));
         return;
       }
       if (iconUrl) {
@@ -282,11 +339,11 @@
         img.referrerPolicy = 'no-referrer';
         img.onerror = function () {
           launcher.textContent = '';
-          launcher.appendChild(createChatSvg(24));
+          launcher.appendChild(createChatSvg(iconSvgPx));
         };
         launcher.appendChild(img);
       } else {
-        launcher.appendChild(createChatSvg(24));
+        launcher.appendChild(createChatSvg(iconSvgPx));
       }
     }
     renderLauncherIcon();
@@ -413,8 +470,13 @@
       if (e.key === 'Escape') toggleOpen(false);
     });
 
-    wrap.appendChild(panel);
-    wrap.appendChild(launcher);
+    if (isTop) {
+      wrap.appendChild(launcher);
+      wrap.appendChild(panel);
+    } else {
+      wrap.appendChild(panel);
+      wrap.appendChild(launcher);
+    }
     shadow.appendChild(wrap);
   }
 

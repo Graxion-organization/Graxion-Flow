@@ -9,12 +9,21 @@ const CloudinaryService = require('../services/cloudinaryService');
 const AppError = require('../utils/AppError');
 const logger = require('../utils/logger');
 const { emitToUser } = require('../utils/socket');
+const SystemSetting = require('../models/SystemSetting');
 
 const PUBLIC_KEY_REGEX = /^gw_[a-f0-9]{32}$/;
 const VISITOR_ID_REGEX = /^wv_[a-zA-Z0-9_-]{12,64}$/;
 const HEX_COLOR_REGEX = /^#[0-9a-fA-F]{6}$/;
 const ALLOWED_ICON_MIMES = new Set(['image/png', 'image/jpeg', 'image/jpg', 'image/webp', 'image/gif']);
 const MAX_ICON_BYTES = 2 * 1024 * 1024; // 2MB
+const ALLOWED_POSITIONS = new Set(['bottom-right', 'bottom-left', 'top-right', 'top-left']);
+const ALLOWED_BUTTON_SIZES = new Set(['sm', 'md', 'lg', 'custom']);
+
+const clampInt = (raw, min, max, fallback) => {
+  const num = Number(raw);
+  if (!Number.isFinite(num)) return fallback;
+  return Math.max(min, Math.min(max, Math.round(num)));
+};
 
 const hasValidImageSignature = (filePath) => {
   try {
@@ -123,8 +132,14 @@ exports.createWidget = async (req, res, next) => {
       return next(new AppError('Brand color must be a valid 6-digit hex code (e.g. #FF6A00).', 400));
     }
 
-    const position = ['bottom-right', 'bottom-left'].includes(body.position) ? body.position : 'bottom-right';
-    const buttonSize = ['sm', 'md', 'lg'].includes(body.buttonSize) ? body.buttonSize : 'md';
+    const position = ALLOWED_POSITIONS.has(body.position) ? body.position : 'bottom-right';
+    const buttonSize = ALLOWED_BUTTON_SIZES.has(body.buttonSize) ? body.buttonSize : 'md';
+    const customButtonSize = clampInt(body.customButtonSize, 36, 96, 56);
+    const panelWidth = clampInt(body.panelWidth, 280, 520, 360);
+    const panelHeight = clampInt(body.panelHeight, 340, 760, 520);
+    const offsetX = clampInt(body.offsetX, 0, 200, 20);
+    const offsetY = clampInt(body.offsetY, 0, 200, 20);
+    const showPoweredBy = body.showPoweredBy !== undefined ? Boolean(body.showPoweredBy) : true;
 
     let agentId = null;
     if (body.agent) {
@@ -153,6 +168,12 @@ exports.createWidget = async (req, res, next) => {
       brandColor,
       position,
       buttonSize,
+      customButtonSize,
+      panelWidth,
+      panelHeight,
+      offsetX,
+      offsetY,
+      showPoweredBy,
       quickPrompts:
         body.quickPrompts !== undefined
           ? sanitizeQuickPrompts(body.quickPrompts)
@@ -216,16 +237,34 @@ exports.updateWidget = async (req, res, next) => {
       updates.brandColor = cleanColor;
     }
     if (body.position !== undefined) {
-      if (!['bottom-right', 'bottom-left'].includes(body.position)) {
+      if (!ALLOWED_POSITIONS.has(body.position)) {
         return next(new AppError('Invalid widget position.', 400));
       }
       updates.position = body.position;
     }
     if (body.buttonSize !== undefined) {
-      if (!['sm', 'md', 'lg'].includes(body.buttonSize)) {
+      if (!ALLOWED_BUTTON_SIZES.has(body.buttonSize)) {
         return next(new AppError('Invalid button size.', 400));
       }
       updates.buttonSize = body.buttonSize;
+    }
+    if (body.customButtonSize !== undefined) {
+      updates.customButtonSize = clampInt(body.customButtonSize, 36, 96, 56);
+    }
+    if (body.panelWidth !== undefined) {
+      updates.panelWidth = clampInt(body.panelWidth, 280, 520, 360);
+    }
+    if (body.panelHeight !== undefined) {
+      updates.panelHeight = clampInt(body.panelHeight, 340, 760, 520);
+    }
+    if (body.offsetX !== undefined) {
+      updates.offsetX = clampInt(body.offsetX, 0, 200, 20);
+    }
+    if (body.offsetY !== undefined) {
+      updates.offsetY = clampInt(body.offsetY, 0, 200, 20);
+    }
+    if (body.showPoweredBy !== undefined) {
+      updates.showPoweredBy = Boolean(body.showPoweredBy);
     }
     if (body.quickPrompts !== undefined) {
       updates.quickPrompts = sanitizeQuickPrompts(body.quickPrompts);
@@ -395,7 +434,9 @@ exports.getPublicConfig = async (req, res) => {
     }
 
     const widget = await WebWidget.findOne({ publicKey, isActive: true })
-      .select('publicKey botName welcomeMessage placeholder iconUrl brandColor position buttonSize quickPrompts allowedDomains isActive')
+      .select(
+        'publicKey botName welcomeMessage placeholder iconUrl brandColor position buttonSize customButtonSize panelWidth panelHeight offsetX offsetY showPoweredBy quickPrompts allowedDomains isActive'
+      )
       .lean();
 
     if (!widget) {
@@ -409,6 +450,14 @@ exports.getPublicConfig = async (req, res) => {
       return res.status(403).json({ status: 'error', message: 'This domain is not authorized to use this widget.' });
     }
 
+    let brandingLogoUrl = '';
+    try {
+      const logoSetting = await SystemSetting.findOne({ key: 'branding_logo_url' }).select('value').lean();
+      brandingLogoUrl = sanitizeIconUrl(logoSetting?.value) || '';
+    } catch {
+      brandingLogoUrl = '';
+    }
+
     setPublicWidgetCors(req, res, true);
     res.setHeader('Cache-Control', 'no-store');
 
@@ -420,8 +469,15 @@ exports.getPublicConfig = async (req, res) => {
         placeholder: widget.placeholder,
         iconUrl: sanitizeIconUrl(widget.iconUrl) || '',
         brandColor: HEX_COLOR_REGEX.test(widget.brandColor) ? widget.brandColor : '#FF6A00',
-        position: widget.position,
-        buttonSize: widget.buttonSize,
+        position: ALLOWED_POSITIONS.has(widget.position) ? widget.position : 'bottom-right',
+        buttonSize: ALLOWED_BUTTON_SIZES.has(widget.buttonSize) ? widget.buttonSize : 'md',
+        customButtonSize: clampInt(widget.customButtonSize, 36, 96, 56),
+        panelWidth: clampInt(widget.panelWidth, 280, 520, 360),
+        panelHeight: clampInt(widget.panelHeight, 340, 760, 520),
+        offsetX: clampInt(widget.offsetX, 0, 200, 20),
+        offsetY: clampInt(widget.offsetY, 0, 200, 20),
+        showPoweredBy: widget.showPoweredBy !== false,
+        brandingLogoUrl,
         quickPrompts: Array.isArray(widget.quickPrompts) ? widget.quickPrompts.slice(0, 5) : [],
       },
     });
