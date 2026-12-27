@@ -305,7 +305,7 @@ export default function Home() {
   );
   const logoUrl =
     branding?.branding_logo_url ||
-    "https://res.cloudinary.com/dh6uiegxw/image/upload/v1784957805/social_hub/qth6s6bzkoawy0q1qprl.png";
+    "https://res.cloudinary.com/dh6uiegxw/image/upload/f_auto,q_auto,w_280/v1784957805/social_hub/qth6s6bzkoawy0q1qprl.png";
 
   const address = useMemo(() => branding?.branding_address || "", [branding]);
 

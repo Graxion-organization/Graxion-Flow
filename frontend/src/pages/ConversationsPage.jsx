@@ -1,7 +1,7 @@
 import React, { useEffect, useState, useCallback, useRef } from 'react';
 import ReactMarkdown from 'react-markdown';
 import { useSearchParams } from 'react-router-dom';
-import { MessageSquare, Search, Filter, CheckCircle2, Clock, UserX, ChevronLeft, X, Smartphone, Bot, Facebook, Send, ArrowDown, Maximize, Minimize, Check, CheckCheck, Zap, User, Info, Calendar, Hash, Tag, FileText, ExternalLink, Shield, Activity, Copy, MoreVertical, Star, Link2, Instagram, MessageCircle, Paperclip, Download } from 'lucide-react';
+import { MessageSquare, Search, Filter, CheckCircle2, Clock, UserX, ChevronLeft, X, Smartphone, Bot, Facebook, Send, ArrowDown, Maximize, Minimize, Check, CheckCheck, Zap, User, Info, Calendar, Hash, Tag, FileText, ExternalLink, Shield, Activity, Copy, MoreVertical, Star, Link2, Instagram, MessageCircle, Paperclip, Download, AlertCircle, RotateCcw } from 'lucide-react';
 import { conversationAPI } from '../services/api';
 import toast from 'react-hot-toast';
 import { formatDistanceToNow, format } from 'date-fns';
@@ -29,7 +29,63 @@ const StatusIndicator = ({ status }) => {
   return <div className="w-2 h-2 rounded-full bg-gray-300"></div>;
 };
 
-function MessageBubble({ msg, conversationId, platform, isDark, onReply, quotedMsg, onOpenLightbox }) {
+const OPTIMISTIC_RECONCILE_WINDOW_MS = 2 * 60 * 1000;
+
+function mergeServerMessagesWithPending(serverMessages = [], localMessages = []) {
+  const safeServer = Array.isArray(serverMessages) ? serverMessages : [];
+  const safeLocal = Array.isArray(localMessages) ? localMessages : [];
+  const pending = safeLocal.filter(
+    (m) => m && m._optimistic && (m.status === 'sending' || m.status === 'failed')
+  );
+  if (pending.length === 0) return safeServer;
+
+  const usedServerIdx = new Set();
+  const matchedTempIds = new Map();
+  const remaining = [];
+
+  for (const opt of pending) {
+    if (opt.status === 'sending') {
+      const optText = String(opt.content || '').trim();
+      const optType = opt.type || 'text';
+      const optCreatedAt = opt._clientCreatedAt || new Date(opt.timestamp || 0).getTime();
+      const matchIdx = safeServer.findIndex((srv, idx) => {
+        if (usedServerIdx.has(idx)) return false;
+        if (!srv || srv.role !== 'assistant') return false;
+        const srvTime = new Date(srv.timestamp || 0).getTime();
+        if (Number.isFinite(srvTime) && Number.isFinite(optCreatedAt) && srvTime < optCreatedAt - 5000) {
+          return false;
+        }
+        if (Number.isFinite(srvTime) && Number.isFinite(optCreatedAt) && Math.abs(srvTime - optCreatedAt) > OPTIMISTIC_RECONCILE_WINDOW_MS) {
+          return false;
+        }
+        const srvType = srv.type || 'text';
+        if (srvType !== optType) return false;
+        if (optType === 'text') {
+          return String(srv.content || '').trim() === optText;
+        }
+        const optCaption = String(opt.media?.caption || '').trim();
+        const srvCaption = String(srv.media?.caption || '').trim();
+        return optCaption === srvCaption;
+      });
+      if (matchIdx > -1) {
+        usedServerIdx.add(matchIdx);
+        matchedTempIds.set(matchIdx, opt.clientTempId);
+        continue;
+      }
+    }
+    remaining.push(opt);
+  }
+
+  const mergedServer = matchedTempIds.size > 0
+    ? safeServer.map((m, idx) =>
+        matchedTempIds.has(idx) ? { ...m, clientTempId: matchedTempIds.get(idx) } : m
+      )
+    : safeServer;
+
+  return remaining.length > 0 ? [...mergedServer, ...remaining] : mergedServer;
+}
+
+function MessageBubble({ msg, conversationId, platform, isDark, onReply, onRetry, quotedMsg, onOpenLightbox }) {
   const isBot = msg.role === 'assistant';
   const isSystem = msg.role === 'system';
 
@@ -56,9 +112,9 @@ function MessageBubble({ msg, conversationId, platform, isDark, onReply, quotedM
 
   return (
     <motion.div
-      initial={{ opacity: 0, y: 8, scale: 0.98 }}
+      initial={{ opacity: 0, y: 6, scale: 0.99 }}
       animate={{ opacity: 1, y: 0, scale: 1 }}
-      transition={{ duration: 0.2, ease: 'easeOut' }}
+      transition={{ duration: 0.12, ease: 'easeOut' }}
       className={`flex ${isBot ? 'justify-end' : 'justify-start'} mb-2 group`}
     >
       {!isBot && onReply && (
@@ -146,15 +202,30 @@ function MessageBubble({ msg, conversationId, platform, isDark, onReply, quotedM
           <span>{new Date(msg.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
           {msg.tokens && <span> · {msg.tokens} tokens</span>}
           {isBot && (
-            <span className="ml-0.5 flex items-center">
-              {msg.status === 'read' ? (
+            <span className="ml-0.5 flex items-center gap-1">
+              {msg.status === 'sending' ? (
+                <Clock size={11} className="opacity-85 animate-pulse" title="Sending..." />
+              ) : msg.status === 'read' ? (
                 <div className="bg-white rounded-full p-[1px] inline-flex items-center justify-center">
                   <CheckCheck size={11} className="text-blue-500" />
                 </div>
               ) : msg.status === 'delivered' ? (
                 <CheckCheck size={14} />
               ) : msg.status === 'failed' ? (
-                <X size={14} className="text-red-300" />
+                <>
+                  <AlertCircle size={12} className="text-red-200" title={msg.errorText || 'Failed to send'} />
+                  {msg._optimistic && onRetry && (
+                    <button
+                      type="button"
+                      onClick={() => onRetry(msg)}
+                      className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-red-500/80 hover:bg-red-500 text-white text-[10px] font-semibold transition-colors"
+                      title={msg.errorText || 'Retry sending'}
+                    >
+                      <RotateCcw size={9} />
+                      <span>Retry</span>
+                    </button>
+                  )}
+                </>
               ) : (
                 <Check size={14} />
               )}
@@ -272,7 +343,6 @@ export default function ConversationsPage() {
   const [showDetail, setShowDetail] = useState(false);
   const [replyMessage, setReplyMessage] = useState('');
   const [replyingToMessage, setReplyingToMessage] = useState(null);
-  const [sendingReply, setSendingReply] = useState(false);
   const [visibleMessagesCount, setVisibleMessagesCount] = useState(12);
   const [showScrollButton, setShowScrollButton] = useState(false);
   const [isFullScreen, setIsFullScreen] = useState(false);
@@ -306,8 +376,17 @@ export default function ConversationsPage() {
   const messagesContainerRef = useRef(null);
   const messagesEndRef = useRef(null);
   const mediaInputRef = useRef(null);
+  const optimisticUrlsRef = useRef(new Set());
   // Track if we already auto-opened from URL param
   const autoOpenedRef = useRef(false);
+
+  useEffect(() => {
+    const urls = optimisticUrlsRef.current;
+    return () => {
+      urls.forEach((url) => URL.revokeObjectURL(url));
+      urls.clear();
+    };
+  }, []);
 
   useEffect(() => {
     const sync = () => setIsDark((localStorage.getItem('app-theme') || 'dark') === 'dark');
@@ -381,7 +460,7 @@ export default function ConversationsPage() {
                 if (prev && prev._id === updatedConv._id) {
                   return {
                     ...updatedConv,
-                    messages: updatedConv.messages || prev.messages
+                    messages: mergeServerMessagesWithPending(updatedConv.messages || prev.messages, prev.messages),
                   };
                 }
                 return prev;
@@ -445,9 +524,12 @@ export default function ConversationsPage() {
       // 1. Update selected conversation if currently viewing
       setSelected((prevSelected) => {
         if (prevSelected && String(prevSelected._id) === incomingId) {
+          const nextMessages = Array.isArray(data.messages)
+            ? mergeServerMessagesWithPending(data.messages, prevSelected.messages)
+            : prevSelected.messages;
           return {
             ...prevSelected,
-            messages: Array.isArray(data.messages) ? data.messages : prevSelected.messages,
+            messages: nextMessages,
             customerPhone: data.customerPhone || prevSelected.customerPhone,
             customerName: data.customerName || prevSelected.customerName,
             lastMessageAt:
@@ -547,7 +629,10 @@ export default function ConversationsPage() {
             if (updatedConv) {
               setSelected((prev) =>
                 prev && String(prev._id) === String(updatedConv._id)
-                  ? { ...updatedConv, messages: updatedConv.messages || prev.messages }
+                  ? {
+                      ...updatedConv,
+                      messages: mergeServerMessagesWithPending(updatedConv.messages || prev.messages, prev.messages),
+                    }
                   : prev
               );
             }
@@ -624,9 +709,9 @@ export default function ConversationsPage() {
   };
 
 
-  const clearPendingMedia = useCallback(() => {
+  const clearPendingMedia = useCallback(({ keepUrl = false } = {}) => {
     setPendingMedia((prev) => {
-      if (prev?.previewUrl) URL.revokeObjectURL(prev.previewUrl);
+      if (prev?.previewUrl && !keepUrl) URL.revokeObjectURL(prev.previewUrl);
       return null;
     });
     setSendAsGif(false);
@@ -637,7 +722,7 @@ export default function ConversationsPage() {
 
   useEffect(() => {
     return () => {
-      if (pendingMedia?.previewUrl) {
+      if (pendingMedia?.previewUrl && !optimisticUrlsRef.current.has(pendingMedia.previewUrl)) {
         URL.revokeObjectURL(pendingMedia.previewUrl);
       }
     };
@@ -663,44 +748,227 @@ export default function ConversationsPage() {
     setSendAsGif((file.type || '').toLowerCase() === 'image/gif');
   };
 
-  const handleReply = async (e) => {
-    e.preventDefault();
-    if (!selected) return;
-    if (!replyMessage.trim() && !pendingMedia) return;
+  const bumpConversationPreview = useCallback((conversationId, optimisticMsg) => {
+    setConversations((prev) => {
+      const idx = prev.findIndex((c) => String(c._id) === String(conversationId));
+      if (idx === -1) return prev;
+      const next = [...prev];
+      const existing = next[idx];
+      const updated = {
+        ...existing,
+        messages: [...(Array.isArray(existing.messages) ? existing.messages : []), optimisticMsg],
+        totalMessages: (existing.totalMessages || 0) + 1,
+        lastMessageAt: optimisticMsg.timestamp,
+      };
+      next.splice(idx, 1);
+      return [updated, ...next];
+    });
+  }, []);
 
-    setSendingReply(true);
+  const executeOptimisticSend = useCallback(async ({
+    convId,
+    tempId,
+    text,
+    replyToId,
+    mediaAttachment,
+    isGifFlag,
+    localPreviewUrl,
+  }) => {
     try {
-      if (pendingMedia?.file) {
+      if (mediaAttachment) {
         const formData = new FormData();
-        formData.append('file', pendingMedia.file);
-        if (replyMessage.trim()) {
-          formData.append('caption', replyMessage.trim());
+        formData.append('file', mediaAttachment);
+        if (text) {
+          formData.append('caption', text);
         }
-        if (replyingToMessage?.waMessageId) {
-          formData.append('replyToMessageId', replyingToMessage.waMessageId);
+        if (replyToId) {
+          formData.append('replyToMessageId', replyToId);
         }
-        if (sendAsGif) {
+        if (isGifFlag) {
           formData.append('isGif', 'true');
         }
-        const res = await conversationAPI.replyWithMedia(selected._id, formData);
+        const res = await conversationAPI.replyWithMedia(convId, formData);
         const updatedMessages = res?.data?.data?.messages;
-        if (Array.isArray(updatedMessages)) {
-          setSelected((prev) => (prev && prev._id === selected._id ? { ...prev, messages: updatedMessages } : prev));
+        setSelected((prev) => {
+          if (!prev || String(prev._id) !== String(convId)) return prev;
+          if (Array.isArray(updatedMessages)) {
+            return {
+              ...prev,
+              messages: mergeServerMessagesWithPending(updatedMessages, prev.messages),
+            };
+          }
+          return {
+            ...prev,
+            messages: (prev.messages || []).map((m) =>
+              m.clientTempId === tempId ? { ...m, status: 'sent', _optimistic: false } : m
+            ),
+          };
+        });
+        if (localPreviewUrl && Array.isArray(updatedMessages)) {
+          optimisticUrlsRef.current.delete(localPreviewUrl);
+          setTimeout(() => URL.revokeObjectURL(localPreviewUrl), 1500);
         }
-        clearPendingMedia();
-        setReplyMessage('');
-        setReplyingToMessage(null);
       } else {
-        await conversationAPI.reply(selected._id, replyMessage.trim(), replyingToMessage?.waMessageId);
-        setReplyMessage('');
-        setReplyingToMessage(null);
+        const res = await conversationAPI.reply(convId, text, replyToId);
+        const serverMessages = res?.data?.data?.conversation?.messages;
+        setSelected((prev) => {
+          if (!prev || String(prev._id) !== String(convId)) return prev;
+          if (Array.isArray(serverMessages) && serverMessages.length > 0) {
+            return {
+              ...prev,
+              messages: mergeServerMessagesWithPending(serverMessages, prev.messages),
+            };
+          }
+          return {
+            ...prev,
+            messages: (prev.messages || []).map((m) =>
+              m.clientTempId === tempId ? { ...m, status: 'sent', _optimistic: false } : m
+            ),
+          };
+        });
       }
     } catch (err) {
-      toast.error(err.response?.data?.message || err.message || 'Failed to send reply');
-    } finally {
-      setSendingReply(false);
+      const errorText = err.response?.data?.message || err.message || 'Failed to send reply';
+      setSelected((prev) => {
+        if (!prev || String(prev._id) !== String(convId)) return prev;
+        return {
+          ...prev,
+          messages: (prev.messages || []).map((m) =>
+            m.clientTempId === tempId
+              ? { ...m, status: 'failed', errorText }
+              : m
+          ),
+        };
+      });
+      toast.error(errorText);
     }
+  }, []);
+
+  const handleReply = (e) => {
+    e.preventDefault();
+    if (!selected) return;
+    const text = replyMessage.trim();
+    const mediaSnapshot = pendingMedia ? { ...pendingMedia, isGif: sendAsGif } : null;
+    if (!text && !mediaSnapshot) return;
+
+    const convId = selected._id;
+    const replyToId = replyingToMessage?.waMessageId || null;
+    const tempId = `temp-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    const nowIso = new Date().toISOString();
+
+    let optimisticMsg;
+    if (mediaSnapshot?.file) {
+      const mime = mediaSnapshot.mimeType || '';
+      const optType =
+        mime === 'image/webp'
+          ? 'sticker'
+          : mime.startsWith('image/')
+            ? 'image'
+            : mime.startsWith('video/')
+              ? 'video'
+              : mime.startsWith('audio/')
+                ? 'audio'
+                : 'document';
+      if (mediaSnapshot.previewUrl) {
+        optimisticUrlsRef.current.add(mediaSnapshot.previewUrl);
+      }
+      optimisticMsg = {
+        _id: tempId,
+        clientTempId: tempId,
+        _optimistic: true,
+        _clientCreatedAt: Date.now(),
+        _retryPayload: {
+          convId,
+          text,
+          replyToId,
+          mediaAttachment: mediaSnapshot.file,
+          isGifFlag: Boolean(mediaSnapshot.isGif),
+          localPreviewUrl: mediaSnapshot.previewUrl,
+        },
+        role: 'assistant',
+        type: optType,
+        content: text || (optType === 'sticker' ? '[Sticker sent]' : ''),
+        media: {
+          type: optType,
+          url: mediaSnapshot.previewUrl,
+          mimeType: mime,
+          filename: mediaSnapshot.file.name,
+          caption: text || null,
+          isVoice: optType === 'audio',
+          isGif: Boolean(mediaSnapshot.isGif || mime === 'image/gif'),
+        },
+        replyToMessageId: replyToId,
+        status: 'sending',
+        timestamp: nowIso,
+      };
+      clearPendingMedia({ keepUrl: true });
+    } else {
+      optimisticMsg = {
+        _id: tempId,
+        clientTempId: tempId,
+        _optimistic: true,
+        _clientCreatedAt: Date.now(),
+        _retryPayload: { convId, text, replyToId },
+        role: 'assistant',
+        type: 'text',
+        content: text,
+        replyToMessageId: replyToId,
+        status: 'sending',
+        timestamp: nowIso,
+      };
+    }
+
+    // WhatsApp-style instant clear + instant render in chat & list
+    setReplyMessage('');
+    setReplyingToMessage(null);
+    setSelected((prev) => {
+      if (!prev || String(prev._id) !== String(convId)) return prev;
+      return {
+        ...prev,
+        messages: [...(Array.isArray(prev.messages) ? prev.messages : []), optimisticMsg],
+        totalMessages: (prev.totalMessages || 0) + 1,
+        lastMessageAt: nowIso,
+      };
+    });
+    bumpConversationPreview(convId, optimisticMsg);
+    requestAnimationFrame(() => scrollToBottom());
+
+    executeOptimisticSend({
+      convId,
+      tempId,
+      text,
+      replyToId,
+      mediaAttachment: mediaSnapshot?.file || null,
+      isGifFlag: Boolean(mediaSnapshot?.isGif),
+      localPreviewUrl: mediaSnapshot?.previewUrl || null,
+    });
   };
+
+  const handleRetryMessage = useCallback((failedMsg) => {
+    const payload = failedMsg?._retryPayload;
+    if (!payload || !failedMsg.clientTempId) return;
+    const tempId = failedMsg.clientTempId;
+    setSelected((prev) => {
+      if (!prev || String(prev._id) !== String(payload.convId)) return prev;
+      return {
+        ...prev,
+        messages: (prev.messages || []).map((m) =>
+          m.clientTempId === tempId
+            ? { ...m, status: 'sending', errorText: null, _clientCreatedAt: Date.now() }
+            : m
+        ),
+      };
+    });
+    executeOptimisticSend({
+      convId: payload.convId,
+      tempId,
+      text: payload.text,
+      replyToId: payload.replyToId,
+      mediaAttachment: payload.mediaAttachment || null,
+      isGifFlag: Boolean(payload.isGifFlag),
+      localPreviewUrl: payload.localPreviewUrl || null,
+    });
+  }, [executeOptimisticSend]);
 
   const handleOpenTemplateModal = async () => {
     if (!selected) return;
@@ -1162,13 +1430,14 @@ export default function ConversationsPage() {
                         : null;
                       return (
                         <MessageBubble 
-                          key={msg._id || msg.waMessageId || i}
+                          key={msg.clientTempId || msg._id || msg.waMessageId || i}
                           msg={msg} 
                           conversationId={selected._id}
                           quotedMsg={quotedMsg}
                           platform={selected.platform || 'whatsapp'} 
                           isDark={isDark} 
                           onReply={setReplyingToMessage}
+                          onRetry={handleRetryMessage}
                           onOpenLightbox={setLightboxMedia}
                         />
                       );
@@ -1303,7 +1572,6 @@ export default function ConversationsPage() {
                         <button
                           type="button"
                           onClick={() => mediaInputRef.current?.click()}
-                          disabled={sendingReply}
                           className={`p-2.5 rounded-xl border transition-all shrink-0 ${
                             isDark
                               ? 'bg-white/10 border-white/10 text-slate-300 hover:bg-white/15 hover:text-white'
@@ -1321,11 +1589,10 @@ export default function ConversationsPage() {
                       onChange={(e) => setReplyMessage(e.target.value)}
                       placeholder={pendingMedia ? 'Add an optional caption...' : 'Type a message to reply directly...'}
                       className={`flex-1 px-4 py-2.5 rounded-xl text-sm focus:outline-none focus:ring-2 transition-all ${isDark ? 'bg-white/10 text-slate-100 border border-white/10 placeholder:text-slate-400' : `${theme.inputBg} border border-gray-200 text-gray-900`} ${theme.ringPrimary}`}
-                      disabled={sendingReply}
                     />
                     <button
                       type="submit"
-                      disabled={sendingReply || (!replyMessage.trim() && !pendingMedia)}
+                      disabled={!replyMessage.trim() && !pendingMedia}
                       className={`px-4 py-2.5 rounded-xl transition-all disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2 font-medium shadow-sm ${theme.btnPrimary}`}
                     >
                       <Send size={16} />

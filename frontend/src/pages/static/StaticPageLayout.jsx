@@ -21,7 +21,7 @@ const StaticNavbar = ({ theme, toggleTheme }) => {
   const brandName = branding?.branding_site_name || "Graxion Flow";
   const logoUrl =
     branding?.branding_logo_url ||
-    "https://res.cloudinary.com/dh6uiegxw/image/upload/v1784957805/social_hub/qth6s6bzkoawy0q1qprl.png";
+    "https://res.cloudinary.com/dh6uiegxw/image/upload/f_auto,q_auto,w_280/v1784957805/social_hub/qth6s6bzkoawy0q1qprl.png";
 
   useEffect(() => {
     const handleScroll = () => setScrolled(window.scrollY > 20);
@@ -279,7 +279,7 @@ const StaticFooter = () => {
   const brandName = branding?.branding_site_name || "Graxion Flow";
   const logoUrl =
     branding?.branding_logo_url ||
-    "https://res.cloudinary.com/dh6uiegxw/image/upload/v1784957805/social_hub/qth6s6bzkoawy0q1qprl.png";
+    "https://res.cloudinary.com/dh6uiegxw/image/upload/f_auto,q_auto,w_280/v1784957805/social_hub/qth6s6bzkoawy0q1qprl.png";
   const footerText =
     branding?.branding_footer_text ||
     `© ${new Date().getFullYear()} ${brandName}. All rights reserved.`;

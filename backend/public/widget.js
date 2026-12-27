@@ -443,7 +443,7 @@
         });
     }
 
-    function sendMessage(rawText) {
+    function sendMessage(rawText, existingBubble) {
       var text = String(rawText || '').trim();
       if (!text || isSending) return;
       isSending = true;
@@ -451,8 +451,23 @@
       input.value = '';
       promptsBar.style.display = 'none';
 
-      appendMessage('user', text);
+      var userBubble = existingBubble || appendMessage('user', text);
+      userBubble.style.opacity = '0.78';
+      userBubble.title = 'Sending...';
+      userBubble.style.cursor = 'default';
       var typingEl = appendMessage('assistant', 'Typing...', 'typing');
+
+      function markFailed(msg) {
+        userBubble.style.opacity = '0.85';
+        userBubble.style.cursor = 'pointer';
+        userBubble.style.outline = '1px solid rgba(239,68,68,0.65)';
+        userBubble.title = (msg || 'Failed to send') + ' — click to retry';
+        userBubble.onclick = function () {
+          userBubble.onclick = null;
+          userBubble.style.outline = '';
+          sendMessage(text, userBubble);
+        };
+      }
 
       fetch(apiBase + '/api/widget/message/' + encodeURIComponent(publicKey), {
         method: 'POST',
@@ -464,9 +479,13 @@
         .then(function (res) {
           if (typingEl.parentNode) typingEl.parentNode.removeChild(typingEl);
           if (!res.ok) {
+            markFailed(res.data && res.data.message);
             appendMessage('assistant', (res.data && res.data.message) || 'Could not send message right now.');
             return;
           }
+          userBubble.style.opacity = '1';
+          userBubble.title = '';
+          userBubble.onclick = null;
           if (res.data && res.data.data && res.data.data.reply) {
             appendMessage('assistant', res.data.data.reply);
           } else if (res.data && res.data.data && res.data.data.handoff) {
@@ -475,7 +494,8 @@
         })
         .catch(function () {
           if (typingEl.parentNode) typingEl.parentNode.removeChild(typingEl);
-          appendMessage('assistant', 'Connection issue. Please try again in a moment.');
+          markFailed('Connection issue');
+          appendMessage('assistant', 'Connection issue. Tap your message to retry.');
         })
         .finally(function () {
           isSending = false;

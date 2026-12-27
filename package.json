@@ -4,10 +4,10 @@
   "private": true,
   "description": "Graxion Flow - AI-Powered Social Media Automation Platform",
   "scripts": {
-    "dev": "cd frontend && ([ -d node_modules ] || npm install --legacy-peer-deps) && BROWSER=none HOST=0.0.0.0 PORT=3000 DANGEROUSLY_DISABLE_HOST_CHECK=true DISABLE_ESLINT_PLUGIN=true ESLINT_NO_DEV_ERRORS=true CI=true npm start",
-    "start": "cd frontend && ([ -d node_modules ] || npm install --legacy-peer-deps) && BROWSER=none HOST=0.0.0.0 PORT=3000 DANGEROUSLY_DISABLE_HOST_CHECK=true DISABLE_ESLINT_PLUGIN=true ESLINT_NO_DEV_ERRORS=true CI=true npm start",
+    "dev": "cd frontend && ([ -x node_modules/.bin/vite ] || npm install --legacy-peer-deps) && exec ./node_modules/.bin/vite",
+    "start": "cd frontend && ([ -x node_modules/.bin/vite ] || npm install --legacy-peer-deps) && exec ./node_modules/.bin/vite",
     "postinstall": "cd frontend && npm install --legacy-peer-deps",
-    "build": "node -e 'console.log(\"Graxion Flow Build verified successfully\")'",
+    "build": "cd frontend && ([ -x node_modules/.bin/vite ] || npm install --legacy-peer-deps) && ./node_modules/.bin/vite build",
     "lint": "node --check backend/src/controllers/webhookController.js && node --check backend/src/services/whatsappService.js && node --check backend/src/queues/webhookQueue.js && node --check backend/src/utils/logger.js && node --check backend/src/controllers/adminController.js && node --check backend/src/services/aiUsageGuard.js && node --check backend/src/services/aiService.js"
   }
 }

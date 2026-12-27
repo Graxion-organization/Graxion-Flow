@@ -840,7 +840,7 @@ export default function DashboardLayout() {
           <div className={`p-5 border-b transition-colors ${isDark ? "border-white/5" : "border-slate-100"}`}>
             <div className="flex items-center justify-between w-full">
               <div className={`flex items-center min-w-0 ${isSidebarCollapsed ? 'justify-center w-full' : 'gap-3'}`}>
-                <img decoding="async" src="https://res.cloudinary.com/dh6uiegxw/image/upload/v1784957805/social_hub/qth6s6bzkoawy0q1qprl.png" alt="Graxion Flow Logo" className={`h-9 object-contain rounded-lg transition-all ${isSidebarCollapsed ? 'w-8' : 'w-auto max-w-[140px]'}`} />
+                <img decoding="async" src="https://res.cloudinary.com/dh6uiegxw/image/upload/f_auto,q_auto,w_280/v1784957805/social_hub/qth6s6bzkoawy0q1qprl.png" alt="Graxion Flow Logo" className={`h-9 object-contain rounded-lg transition-all ${isSidebarCollapsed ? 'w-8' : 'w-auto max-w-[140px]'}`} />
                 {!isSidebarCollapsed && (
                   <div className="min-w-0">
                     <p className="text-[11px] uppercase tracking-[0.12em] text-slate-400 font-semibold">Workspace</p>
@@ -1108,7 +1108,7 @@ export default function DashboardLayout() {
                 aria-expanded={userMenuOpen}
               >
                 {user?.avatar ? (
-                  <img src={user.avatar} alt={user.name} className="w-7 h-7 rounded-lg object-cover" />
+                  <img loading="lazy" decoding="async" src={user.avatar} alt={user.name} className="w-7 h-7 rounded-lg object-cover" />
                 ) : (
                   <div className="w-7 h-7 rounded-lg bg-gradient-to-br from-[#FF6A00] to-[#FF4500] text-white flex items-center justify-center text-xs font-bold">
                     {user?.name?.[0]?.toUpperCase() || 'U'}
@@ -1287,7 +1287,7 @@ export default function DashboardLayout() {
                   className={`flex items-center gap-2.5 pl-2 pr-3 py-1.5 rounded-xl transition-all border ${isDark ? "bg-white/5 border-white/5 hover:bg-white/10" : "bg-white border-slate-200 hover:bg-slate-50 shadow-sm"}`}
                 >
                   {user?.avatar ? (
-                    <img src={user.avatar} alt={user.name} className="w-8 h-8 rounded-lg object-cover shadow-md" />
+                    <img loading="lazy" decoding="async" src={user.avatar} alt={user.name} className="w-8 h-8 rounded-lg object-cover shadow-md" />
                   ) : (
                     <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-[#FF6A00] to-[#FF4500] text-white flex items-center justify-center text-sm font-bold shadow-md">
                       {user?.name?.[0]?.toUpperCase()}
