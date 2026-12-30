@@ -74,6 +74,8 @@ api.interceptors.response.use(
     const isTransient = isTransientServerError(error);
     if (isTransient) {
       markServerDown();
+    } else if (typeof error.response?.status === 'number' && error.response.status < 500) {
+      markServerUp();
     }
     const message = error.response?.data?.message || 'Something went wrong.';
 

@@ -1,5 +1,5 @@
 import { io } from 'socket.io-client';
-import { markServerDown, markServerUp, getServerStatus } from './serverRecovery';
+import { markServerUp, getServerStatus } from './serverRecovery';
 
 const getSocketUrl = () => {
   const envUrl = (typeof process !== 'undefined' && process.env?.REACT_APP_API_URL) ||
@@ -54,40 +54,25 @@ export const getSocket = () => {
     transports: ['polling', 'websocket'],
   });
 
-  let hadDisconnectOrError = false;
-
   socket.on('connect', () => {
     const orgId = typeof window !== 'undefined' ? localStorage.getItem('organizationId') : null;
     if (orgId) {
       socket.emit('join_org', orgId);
     }
-    if (hadDisconnectOrError || getServerStatus() === 'waking') {
-      hadDisconnectOrError = false;
-      markServerUp({ forceEmit: true });
+    if (getServerStatus() === 'waking') {
+      markServerUp();
     }
   });
 
-  socket.on('disconnect', (reason) => {
-    if (reason !== 'io client disconnect') {
-      hadDisconnectOrError = true;
-    }
+  socket.on('disconnect', () => {
+    // Reconnection is handled automatically by Socket.IO
   });
 
-  socket.on('connect_error', (err) => {
+  socket.on('connect_error', () => {
     // Update auth token on next reconnection attempt
     const latestToken = getCurrentToken();
     if (latestToken) {
       socket.auth = { token: latestToken };
-    }
-    const msg = String(err?.message || '').toLowerCase();
-    const isAuthError =
-      msg.includes('auth') ||
-      msg.includes('token') ||
-      msg.includes('jwt') ||
-      msg.includes('unauthorized');
-    if (!isAuthError) {
-      hadDisconnectOrError = true;
-      markServerDown();
     }
   });
 

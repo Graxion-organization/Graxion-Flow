@@ -1,11 +1,13 @@
-const RETRY_DELAYS_MS = [2500, 4000, 6000, 8000, 10000];
+const RETRY_DELAYS_MS = [3000, 5000, 8000, 12000, 15000];
 const PROBE_TIMEOUT_MS = 8000;
-const RECONNECT_EMIT_COOLDOWN_MS = 2000;
+const RECONNECT_EMIT_COOLDOWN_MS = 10000;
+const RECENT_SUCCESS_GUARD_MS = 6000;
 
 let serverStatus = 'online'; // 'online' | 'waking'
 let retryAttempt = 0;
 let retryTimer = null;
 let probeInFlight = null;
+let lastServerSuccessAt = 0;
 let lastReconnectEmitAt = 0;
 let windowListenersAttached = false;
 
@@ -125,6 +127,11 @@ const ensureWindowListeners = () => {
 
 export const markServerDown = () => {
   if (typeof window === 'undefined') return;
+  // If any HTTP request reached the server recently, the server is awake (avoid false wake-up loops)
+  if (lastServerSuccessAt > 0 && Date.now() - lastServerSuccessAt < RECENT_SUCCESS_GUARD_MS) {
+    return;
+  }
+
   ensureWindowListeners();
 
   if (serverStatus !== 'waking') {
@@ -138,26 +145,24 @@ export const markServerDown = () => {
   }
 };
 
-export const markServerUp = ({ forceEmit = false } = {}) => {
+export const markServerUp = () => {
   if (typeof window === 'undefined') return;
+  const now = Date.now();
+  lastServerSuccessAt = now;
+
   const wasWaking = serverStatus === 'waking';
   clearRetryTimer();
   retryAttempt = 0;
 
-  if (!wasWaking && !forceEmit) return;
+  if (!wasWaking) return;
 
   serverStatus = 'online';
-  const now = Date.now();
-  if (now - lastReconnectEmitAt < RECONNECT_EMIT_COOLDOWN_MS) {
-    if (wasWaking) {
-      emitEvent('graxion-server-status', { status: 'online', recovered: true });
-    }
-    return;
-  }
-
-  lastReconnectEmitAt = now;
   emitEvent('graxion-server-status', { status: 'online', recovered: true });
-  emitEvent('graxion-server-reconnected', { timestamp: now });
+
+  if (now - lastReconnectEmitAt >= RECONNECT_EMIT_COOLDOWN_MS) {
+    lastReconnectEmitAt = now;
+    emitEvent('graxion-server-reconnected', { timestamp: now });
+  }
 };
 
 export const onServerReconnected = (handler) => {
