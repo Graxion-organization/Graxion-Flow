@@ -408,6 +408,24 @@ export default function DashboardLayout() {
     fetchUser().catch(() => {});
   }, [fetchUser, currentOrganization?._id]);
 
+  const toggleLanguage = () => {
+    const newLang = i18n.language === 'en' ? 'hi' : 'en';
+    i18n.changeLanguage(newLang);
+    localStorage.setItem('language', newLang);
+  };
+
+  useEffect(() => {
+    if (location.pathname.includes("/social-hub")) {
+      socialHubAPI.getAccounts().then((res) => {
+        const data = Array.isArray(res.data?.data) ? res.data.data : [];
+        const filteredData = data.filter(acc => acc.platform !== 'whatsapp' && acc.platform !== 'telegram');
+        setSocialConnectedCount(filteredData.length);
+      }).catch(() => {});
+    }
+  }, [location.pathname]);
+
+  const { notifications, unreadCount, setFromAPI, addNotification, markRead, markAllRead } = useNotificationStore();
+
   // Automatically resync all server-driven layout sections & active page after backend wakes from sleep
   useEffect(() => {
     return onServerReconnected(() => {
@@ -447,24 +465,6 @@ export default function DashboardLayout() {
       }
     });
   }, [fetchBranding, fetchUser, setFromAPI]);
-
-  const toggleLanguage = () => {
-    const newLang = i18n.language === 'en' ? 'hi' : 'en';
-    i18n.changeLanguage(newLang);
-    localStorage.setItem('language', newLang);
-  };
-
-  useEffect(() => {
-    if (location.pathname.includes("/social-hub")) {
-      socialHubAPI.getAccounts().then((res) => {
-        const data = Array.isArray(res.data?.data) ? res.data.data : [];
-        const filteredData = data.filter(acc => acc.platform !== 'whatsapp' && acc.platform !== 'telegram');
-        setSocialConnectedCount(filteredData.length);
-      }).catch(() => {});
-    }
-  }, [location.pathname]);
-
-  const { notifications, unreadCount, setFromAPI, addNotification, markRead, markAllRead } = useNotificationStore();
 
   useEffect(() => {
     const hasToken = Boolean(localStorage.getItem("authToken"));

@@ -1,5 +1,5 @@
 /* Graxion Flow Service Worker — App Shell Caching & Offline Resilience */
-const CACHE_NAME = 'graxion-flow-shell-v3';
+const CACHE_NAME = 'graxion-flow-shell-v4';
 const STATIC_ASSETS = [
   '/',
   '/index.html',
@@ -38,6 +38,10 @@ self.addEventListener('fetch', (event) => {
     url.origin !== self.location.origin ||
     url.pathname.startsWith('/api/') ||
     url.pathname.startsWith('/socket.io/') ||
+    url.pathname.startsWith('/@vite/') ||
+    url.pathname.startsWith('/@react-refresh') ||
+    url.pathname.startsWith('/src/') ||
+    url.pathname.startsWith('/node_modules/') ||
     url.pathname.includes('hot-update') ||
     url.pathname === '/static/js/bundle.js'
   ) {

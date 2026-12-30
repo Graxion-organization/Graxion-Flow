@@ -1,5 +1,16 @@
 import React from "react";
 
+const isChunkLoadError = (error) => {
+  const msg = String(error?.message || '');
+  return (
+    error?.name === 'ChunkLoadError' ||
+    msg.includes('Loading chunk') ||
+    msg.includes('Failed to fetch dynamically imported module') ||
+    msg.includes('Importing a module script failed') ||
+    (msg.includes('Unexpected token') && msg.includes('<'))
+  );
+};
+
 class ErrorBoundary extends React.Component {
   constructor(props) {
     super(props);
@@ -13,12 +24,7 @@ class ErrorBoundary extends React.Component {
   componentDidCatch(error, errorInfo) {
     console.error("ErrorBoundary caught an error:", error, errorInfo);
     // If it's a chunk load error or syntax error from stale assets, attempt auto-refresh once
-    const isChunkError = 
-      error?.name === 'ChunkLoadError' ||
-      error?.message?.includes('Loading chunk') ||
-      (error?.message?.includes('Unexpected token') && error?.message?.includes('<'));
-
-    if (isChunkError && !sessionStorage.getItem('chunk_error_reloaded')) {
+    if (isChunkLoadError(error) && !sessionStorage.getItem('chunk_error_reloaded')) {
       sessionStorage.setItem('chunk_error_reloaded', 'true');
       window.location.reload();
     }
@@ -31,6 +37,7 @@ class ErrorBoundary extends React.Component {
 
   render() {
     if (this.state.hasError) {
+      const isChunk = isChunkLoadError(this.state.error);
       return (
         <div className="min-h-screen flex items-center justify-center bg-[#060912] text-slate-100 font-sans p-6 text-center">
           <div className="max-w-md w-full p-8 rounded-2xl bg-white/5 border border-white/10 shadow-2xl backdrop-blur-xl">
@@ -38,10 +45,12 @@ class ErrorBoundary extends React.Component {
               !
             </div>
             <h1 className="text-xl font-bold mb-2 text-white">
-              Application Update Available
+              {isChunk ? 'Application Update Available' : 'Something went wrong'}
             </h1>
             <p className="text-sm text-slate-400 mb-6 leading-relaxed">
-              A newer version of Graxion Flow or updated assets were detected. Please reload to continue smoothly.
+              {isChunk
+                ? 'A newer version of Graxion Flow or updated assets were detected. Please reload to continue smoothly.'
+                : (this.state.error?.message || 'An unexpected error occurred while rendering this view. Please reload to continue.')}
             </p>
             <div className="flex gap-3 justify-center">
               <button
