@@ -55,6 +55,7 @@ const baseOptions = {
   maxRetriesPerRequest: null,
   enableReadyCheck: false,
   connectTimeout: 10000,
+  keepAlive: 30000,
   retryStrategy(times) {
     if (times > 50) {
       logger.warn('Redis reconnection retries exhausted. Pausing retry.');
@@ -109,6 +110,11 @@ try {
       async set() { return 'OK'; }
       async setex() { return 'OK'; }
       async del() { return 1; }
+      async smembers() { return []; }
+      async sadd() { return 0; }
+      async expire() { return 1; }
+      async incr() { return 0; }
+      async keys() { return []; }
       async ping() { return 'PONG'; }
       async eval() { return 1; }
       quit() { return Promise.resolve(); }
@@ -129,12 +135,17 @@ try {
     async get() { return null; }
     async set() { return 'OK'; }
     async setex() { return 'OK'; }
-    async del() { return 1; }
-    async ping() { return 'PONG'; }
-    async eval() { return 1; }
-    quit() { return Promise.resolve(); }
-    disconnect() {}
-  }
+      async del() { return 1; }
+      async smembers() { return []; }
+      async sadd() { return 0; }
+      async expire() { return 1; }
+      async incr() { return 0; }
+      async keys() { return []; }
+      async ping() { return 'PONG'; }
+      async eval() { return 1; }
+      quit() { return Promise.resolve(); }
+      disconnect() {}
+    }
   redis = new RedisStub();
   redisConfig = { ...baseOptions };
 }

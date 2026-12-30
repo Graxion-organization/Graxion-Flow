@@ -2,6 +2,10 @@ import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import { authAPI, adminAPI, featureFlagAPI } from '../services/api';
 
+let fetchUserInFlight = null;
+let fetchBrandingInFlight = null;
+let evaluateFlagsInFlight = null;
+
 export const useAuthStore = create(
   persist(
     (set, get) => ({
@@ -132,14 +136,22 @@ export const useAuthStore = create(
       },
 
       fetchUser: async () => {
-        try {
-          const res = await authAPI.getMe();
-          set({ user: res.data.data.user });
-        } catch (err) {
-          if (err.response?.status === 401 && !localStorage.getItem('authToken')) {
-            get().logout();
+        if (fetchUserInFlight) return fetchUserInFlight;
+        fetchUserInFlight = (async () => {
+          try {
+            const res = await authAPI.getMe();
+            if (res?.data?.data?.user) {
+              set({ user: res.data.data.user });
+            }
+          } catch (err) {
+            if (err.response?.status === 401 && !localStorage.getItem('authToken')) {
+              get().logout();
+            }
+          } finally {
+            fetchUserInFlight = null;
           }
-        }
+        })();
+        return fetchUserInFlight;
       },
     }),
     { name: 'auth-store', partialize: (s) => ({ isAuthenticated: s.isAuthenticated }) }
@@ -266,41 +278,51 @@ export const useBrandingStore = create((set, get) => ({
   isLoading: false,
 
   fetchBranding: async () => {
+    if (fetchBrandingInFlight) return fetchBrandingInFlight;
     set({ isLoading: true });
-    try {
-      const res = await adminAPI.getPublicSettings();
-      const data = res.data.data;
-
-      // Dynamic favicon update
-      if (data.branding_favicon_url) {
-        const link = document.querySelector("link[rel~='icon']");
-        if (link) {
-          link.href = data.branding_favicon_url;
-        } else {
-          const newLink = document.createElement('link');
-          newLink.rel = 'icon';
-          newLink.href = data.branding_favicon_url;
-          document.head.appendChild(newLink);
+    fetchBrandingInFlight = (async () => {
+      try {
+        const res = await adminAPI.getPublicSettings();
+        const data = res?.data?.data;
+        if (!data) {
+          set({ isLoading: false });
+          return;
         }
-      }
 
-      // Dynamic website title base update
-      if (data.branding_site_name) {
-        const currentTitle = document.title;
-        if (!currentTitle.includes(data.branding_site_name)) {
-          if (currentTitle.includes('|')) {
-            const parts = currentTitle.split('|');
-            document.title = `${parts[0].trim()} | ${data.branding_site_name}`;
+        // Dynamic favicon update
+        if (data.branding_favicon_url) {
+          const link = document.querySelector("link[rel~='icon']");
+          if (link) {
+            link.href = data.branding_favicon_url;
           } else {
-            document.title = `${currentTitle} | ${data.branding_site_name}`;
+            const newLink = document.createElement('link');
+            newLink.rel = 'icon';
+            newLink.href = data.branding_favicon_url;
+            document.head.appendChild(newLink);
           }
         }
-      }
 
-      set({ branding: data, isLoading: false });
-    } catch (err) {
-      set({ isLoading: false });
-    }
+        // Dynamic website title base update
+        if (data.branding_site_name) {
+          const currentTitle = document.title;
+          if (!currentTitle.includes(data.branding_site_name)) {
+            if (currentTitle.includes('|')) {
+              const parts = currentTitle.split('|');
+              document.title = `${parts[0].trim()} | ${data.branding_site_name}`;
+            } else {
+              document.title = `${currentTitle} | ${data.branding_site_name}`;
+            }
+          }
+        }
+
+        set({ branding: data, isLoading: false });
+      } catch (err) {
+        set({ isLoading: false });
+      } finally {
+        fetchBrandingInFlight = null;
+      }
+    })();
+    return fetchBrandingInFlight;
   }
 }));
 
@@ -311,13 +333,19 @@ export const useFeatureFlagStore = create((set, get) => ({
   error: null,
 
   evaluateFlags: async () => {
+    if (evaluateFlagsInFlight) return evaluateFlagsInFlight;
     set({ isLoading: true, error: null });
-    try {
-      const res = await featureFlagAPI.evaluate();
-      set({ flags: res.data.data.flags, isLoading: false });
-    } catch (err) {
-      set({ error: err.response?.data?.message || 'Failed to evaluate feature flags', isLoading: false });
-    }
+    evaluateFlagsInFlight = (async () => {
+      try {
+        const res = await featureFlagAPI.evaluate();
+        set({ flags: res?.data?.data?.flags || {}, flagsFetchedAt: Date.now(), isLoading: false });
+      } catch (err) {
+        set({ error: err.response?.data?.message || 'Failed to evaluate feature flags', isLoading: false });
+      } finally {
+        evaluateFlagsInFlight = null;
+      }
+    })();
+    return evaluateFlagsInFlight;
   },
 
   isEnabled: (key) => {

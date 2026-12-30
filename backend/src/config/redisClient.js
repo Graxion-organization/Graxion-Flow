@@ -1,109 +1,35 @@
-const { createClient } = require('redis');
-const logger = require('../utils/logger');
+const { redis, isRedisStub, isRedisReady } = require('./redis');
 
-// Retrieve and sanitize Redis URL (handles accidental quotes or REDIS_URL= prefix pasted in dashboard)
-let rawUrl = (process.env.REDIS_URL || '').trim();
-if (rawUrl) {
-  if (rawUrl.startsWith('REDIS_URL=')) rawUrl = rawUrl.replace(/^REDIS_URL=/, '').trim();
-  rawUrl = rawUrl.replace(/^['"]|['"]$/g, '').trim();
-
-  // If user pasted a redis-cli command, extract just the URL
-  if (rawUrl.includes('-u ')) {
-    const parts = rawUrl.split('-u ');
-    rawUrl = parts[parts.length - 1].trim().split(' ')[0];
-  } else if (rawUrl.includes('rediss://')) {
-    rawUrl = 'rediss://' + rawUrl.split('rediss://')[1].split(' ')[0];
-  } else if (rawUrl.includes('redis://')) {
-    const matches = rawUrl.match(/(rediss?:\/\/[a-zA-Z0-9_\-.:@]+)/g);
-    if (matches && matches.length > 0) {
-      rawUrl = matches[matches.length - 1];
+// Unified adapter: reuses the single shared ioredis connection from ./redis
+// so fraud detection, flow engine, idempotency, and queues never open duplicate Redis sockets.
+const redisClient = {
+  get isReady() {
+    return isRedisReady();
+  },
+  get isOpen() {
+    return !isRedisStub && Boolean(redis && redis.status !== 'end' && redis.status !== 'close');
+  },
+  on: (...args) => redis.on(...args),
+  once: (...args) => redis.once(...args),
+  connect: () => Promise.resolve(),
+  get: (key) => redis.get(key),
+  set: (key, value, options) => {
+    if (options && typeof options === 'object' && options.EX) {
+      return redis.set(key, value, 'EX', options.EX);
     }
-  }
-
-  // Strip trailing punctuation like . , ;
-  rawUrl = rawUrl.replace(/[.,;]+$/, '').trim();
-
-  // If Upstash or TLS, ensure rediss:// protocol
-  if (rawUrl.includes('upstash') && rawUrl.startsWith('redis://')) {
-    rawUrl = rawUrl.replace(/^redis:\/\//, 'rediss://');
-  }
-}
-
-const REDIS_URL = rawUrl || null;
-
-// Validate URL format gracefully
-let isValidUrl = false;
-try {
-  if (REDIS_URL) {
-    new URL(REDIS_URL);
-    isValidUrl = true;
-  }
-} catch (e) {
-  logger.error('Provided REDIS_URL is fundamentally malformed', {
-    service: 'redis',
-    provider: 'redis',
-    errorCode: 'MALFORMED_REDIS_URL',
-  });
-}
-
-const isUpstash = (process.env.REDIS_HOST && process.env.REDIS_HOST.includes('upstash'));
-const useTls = process.env.REDIS_TLS === 'true' || isUpstash;
-
-let clientConfig = {
-  socket: {
-    reconnectStrategy: (retries) => {
-      if (retries > 20) {
-        logger.error('Redis max reconnection attempts reached.');
-        return new Error('Max reconnection attempts reached');
-      }
-      return 5000;
-    }
-  }
+    return redis.set(key, value);
+  },
+  setEx: (key, seconds, value) => redis.set(key, value, 'EX', seconds),
+  del: (key) => redis.del(key),
+  sMembers: (key) => (typeof redis.smembers === 'function' ? redis.smembers(key) : Promise.resolve([])),
+  sAdd: (key, member) => (typeof redis.sadd === 'function' ? redis.sadd(key, member) : Promise.resolve(0)),
+  expire: (key, seconds) => (typeof redis.expire === 'function' ? redis.expire(key, seconds) : Promise.resolve(1)),
+  incr: (key) => (typeof redis.incr === 'function' ? redis.incr(key) : Promise.resolve(0)),
+  keys: (pattern) => (typeof redis.keys === 'function' ? redis.keys(pattern) : Promise.resolve([])),
+  ping: () => redis.ping(),
+  eval: (...args) => redis.eval(...args),
+  quit: () => (typeof redis.quit === 'function' ? redis.quit() : Promise.resolve()),
+  disconnect: () => (typeof redis.disconnect === 'function' ? redis.disconnect() : undefined),
 };
-
-if (isValidUrl) {
-  clientConfig.url = REDIS_URL;
-  if (REDIS_URL.startsWith('rediss://') || REDIS_URL.includes('upstash')) {
-    clientConfig.socket.tls = true;
-    clientConfig.socket.rejectUnauthorized = false;
-  }
-} else if (process.env.REDIS_HOST) {
-  clientConfig.socket.host = process.env.REDIS_HOST;
-  clientConfig.socket.port = parseInt(process.env.REDIS_PORT || 6379);
-  if (process.env.REDIS_PASSWORD) clientConfig.password = process.env.REDIS_PASSWORD;
-  if (useTls) {
-    clientConfig.socket.tls = true;
-    clientConfig.socket.rejectUnauthorized = false;
-  }
-} else {
-  clientConfig.url = 'redis://127.0.0.1:6379';
-}
-
-// Configure Redis Client
-const redisClient = createClient(clientConfig);
-
-// Avoid logging connection errors repeatedly if we don't have a valid remote URL in prod
-redisClient.on('error', (err) => {
-  if (err.code === 'ECONNREFUSED') {
-    logger.error(`Redis connection refused. Ensure Redis is running and REDIS_URL is correctly set.`);
-  } else {
-    logger.error('Redis Client Error:', err);
-  }
-});
-
-redisClient.on('connect', () => logger.info('Redis Client Connected'));
-redisClient.on('ready', () => logger.info('Redis Client Ready to receive commands'));
-
-// Auto-connect
-(async () => {
-  try {
-    if (!isValidUrl && process.env.NODE_ENV === 'production') {
-      logger.warn('WARNING: Valid REDIS_URL is missing in production. Application will start but fraud logic will fail.');
-    }
-    await redisClient.connect();
-  } catch (err) {
-    logger.error('Failed to connect to Redis initially:', err.message);
-  }
-})();
 
 module.exports = redisClient;

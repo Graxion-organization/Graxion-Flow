@@ -1,5 +1,6 @@
 import axios from 'axios';
 import toast from 'react-hot-toast';
+import { isTransientServerError, markServerDown, markServerUp } from '../utils/serverRecovery';
 
 export const api = axios.create({
   baseURL: process.env.REACT_APP_API_URL || '/api',
@@ -64,9 +65,16 @@ api.interceptors.request.use(
 
 // Response interceptor - handle errors + token refresh + CSRF retry
 api.interceptors.response.use(
-  (response) => response,
+  (response) => {
+    markServerUp();
+    return response;
+  },
   async (error) => {
     const originalRequest = error.config;
+    const isTransient = isTransientServerError(error);
+    if (isTransient) {
+      markServerDown();
+    }
     const message = error.response?.data?.message || 'Something went wrong.';
 
     if (message === 'Your token has expired. Please log in again.') {
@@ -139,7 +147,7 @@ api.interceptors.response.use(
           window.location.reload();
         }
       }
-    } else if (error.response?.status !== 401 && !originalRequest?.skipErrorToast) {
+    } else if (!isTransient && error.response?.status !== 401 && !originalRequest?.skipErrorToast) {
       toast.error(message);
     }
 

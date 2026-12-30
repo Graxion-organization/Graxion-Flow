@@ -54,6 +54,7 @@ import RadialNavOrb from "./RadialNavOrb";
 import { useTranslation } from "react-i18next";
 import { motion, AnimatePresence } from "framer-motion";
 import { prefetchRoute } from "../../utils/routePrefetch";
+import { onServerReconnected } from "../../utils/serverRecovery";
 
 // Shared mapping for Admin Panel branding sidebar_settings toggles
 const SIDEBAR_SETTING_KEYS = {
@@ -362,6 +363,7 @@ export default function DashboardLayout() {
   const location = useLocation();
   const { t, i18n } = useTranslation();
   const [hideMobileNav, setHideMobileNav] = useState(false);
+  const [recoveryKey, setRecoveryKey] = useState(0);
 
   // Global Cmd+K / Ctrl+K shortcut for Command Palette
   useEffect(() => {
@@ -405,6 +407,46 @@ export default function DashboardLayout() {
     lastUserFetchRef.current = now;
     fetchUser().catch(() => {});
   }, [fetchUser, currentOrganization?._id]);
+
+  // Automatically resync all server-driven layout sections & active page after backend wakes from sleep
+  useEffect(() => {
+    return onServerReconnected(() => {
+      lastUserFetchRef.current = Date.now();
+      fetchBranding().catch(() => {});
+      fetchUser().catch(() => {});
+
+      const hasToken = Boolean(localStorage.getItem("authToken"));
+      if (hasToken || useAuthStore.getState().isAuthenticated) {
+        authAPI.getOnboardingStatus().then((res) => {
+          if (res.data?.data) setOnboardingStatus(res.data.data);
+        }).catch(() => {});
+
+        notificationAPI.getAll().then((res) => {
+          if (res?.data?.data) setFromAPI(res.data.data);
+        }).catch(() => {});
+
+        const orgState = useOrganizationStore.getState();
+        if (!orgState.currentOrganization || orgState.organizations.length === 0) {
+          organizationAPI.getAll().then((res) => {
+            const orgs = res.data?.data?.organizations || [];
+            if (orgs.length > 0) {
+              orgState.setOrganizations(orgs);
+              if (!orgState.currentOrganization) {
+                orgState.setCurrentOrganization(orgs[0]);
+              }
+            }
+          }).catch(() => {});
+        }
+      }
+
+      const path = window.location.pathname;
+      const selfSyncsInPlace =
+        path.startsWith('/app/conversations') || path === '/app/dashboard' || path === '/app';
+      if (!selfSyncsInPlace) {
+        setRecoveryKey((k) => k + 1);
+      }
+    });
+  }, [fetchBranding, fetchUser, setFromAPI]);
 
   const toggleLanguage = () => {
     const newLang = i18n.language === 'en' ? 'hi' : 'en';
@@ -1347,7 +1389,7 @@ export default function DashboardLayout() {
             ) : (
               <div className={location.pathname.startsWith('/app/automation') ? 'h-full min-h-0' : 'space-y-6 min-h-full'}>
                 <div
-                  key={currentOrganization?._id || 'org'}
+                  key={`${currentOrganization?._id || 'org'}-${recoveryKey}`}
                   className="w-full h-full"
                 >
                   <Suspense

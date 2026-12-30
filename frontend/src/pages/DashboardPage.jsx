@@ -13,6 +13,7 @@ import { useAuthStore } from '../store';
 import toast from 'react-hot-toast';
 import { motion, AnimatePresence } from 'framer-motion';
 import { DashboardSkeleton } from '../components/common/ShimmerSkeleton';
+import { onServerReconnected } from '../utils/serverRecovery';
 
 const COLORS = ['#FF6A00', '#3B82F6', '#10B981', '#8B5CF6', '#F59E0B', '#EC4899'];
 const overviewCache = new Map();
@@ -33,6 +34,12 @@ function DashboardPage() {
   useEffect(() => {
     fetchAgencyData();
   }, [timeframe]);
+
+  useEffect(() => {
+    return onServerReconnected(() => {
+      fetchAgencyData(false);
+    });
+  }, [timeframe, activeOrgId]);
 
   useEffect(() => {
     const sync = () => setIsDark((localStorage.getItem('app-theme') || 'dark') === 'dark');

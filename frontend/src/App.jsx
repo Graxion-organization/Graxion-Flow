@@ -3,6 +3,7 @@ import { BrowserRouter, Routes, Route, Navigate, useLocation } from "react-route
 import { Toaster, toast } from "react-hot-toast";
 import { useAuthStore, useBrandingStore, useFeatureFlagStore } from "./store";
 import { fetchCsrfToken } from "./services/api";
+import { onServerReconnected } from "./utils/serverRecovery";
 import { HelmetProvider } from "react-helmet-async";
 import CookieConsentModal from "./components/ui/CookieConsentModal";
 import SEO from "./components/seo/SEO";
@@ -218,6 +219,17 @@ export default function App() {
       evaluateFlags();
     }
   }, [isAuthenticated, fetchUser, evaluateFlags]);
+
+  useEffect(() => {
+    return onServerReconnected(() => {
+      fetchCsrfToken();
+      fetchBranding();
+      if (useAuthStore.getState().isAuthenticated) {
+        fetchUser();
+        evaluateFlags();
+      }
+    });
+  }, [fetchBranding, fetchUser, evaluateFlags]);
 
 
   return (
